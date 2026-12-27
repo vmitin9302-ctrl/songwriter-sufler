@@ -507,7 +507,8 @@ sealed class AppWindow:Window {
             if(!ok)throw new Exception("FAILED "+what);
             File.AppendAllText(path,"OK  "+what+Environment.NewLine);
         }
-        Check(Parse(Example).Count==5,"split GPT script / hint / screen");
+        var parsed=Parse(Example);
+        Check(parsed.Count==6&&parsed.Count(c=>c.Screen)==2&&parsed.First().Hint.StartsWith("Посмотри"),"split GPT script / hint / screen");
         var tokens=MatchRu.Words("Сегодня мы проверяем звук");
         Check(MatchRu.Align(tokens,0,"сегодня мы сегодня мы проверяем звук")==4,"repeated phrase");
         Check(MatchRu.Align(tokens,0,"сегодня мы звук")==2,"missing word");

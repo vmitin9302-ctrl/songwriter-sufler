@@ -1,4 +1,4 @@
-[Setup]
+﻿[Setup]
 AppId=Songwriter.Sufler.Desktop
 AppName=Суфлёр
 AppVersion=2.1

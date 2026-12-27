@@ -1,13 +1,23 @@
-name: Windows build prerequisites
+name: Windows installer
 on:
   push:
     branches: [main]
-    paths: ['.github/workflows/windows.yml']
+    paths:
+      - '**.cs'
+      - '**.csproj'
+      - '**.iss'
+      - '**.ps1'
+      - '.github/workflows/windows.yml'
+  workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: windows-main
+  cancel-in-progress: true
 jobs:
-  check:
+  build:
     runs-on: windows-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
         with:
@@ -15,15 +25,36 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '10.0.x'
-      - name: Verify toolchain
+      - name: Restore and build for Windows x64
+        run: ./build.ps1
         shell: pwsh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Sufler-Windows
+          path: dist/*
+          if-no-files-found: error
+          compression-level: 0
+      - name: Save diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-diagnostics
+          path: smoke*.txt
+          if-no-files-found: ignore
+  release:
+    needs: build
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Sufler-Windows
+          path: dist
+      - name: Publish checked Windows installer
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          dotnet publish Sufler.csproj -c Release -r win-x64 --self-contained -o work/publish
-          if ($LASTEXITCODE) { throw "Publish failed" }
-          curl.exe --fail --location --retry 2 --output model.zip https://alphacephei.com/vosk/models/vosk-model-small-ru-0.22.zip
-          if ((Get-FileHash model.zip -Algorithm SHA256).Hash -ne '961D5FF98A17F4AA6DE69864D0AA71FA5BAC682301D2B5D17A3F24C5C99A46D4') {throw 'Wrong model'}
-          Expand-Archive model.zip work
-          Move-Item work/vosk-model-small-ru-0.22 work/publish/model
-          $p = Start-Process work/publish/Sufler.exe -ArgumentList '--smoke-test' -Wait -PassThru -WorkingDirectory $PWD
-          if (Test-Path smoke.txt) { Get-Content smoke.txt }
-          if ($p.ExitCode -ne 0) {throw "UI test failed with $($p.ExitCode)"}
+          set -euo pipefail
+          tag="v2.1.${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}"
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest --title "Суфлёр для Windows x64 • $tag" --notes "Скачайте Sufler-Setup.exe и запустите двойным щелчком. Модель русской речи и среда .NET входят в установщик. Для установки без интернета достаточно одного EXE. Sufler-Windows.zip содержит тот же установщик и инструкцию. Приложение без цифровой подписи." dist/Sufler-Setup.exe dist/Sufler-Windows.zip dist/SHA256.txt dist/Start.txt

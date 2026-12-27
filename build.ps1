@@ -1,0 +1,93 @@
+$ErrorActionPreference = 'Stop'
+Set-Location $PSScriptRoot
+$build = Join-Path $PSScriptRoot 'work'
+$app = Join-Path $build 'publish'
+$dist = Join-Path $PSScriptRoot 'dist'
+New-Item -ItemType Directory -Force -Path $app,$dist | Out-Null
+# Draw the app icon at build time so the repository stays text-only.
+Add-Type -AssemblyName System.Drawing
+$bmp = [System.Drawing.Bitmap]::new(256,256)
+$g = [System.Drawing.Graphics]::FromImage($bmp)
+$g.SmoothingMode='AntiAlias'
+$g.Clear([System.Drawing.Color]::Transparent)
+$path=[System.Drawing.Drawing2D.GraphicsPath]::new()
+$path.AddArc(5,5,96,96,180,90)
+$path.AddArc(155,5,96,96,270,90)
+$path.AddArc(155,155,96,96,0,90)
+$path.AddArc(5,155,96,96,90,90)
+$path.CloseFigure()
+$gold=[System.Drawing.Color]::FromArgb(246,199,128)
+$g.FillPath([System.Drawing.SolidBrush]::new([System.Drawing.Color]::FromArgb(26,26,30)),$path)
+$g.DrawPath([System.Drawing.Pen]::new($gold,7),$path)
+$pen=[System.Drawing.Pen]::new($gold,14)
+$pen.StartCap='Round'
+$pen.EndCap='Round'
+$levels=@(15,39,73,34,63,37,11)
+for($n=0;$n -lt 7;$n++){
+    $x=44+28*$n
+    $g.DrawLine($pen,$x,(128-$levels[$n]),$x,(128+$levels[$n]))
+}
+$png=[IO.MemoryStream]::new()
+$bmp.Save($png,[System.Drawing.Imaging.ImageFormat]::Png)
+$ico=[IO.BinaryWriter]::new([IO.File]::Create((Join-Path $PWD 'Sufler.ico')))
+$ico.Write([byte[]](0,0,1,0,1,0,0,0,0,0,1,0,32,0))
+$ico.Write([int]$png.Length)
+$ico.Write([int]22)
+$ico.Write($png.ToArray())
+$ico.Dispose()
+$png.Dispose()
+$g.Dispose()
+$bmp.Dispose()
+
+dotnet publish Sufler.csproj -r win-x64 --self-contained true -c Release -o $app
+if ($LASTEXITCODE) {throw 'Cannot compile for Windows'}
+$modelFile = Join-Path $build 'model.zip'
+$expected = '961D5FF98A17F4AA6DE69864D0AA71FA5BAC682301D2B5D17A3F24C5C99A46D4'
+if (!(Test-Path $modelFile) -or ((Get-FileHash $modelFile).Hash -ne $expected)) {
+    curl.exe --fail --location --retry 3 --max-time 210 https://alphacephei.com/vosk/models/vosk-model-small-ru-0.22.zip --output $modelFile
+    if ($LASTEXITCODE) {throw 'Cannot download offline language model'}
+}
+if ((Get-FileHash $modelFile).Hash -ne $expected) {throw 'Model SHA256 mismatch'}
+Expand-Archive $modelFile -DestinationPath $build -Force
+New-Item -ItemType Directory -Force -Path "$app\model" | Out-Null
+Copy-Item "$build\vosk-model-small-ru-0.22\*" "$app\model\" -Recurse -Force
+foreach($name in @('model\am\final.mdl','model\graph\HCLr.fst','Sufler.exe','libvosk.dll','Vosk.dll','NAudio.WinMM.dll','coreclr.dll')){
+    if (!(Test-Path "$app\$name")) {throw "Missing $name"}
+}
+Copy-Item 'Start.txt','GPT-Sufler.txt','Primer.txt','THIRD-PARTY.txt' $app
+curl.exe --fail --location --retry 3 https://www.apache.org/licenses/LICENSE-2.0.txt --output "$app\Apache-2.0.txt"
+if ($LASTEXITCODE -or !(Select-String "$app\Apache-2.0.txt" -Pattern 'Apache License' -Quiet)) {throw 'Missing license'}
+
+function Run-SuflerTest([string]$folder,[string]$label){
+    $testDir=Join-Path $build $label
+    New-Item -ItemType Directory -Force -Path $testDir | Out-Null
+    $process=Start-Process -FilePath (Join-Path $folder 'Sufler.exe') -ArgumentList '--smoke-test' -WorkingDirectory $testDir -PassThru
+    if (!$process.WaitForExit(90000)) {$process.Kill();throw "Test timed out at $label"}
+    if (Test-Path "$testDir\smoke.txt") {
+        Copy-Item "$testDir\smoke.txt" ".\smoke-$label.txt"
+        Get-Content "$testDir\smoke.txt"
+    }
+    if ($process.ExitCode -ne 0 -or !(Test-Path "$testDir\smoke.txt")) {throw "Test failed at $label with code $($process.ExitCode)"}
+}
+Run-SuflerTest $app 'published'
+$compiler='C:\Program Files (x86)\Inno Setup 6\ISCC.exe'
+if (!(Test-Path $compiler)) {throw 'Install Inno Setup 6 with Russian language support'}
+& $compiler /Qp Setup.iss
+if ($LASTEXITCODE) {throw 'Inno Setup failed'}
+$exe = Join-Path $dist 'Sufler-Setup.exe'
+if ($env:GITHUB_ACTIONS -eq 'true'){
+    $checkDir=Join-Path $env:RUNNER_TEMP 'Проверка установки\Суфлёр'
+    $install=Start-Process $exe -Wait -PassThru -ArgumentList ('/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR="'+$checkDir+'"')
+    if ($install.ExitCode -ne 0) {throw "Installer exit code $($install.ExitCode)"}
+    $shortcut=Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) 'Суфлёр.lnk'
+    if (!(Test-Path $shortcut)) {throw 'Shortcut missing'}
+    $lnk=(New-Object -ComObject WScript.Shell).CreateShortcut($shortcut)
+    if ($lnk.TargetPath -ne (Join-Path $checkDir 'Sufler.exe')) {throw 'Shortcut points to the wrong application'}
+    Write-Host 'Desktop shortcut OK'
+    Run-SuflerTest $checkDir 'installed'
+}
+Copy-Item Start.txt $dist
+Compress-Archive -LiteralPath @($exe,"$dist\Start.txt","$app\GPT-Sufler.txt","$app\Primer.txt") -CompressionLevel NoCompression -DestinationPath "$dist\Sufler-Windows.zip" -Force
+Expand-Archive "$dist\Sufler-Windows.zip" "$build\zip-check" -Force
+if ((Get-FileHash "$build\zip-check\Sufler-Setup.exe").Hash -ne (Get-FileHash $exe).Hash){throw 'Broken archive'}
+Get-FileHash $exe,"$dist\Sufler-Windows.zip" | ForEach-Object { $_.Hash.ToLowerInvariant() + '  ' + (Split-Path $_.Path -Leaf) } | Tee-Object -FilePath "$dist\SHA256.txt"
