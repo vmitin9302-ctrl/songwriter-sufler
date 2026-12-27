@@ -1,7 +1,7 @@
 ﻿[Setup]
 AppId=Songwriter.Sufler.Desktop
 AppName=Суфлёр
-AppVersion=2.1
+AppVersion=2.1.7
 AppPublisher=Songwriter Sufler
 DefaultDirName={localappdata}\Programs\Songwriter Sufler
 DefaultGroupName=Суфлёр

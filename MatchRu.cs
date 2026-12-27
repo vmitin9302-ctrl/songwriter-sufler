@@ -86,10 +86,15 @@ public static class MatchRu {
     }
     public static int Align(string[] tokens,int committed,string raw){
         int at=Math.Clamp(committed,0,tokens.Length),p=0;
-        var h=Parts(raw.Replace('ё','е'));
+        var h=Parts(raw.ToLowerInvariant().Replace('ё','е'));
         while(p<h.Length&&at<tokens.Length){
             int n=Exact(tokens[at],h,p);
             if(n>0){at++;p+=n;continue;}
+            // A false start inside a compound word must not consume a script word.
+            var parts=Say(tokens[at]).Replace('ё','е').Split(' ');
+            int prefix=0;
+            while(prefix<parts.Length&&p+prefix<h.Length&&parts[prefix]==h[p+prefix])prefix++;
+            if(prefix>0&&prefix<parts.Length&&Exact(tokens[at],h,p+prefix)>0){p+=prefix;continue;}
             if(h[p] is "[unk]" or "э" or "ээ" or "эм" or "мм" or "хм" or "ну" or "ой" or "вернее" or "точнее" or "повторю" or "простите"){p++;continue;}
             n=Replay(tokens,at,h,p);if(n>0){p+=n;continue;}
             int resume=-1;
@@ -97,7 +102,7 @@ public static class MatchRu {
                 if(h[q] is "ой" or "точнее" or "вернее" or "повторю"){resume=q+1;break;}
                 n=Replay(tokens,at,h,q);
                 if(n>0){resume=q+n;break;}
-                if(at==committed&&at+1<tokens.Length){
+                if(at+1<tokens.Length){
                     n=Exact(tokens[at],h,q);
                     if(n>0&&Exact(tokens[at+1],h,q+n)>0){resume=q;break;}
                 }

@@ -1,5 +1,4 @@
 using NAudio.Wave;
-using Vosk;
 using System.IO;
 using System.Collections.Concurrent;
 using System.Text.Json;
@@ -8,13 +7,13 @@ using System.Threading;
 namespace Studio;
 sealed class Voice : IDisposable {
     public static readonly string ModelFolder=Path.Combine(AppContext.BaseDirectory,"model");
-    public static readonly Lazy<Model> ModelInstance=new(()=>{
+    public static readonly Lazy<RussianModel> ModelInstance=new(()=>{
         Vosk.Vosk.SetLogLevel(-1);
         if(!File.Exists(Path.Combine(ModelFolder,"am","final.mdl")))throw new DirectoryNotFoundException("Не найдена русская модель. Повтори установку.");
         // The native library accepts a narrow path. Resolve all application data via
         // absolute paths and give Vosk a relative ASCII path in our install folder.
         string previous=Environment.CurrentDirectory;
-        try{Environment.CurrentDirectory=AppContext.BaseDirectory;return new Model("model");}
+        try{Environment.CurrentDirectory=AppContext.BaseDirectory;return new RussianModel("model");}
         finally{Environment.CurrentDirectory=previous;}
     });
     readonly BlockingCollection<byte[]> q=new(80);
@@ -39,24 +38,34 @@ sealed class Voice : IDisposable {
         };
         mic.RecordingStopped+=(s,e)=>{if(Volatile.Read(ref stopped)==0)Failed?.Invoke(e.Exception?.Message??"Микрофон отключён.");};
     }
-    public static VoskRecognizer Make(Model model,string[] tokens){
+    public static Decoder Make(RussianModel model,string[] tokens){
         var lines=new List<string>{"[unk]","проверка голоса ошибся подождите нет не так сначала повторю я говорю другие слова","ну ой эм вернее точнее простите"};
         foreach(var phrase in tokens.Chunk(16))lines.Add(string.Join(" ",phrase.Select(MatchRu.Say)));
+        // Give the initial phrase context even when followed by hundreds of words.
+        lines.Add(string.Join(" ",tokens.Take(6).Select(MatchRu.Say)));
         foreach(var word in tokens.Distinct())lines.AddRange(MatchRu.Forms(word).Skip(1));
-        return new VoskRecognizer(model,16000f,JsonSerializer.Serialize(lines,new JsonSerializerOptions{Encoder=JavaScriptEncoder.UnsafeRelaxedJsonEscaping}));
+        return new Decoder(model,JsonSerializer.Serialize(lines,new JsonSerializerOptions{Encoder=JavaScriptEncoder.UnsafeRelaxedJsonEscaping}));
     }
     public async Task Start(string[] tokens){
-        var rec=tokens==null?null:await Task.Run(()=>Make(ModelInstance.Value,tokens));
+        var rec=await Task.Run(()=>Make(ModelInstance.Value,tokens));
         if(Volatile.Read(ref stopped)!=0){rec?.Dispose();return;}
         _=Task.Run(()=>Work(rec));
         mic.StartRecording();
     }
-    void Work(VoskRecognizer rec){
+    // The device and the Windows playback test use the same audio path.
+    void Work(Decoder rec){
         try{
+            Decode(rec,q.GetConsumingEnumerable(),improve,()=>Volatile.Read(ref stopped)!=0,
+                level=>Level?.Invoke(level),(s,final)=>Heard?.Invoke(s,final));
+        }catch(Exception e){if(Volatile.Read(ref stopped)==0)Failed?.Invoke(e.Message);}
+        finally{rec.Dispose();}
+    }
+    public static void Decode(Decoder rec,IEnumerable<byte[]> packets,bool improve,Func<bool> stoppedNow,
+        Action<double> level,Action<string,bool> heard){
             double previous=0,filtered=0,gain=1;
             string last="";
-            foreach(var bytes in q.GetConsumingEnumerable()){
-                if(Volatile.Read(ref stopped)!=0)break;
+            foreach(var bytes in packets){
+                if(stoppedNow())break;
                 double peak=0,energy=0;
                 for(int i=0;i+1<bytes.Length;i+=2){
                     double v=BitConverter.ToInt16(bytes,i);
@@ -68,8 +77,7 @@ sealed class Voice : IDisposable {
                     energy+=v*v;peak=Math.Max(peak,Math.Abs(v));
                 }
                 double rms=Math.Sqrt(energy*2/bytes.Length)/32768;
-                Level?.Invoke(Math.Clamp((20*Math.Log10(Math.Max(1e-6,rms))+63)/58,0,1));
-                if(rec==null)continue;
+                level(Math.Clamp((20*Math.Log10(Math.Max(1e-6,rms))+63)/58,0,1));
                 if(improve){
                     var target=rms>.003?Math.Clamp(.05/rms,1,2):1;
                     gain=Math.Min(Math.Max(1,31200/Math.Max(1,peak)),gain+.25*(target-gain));
@@ -82,11 +90,9 @@ sealed class Voice : IDisposable {
                 var result=final?rec.Result():rec.PartialResult();
                 using var json=JsonDocument.Parse(result);
                 var words=json.RootElement.TryGetProperty(final?"text":"partial",out var t)?t.GetString()??"":"";
-                if(final||words!=last)Heard?.Invoke(words,final);
+                if(final||words!=last)heard(words,final);
                 last=final?"":words;
             }
-        }catch(Exception e){if(Volatile.Read(ref stopped)==0)Failed?.Invoke(e.Message);}
-        finally{rec?.Dispose();}
     }
     public void Dispose(){
         if(Interlocked.Exchange(ref stopped,1)!=0)return;

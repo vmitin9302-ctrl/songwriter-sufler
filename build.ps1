@@ -59,6 +59,24 @@ Copy-Item 'Start.txt','GPT-Sufler.txt','Primer.txt','THIRD-PARTY.txt' $app
 curl.exe --fail --location --retry 3 https://www.apache.org/licenses/LICENSE-2.0.txt --output "$app\Apache-2.0.txt"
 if ($LASTEXITCODE -or !(Select-String "$app\Apache-2.0.txt" -Pattern 'Apache License' -Quiet)) {throw 'Missing license'}
 
+# Build-only test. Do not package the test voice, its runtime or any recordings.
+if ($env:GITHUB_ACTIONS -eq 'true') {
+    $py=Join-Path $build 'speech-venv\Scripts\python.exe'
+    py -3.12 -m venv "$build\speech-venv"
+    if ($LASTEXITCODE) {throw 'Cannot set up speech fixture'}
+    & $py -m pip install --quiet --disable-pip-version-check --only-binary=:all: piper-tts==1.3.0
+    if ($LASTEXITCODE) {throw 'Cannot install test voice generator'}
+    $name='ru_RU-dmitri-medium'
+    $url="https://huggingface.co/rhasspy/piper-voices/resolve/v1.0.0/ru/ru_RU/dmitri/medium/$name"
+    foreach($ext in @('.onnx.json','.onnx')) {
+        curl.exe -fsSL --retry 3 --max-time 120 ($url+$ext+'?download=true') -o "$build\$name$ext"
+        if ($LASTEXITCODE) {throw "Cannot download test voice $ext"}
+    }
+    $env:SUFLER_SPEECH_TEST=Join-Path $build 'greeting.pcm'
+    & $py tests/speech.py "$build\$name.onnx" $env:SUFLER_SPEECH_TEST
+    if ($LASTEXITCODE) {throw 'Cannot create Russian speech fixture'}
+}
+
 function Run-SuflerTest([string]$folder,[string]$label){
     $testDir=Join-Path $build $label
     New-Item -ItemType Directory -Force -Path $testDir | Out-Null

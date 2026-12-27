@@ -72,7 +72,7 @@ sealed class AppWindow:Window {
     void Note(string s)=>MessageBox.Show(this,s,"Суфлёр",MessageBoxButton.OK,MessageBoxImage.Information);
     bool Ask(string s)=>MessageBox.Show(this,s,"Суфлёр",MessageBoxButton.YesNo,MessageBoxImage.Question)==MessageBoxResult.Yes;
     AppWindow(Library data,bool test=false){
-        db=data;smoke=test;Title="Суфлёр   /   Сонграйтер";Width=1220;Height=845;
+        db=data;smoke=test;Title="Суфлёр   /   Сонграйтер     ·     2.1.7";Width=1220;Height=845;
         MinWidth=850;MinHeight=570;Background=Ink;Foreground=Paper;FontFamily=new FontFamily("Segoe UI");
         WindowStartupLocation=WindowStartupLocation.CenterScreen;
         if(SystemParameters.WorkArea.Height<Height||SystemParameters.WorkArea.Width<Width)WindowState=WindowState.Maximized;
@@ -343,12 +343,20 @@ sealed class AppWindow:Window {
                 scroller.ScrollToVerticalOffset(Math.Max(0,scroller.VerticalOffset+y-scroller.ViewportHeight*.25));
         },DispatcherPriority.Loaded);
     }
+    const string TestPhrase="Друзья, всем привет!";
+    static string Transcript(string raw){
+        var tail=raw.Replace("[unk]","…").Trim();
+        return tail.Length>64?"…"+tail[^61..]:tail;
+    }
     int first,limit;
     int[] ends;
     void Hear(string raw,bool final){
         if(!ready||voice==null||project==null)return;
-        if(string.IsNullOrWhiteSpace(raw)&&!final)return;
-        int previous=pending;
+        ApplySpeech(raw,final);
+    }
+    void ApplySpeech(string raw,bool final){
+        if(string.IsNullOrWhiteSpace(raw)&&(!final||pending==confirmed))return;
+        int previous=pending,wasConfirmed=confirmed;
         pending=MatchRu.Align(tokens,confirmed,raw);
         stable=final?pending:Math.Max(confirmed,Math.Min(pending,Math.Max(previous,pending-1)));
         if(!final&&pending>confirmed&&Array.IndexOf(ends,pending)>=0)stable=Math.Min(stable,pending-1);
@@ -364,7 +372,13 @@ sealed class AppWindow:Window {
             feedback.Text=limit<cues.Count?"Нажми › для следующего раздела.":"Сценарий прочитан. Проверь запись.";
             return;
         }
-        feedback.Text=pending>=tokens.Length?"Проверяю окончание…":final&&pending==previous&&raw!=""?"Продолжай с «"+tokens[pending]+"». Можно нажать на нужное слово.":"Читай с выделенного слова. Можно делать паузы.";
+        string heard=Transcript(raw);
+        if(pending>=tokens.Length)feedback.Text="Проверяю окончание…";
+        else if(raw.Replace("[unk]","").Trim().Length==0)
+            feedback.Text="Звук есть, слова не разобраны. Повтори с «"+tokens[pending]+"».";
+        else if(final&&pending==wasConfirmed)
+            feedback.Text="Распознано «"+heard+"». Жду «"+tokens[pending]+"». Можно нажать на нужное слово.";
+        else feedback.Text="Распознано «"+heard+"»";
     }
     void Stop(){
         var old=voice;voice=null;ready=false;probe=false;
@@ -402,12 +416,12 @@ sealed class AppWindow:Window {
         if(tokens.Length==0)return;
         StartMic(tokens);
     }
-    async void StartMic(string[] input,Action<double> calibration=null,Action<string> notify=null){
+    async void StartMic(string[] input,Action<double> calibration=null,Action<string> notify=null,Action<string,bool> sample=null,Action onReady=null){
         Voice v=null;
         void Error(string s){
             if(v!=voice)return;
             Stop();
-            string msg="Не удалось включить голос. Проверь доступ Windows к микрофону и выбранный вход.\n"+s;
+            string msg="Не удалось запустить распознавание. "+s;
             if(notify!=null)notify(msg);else{feedback.Text=msg;status.Text="Голос выключен";}
         }
         try{
@@ -415,11 +429,11 @@ sealed class AppWindow:Window {
             probe=input==null;
             if(!probe){status.Text="Загружаю словарь…";feedback.Text="Дождись статуса «Слушаю»";go.Content="Отмена";}
             v.Level+=x=>Dispatcher.InvokeAsync(()=>{if(v==voice){if(calibration!=null)calibration(x);else meter.Value=x;}});
-            v.Heard+=(s,f)=>Dispatcher.InvokeAsync(()=>{if(v==voice)Hear(s,f);});
+            v.Heard+=(s,f)=>Dispatcher.InvokeAsync(()=>{if(v!=voice)return;if(sample!=null)sample(s,f);else Hear(s,f);});
             v.Failed+=s=>Dispatcher.InvokeAsync(()=>Error(s));
-            await v.Start(input);
+            await v.Start(input??MatchRu.Words(TestPhrase));
             if(v!=voice)return;
-            ready=true;
+            ready=true;onReady?.Invoke();
             if(!probe){status.Text="Слушаю";go.Content="Пауза";feedback.Text="Читай с выделенного слова.";}
         }catch(Exception e){Error(e.Message);}
     }
@@ -444,7 +458,7 @@ sealed class AppWindow:Window {
     }
     void Settings(bool audio){
         Stop();
-        var window=Dialog(audio?"Микрофон":"Настройки чтения",610,audio?510:730);
+        var window=Dialog(audio?"Микрофон":"Настройки чтения",610,audio?570:730);
         var body=new StackPanel{Margin=new Thickness(24)};
         window.Content=new ScrollViewer{Content=body,VerticalScrollBarVisibility=ScrollBarVisibility.Auto};
         void Add(UIElement el)=>body.Children.Add(el);
@@ -463,21 +477,34 @@ sealed class AppWindow:Window {
             devices=Choose("Устройство ввода",names,Array.IndexOf(names,db.Device));
             var room=Check("Убирать гул и усиливать тихую речь",db.Room);
             var scale=new ProgressBar{Minimum=0,Maximum=1,Height=11,Background=Soft,Foreground=Green,BorderThickness=new Thickness(0),Margin=new Thickness(5,15,5,12)};
-            var report=T("Нажми «Начать пробу» и скажи пару фраз. Звук не сохраняется.",15,Paper);
-            Add(scale);Add(report);
+            var report=T("Нажми «Начать пробу» и дождись сигнала «Слушаю».",15,Paper);
+            var heardText=T("Распознавание идёт на компьютере. Звук не сохраняется.",15,Muted);
+            Add(scale);Add(report);Add(T("Скажи «"+TestPhrase+"»",21,Gold,true));Add(heardText);
             Button test=null;
             void Set(){db.Device=(string)devices.SelectedItem;db.Room=room.IsChecked==true;Save();}
             void End(string message){
-                Stop();report.Text=message;scale.Value=0;test.Content="Начать пробу";devices.IsEnabled=room.IsEnabled=true;
+                Stop();report.Text=message;heardText.Text="";scale.Value=0;test.Content="Начать пробу";devices.IsEnabled=room.IsEnabled=true;
             }
             test=B("Начать пробу",()=>{
                 if(voice!=null){End("Проба завершена. Микрофон выключен.");return;}
                 Set();devices.IsEnabled=room.IsEnabled=false;test.Content="Завершить пробу";
                 double held=0;
+                int matched=0;
+                var expected=MatchRu.Words(TestPhrase);
+                report.Text="Загружаю словарь…";heardText.Text="Дождись готовности микрофона.";heardText.Foreground=Muted;
                 StartMic(null,level=>{
                     held=Math.Max(held*.95,level);scale.Value=held;
                     report.Text=held<.1?"Почти не слышно. Проверь вход.":held<.38?"Тихо. Попробуй подойти ближе.":held>.96?"Слишком громко. Отодвинь микрофон.":"Уровень подходит для чтения.";
-                },End);
+                },End,(raw,final)=>{
+                    if(matched>=expected.Length||string.IsNullOrWhiteSpace(raw))return;
+                    int count=MatchRu.Align(expected,matched,raw);
+                    if(final)matched=count;
+                    bool success=matched==expected.Length;
+                    heardText.Foreground=success?Green:Paper;
+                    heardText.Text=success?"✓ Фраза распознана полностью. Можно читать.":
+                        raw.Replace("[unk]","").Trim()==""?"Звук есть, но речь не разобрана. Повтори фразу.":
+                        "Распознано «"+Transcript(raw)+"». Совпало "+count+" из "+expected.Length+".";
+                },()=>{heardText.Text="Слушаю. Прочитай фразу целиком.";});
             },true);
             Add(Row(test,B("Готово",()=>{Set();window.Close();})));
         }else{
@@ -516,9 +543,14 @@ sealed class AppWindow:Window {
         Check(MatchRu.Align(tokens,0,"сегодня мы проверяем")==3,"missing end");
         Check(MatchRu.Align(tokens,2,"сегодня мы проверяем звук")==4,"resume");
         Check(MatchRu.Say("10 000")=="десять тысяч"&&MatchRu.Align(MatchRu.Words("10 000 слов"),0,"десять тысяч слов")==2,"numbers");
+        Check(MatchRu.Align(MatchRu.Words("Сонграйтера"),0,"сонг рай сонг рай тера")==1,"compound restart");
+        Check(MatchRu.Align(MatchRu.Words("Сонграйтера"),0,"сонг рай сонг рай")==0,"incomplete compound");
+        Check(MatchRu.Align(MatchRu.Words("Друзья, всем привет!"),0,"[unk] всем привет")==0,"never skip missing beginning");
+        Check(MatchRu.Align(MatchRu.Words("Друзья, всем привет!"),0,"друзья проверка всем привет")==3,"resume after extraneous input");
         using(var recognizer=Voice.Make(Voice.ModelInstance.Value,tokens)){
             var data=new byte[32000];recognizer.AcceptWaveform(data,data.Length);
-            Check(!string.IsNullOrEmpty(recognizer.FinalResult()),"offline recognition");
+            using var silence=JsonDocument.Parse(recognizer.FinalResult());
+            Check(string.IsNullOrWhiteSpace(silence.RootElement.GetProperty("text").GetString()),"silence produces no words");
         }
         var p=new Project{Title="Проверка",Script=Example};
         var l=new Library();l.Projects.Add(p);
@@ -533,6 +565,35 @@ sealed class AppWindow:Window {
         screen.Jump(1);Check(p.At==1,"manual forward");
         screen.Jump(0);Check(p.At==0,"manual back");
         screen.ToggleFocus();screen.ToggleFocus();
+        screen.ApplySpeech("друзья всем",false);
+        Check(screen.pending==2&&screen.stable>=1&&screen.line==0,"partial speech highlights without changing line");
+        screen.ApplySpeech("друзья всем привет",true);
+        Check(screen.line==1&&screen.confirmed==3&&screen.basis==3,"final greeting advances line");
+        screen.ApplySpeech("",true);
+        Check(screen.confirmed==3&&screen.line==1,"pause keeps position");
+        screen.ApplySpeech("я говорю другие слова",true);
+        Check(screen.line==1&&screen.confirmed==3,"different sentence cannot finish the script");
+        screen.ApplySpeech("сегодня покажу как я проверяю звук перед записью",true);
+        Check(screen.complete&&screen.words.All(w=>w.Opacity==0),"end of section hides spoken words");
+        string fixture=Environment.GetEnvironmentVariable("SUFLER_SPEECH_TEST");
+        if(!string.IsNullOrEmpty(fixture)){
+            var pcm=File.ReadAllBytes(fixture);
+            Check(pcm.Length>16000 && pcm.Length%2==0,"synthetic Russian PCM, 16 kHz");
+            foreach(bool improve in new[]{true,false}){
+                screen.Jump(0);
+                screen.first=0;screen.limit=2;
+                bool moved=false;
+                double peak=0;
+                using var decoder=Voice.Make(Voice.ModelInstance.Value,screen.tokens);
+                Voice.Decode(decoder,pcm.Chunk(2048),improve,()=>false,x=>peak=Math.Max(peak,x),(raw,final)=>{
+                    if(!string.IsNullOrWhiteSpace(raw))File.AppendAllText(path,(final?"final ":"partial ")+raw+Environment.NewLine);
+                    screen.ApplySpeech(raw,final);
+                    moved|=screen.pending>0;
+                });
+                Check(peak>.1&&moved,"sound meter and words react, filtering "+improve);
+                Check(screen.line==1&&screen.confirmed==3&&screen.basis==3,"Russian audio advances from greeting to second cue");
+            }
+        }
         screen.Home();screen.Edit(p);screen.UpdateLayout();screen.Close();
         Check(true,"desktop UI and fullscreen");
     }
