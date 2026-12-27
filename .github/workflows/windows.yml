@@ -58,3 +58,7 @@ jobs:
           set -euo pipefail
           tag="v2.1.${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}"
           gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest --title "Суфлёр для Windows x64 • $tag" --notes "Скачайте Sufler-Setup.exe и запустите двойным щелчком. Модель русской речи и среда .NET входят в установщик. Для установки без интернета достаточно одного EXE. Sufler-Windows.zip содержит тот же установщик и инструкцию. Приложение без цифровой подписи." dist/Sufler-Setup.exe dist/Sufler-Windows.zip dist/SHA256.txt dist/Start.txt
+          mkdir verification
+          gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern 'Sufler*' --dir verification
+          (cd verification && sha256sum -c ../dist/SHA256.txt)
+          echo "Verified release $tag"

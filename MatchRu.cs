@@ -49,7 +49,7 @@ public static class MatchRu {
         return a.ToArray();
     }
     static string[] Parts(string raw)=>Rx.Matches(raw.ToLowerInvariant().Replace("\u202f","").Replace("\u0301","")).Select(m=>m.Value).ToArray();
-    public static string Say(string display)=>string.Join(" ",Parts(display).Select(s=>Personal.TryGetValue(s,out var v)||Names.TryGetValue(s,out v)?v:Regex.IsMatch(s,@"^[0-9]+$")?Number(s):s));
+    public static string Say(string display)=>string.Join(" ",Parts(Regex.Replace(display,@"(?<=\d)[ \u00a0](?=\d{3}(?:\D|$))","")).Select(s=>Personal.TryGetValue(s,out var v)||Names.TryGetValue(s,out v)?v:Regex.IsMatch(s,@"^[0-9]+$")?Number(s):s));
     public static IEnumerable<string> Forms(string token){
         string s=Say(token);
         yield return s;

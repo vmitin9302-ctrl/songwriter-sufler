@@ -515,7 +515,7 @@ sealed class AppWindow:Window {
         Check(MatchRu.Align(tokens,0,"")==0,"silence");
         Check(MatchRu.Align(tokens,0,"сегодня мы проверяем")==3,"missing end");
         Check(MatchRu.Align(tokens,2,"сегодня мы проверяем звук")==4,"resume");
-        Check(MatchRu.Say("10 000")=="десять тысяч","numbers");
+        Check(MatchRu.Say("10 000")=="десять тысяч"&&MatchRu.Align(MatchRu.Words("10 000 слов"),0,"десять тысяч слов")==2,"numbers");
         using(var recognizer=Voice.Make(Voice.ModelInstance.Value,tokens)){
             var data=new byte[32000];recognizer.AcceptWaveform(data,data.Length);
             Check(!string.IsNullOrEmpty(recognizer.FinalResult()),"offline recognition");

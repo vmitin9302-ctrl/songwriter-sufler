@@ -1,5 +1,6 @@
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
+$ProgressPreference='SilentlyContinue'
 $build = Join-Path $PSScriptRoot 'work'
 $app = Join-Path $build 'publish'
 $dist = Join-Path $PSScriptRoot 'dist'
