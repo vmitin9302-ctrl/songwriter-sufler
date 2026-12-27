@@ -1,0 +1,14 @@
+bin/
+obj/
+dist/
+work/
+model/
+Sufler.ico
+*.user
+*.wav
+*.mp4
+*.json
+*.exe
+*.zip
+smoke*.txt
+.vs/

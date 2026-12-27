@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <AssemblyName>Sufler</AssemblyName>
+    <RootNamespace>Studio</RootNamespace>
+    <Platforms>x64</Platforms>
+    <PlatformTarget>x64</PlatformTarget>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <SelfContained>true</SelfContained>
+    <PublishSingleFile>false</PublishSingleFile>
+    <Product>Суфлёр</Product>
+    <Version>2.1.0</Version>
+    <ApplicationIcon Condition="Exists('Sufler.ico')">Sufler.ico</ApplicationIcon>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="NAudio.WinMM" Version="2.2.1" />
+    <PackageReference Include="Vosk" Version="0.3.38" GeneratePathProperty="true" />
+  </ItemGroup>
+  <Target Name="StageVosk" AfterTargets="Publish">
+    <ItemGroup>
+      <VoskNative Include="$(PkgVosk)/runtimes/win-x64/native/*.dll" />
+    </ItemGroup>
+    <Copy SourceFiles="@(VoskNative)" DestinationFolder="$(PublishDir)" SkipUnchangedFiles="true"/>
+    <Error Condition="!Exists('$(PublishDir)libvosk.dll')" Text="Missing win-x64 libvosk.dll" />
+  </Target>
+</Project>
