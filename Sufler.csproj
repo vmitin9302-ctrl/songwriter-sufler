@@ -22,7 +22,7 @@
   </ItemGroup>
   <Target Name="StageVosk" AfterTargets="Publish">
     <ItemGroup>
-      <VoskNative Include="$(PkgVosk)/runtimes/win-x64/native/*.dll" />
+      <VoskNative Include="$(PkgVosk)/build/lib/win-x64/*.dll" />
     </ItemGroup>
     <Copy SourceFiles="@(VoskNative)" DestinationFolder="$(PublishDir)" SkipUnchangedFiles="true"/>
     <Error Condition="!Exists('$(PublishDir)libvosk.dll')" Text="Missing win-x64 libvosk.dll" />
