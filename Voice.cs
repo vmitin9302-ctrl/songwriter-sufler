@@ -11,7 +11,11 @@ sealed class Voice : IDisposable {
     public static readonly Lazy<Model> ModelInstance=new(()=>{
         Vosk.Vosk.SetLogLevel(-1);
         if(!File.Exists(Path.Combine(ModelFolder,"am","final.mdl")))throw new DirectoryNotFoundException("Не найдена русская модель. Повтори установку.");
-        return new Model(ModelFolder);
+        // The native library accepts a narrow path. Resolve all application data via
+        // absolute paths and give Vosk a relative ASCII path in our install folder.
+        string previous=Environment.CurrentDirectory;
+        try{Environment.CurrentDirectory=AppContext.BaseDirectory;return new Model("model");}
+        finally{Environment.CurrentDirectory=previous;}
     });
     readonly BlockingCollection<byte[]> q=new(80);
     readonly WaveInEvent mic;

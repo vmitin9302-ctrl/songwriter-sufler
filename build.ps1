@@ -71,6 +71,7 @@ function Run-SuflerTest([string]$folder,[string]$label){
     if ($process.ExitCode -ne 0 -or !(Test-Path "$testDir\smoke.txt")) {throw "Test failed at $label with code $($process.ExitCode)"}
 }
 Run-SuflerTest $app 'published'
+if(Test-Path "$app\smoke.txt"){ throw 'Test log written to wrong directory' }
 $compiler='C:\Program Files (x86)\Inno Setup 6\ISCC.exe'
 if (!(Test-Path $compiler)) {throw 'Install Inno Setup 6 with Russian language support'}
 & $compiler /Qp Setup.iss
@@ -82,10 +83,19 @@ if ($env:GITHUB_ACTIONS -eq 'true'){
     if ($install.ExitCode -ne 0) {throw "Installer exit code $($install.ExitCode)"}
     $shortcut=Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) 'Суфлёр.lnk'
     if (!(Test-Path $shortcut)) {throw 'Shortcut missing'}
-    $lnk=(New-Object -ComObject WScript.Shell).CreateShortcut($shortcut)
-    if ($lnk.TargetPath -ne (Join-Path $checkDir 'Sufler.exe')) {throw 'Shortcut points to the wrong application'}
-    Write-Host 'Desktop shortcut OK'
+    $expectedApp=Join-Path $checkDir 'Sufler.exe'
+    Write-Host "Install target is $expectedApp"
+    if (!(Test-Path -LiteralPath $expectedApp)) { throw 'Installed executable missing' }
     Run-SuflerTest $checkDir 'installed'
+    $desktop=(New-Object -ComObject Shell.Application).Namespace((Split-Path $shortcut))
+    $item=$desktop.ParseName((Split-Path $shortcut -Leaf))
+    $linkPath=$item.ExtendedProperty('System.Link.TargetParsingPath')
+    Write-Host "Shortcut shell property $linkPath"
+    if (!$linkPath) { $linkPath=$item.GetLink.Path }
+    Write-Host "Shortcut target $linkPath"
+    if (!(Test-Path -LiteralPath $linkPath -PathType Leaf)) {throw 'Shortcut target missing'}
+    if ((Get-FileHash -LiteralPath $linkPath).Hash -ne (Get-FileHash -LiteralPath $expectedApp).Hash) {throw 'Shortcut does not open the installed EXE'}
+    Write-Host 'Desktop shortcut OK'
 }
 Copy-Item Start.txt $dist
 Compress-Archive -LiteralPath @($exe,"$dist\Start.txt","$app\GPT-Sufler.txt","$app\Primer.txt") -CompressionLevel NoCompression -DestinationPath "$dist\Sufler-Windows.zip" -Force
