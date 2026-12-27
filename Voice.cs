@@ -22,7 +22,7 @@ sealed class Voice : IDisposable {
     public event Action<string> Failed;
     public static string[] Devices(){
         var a=new List<string>{"По умолчанию"};
-        try{for(int i=0;i<WaveIn.DeviceCount;i++)a.Add(WaveIn.GetCapabilities(i).ProductName);}catch{}
+        try{for(int i=0;i<WaveInEvent.DeviceCount;i++)a.Add(WaveInEvent.GetCapabilities(i).ProductName);}catch{}
         return a.ToArray();
     }
     public Voice(int index,bool room){

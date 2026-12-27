@@ -20,11 +20,11 @@ jobs:
         run: |
           dotnet restore Sufler.csproj -r win-x64
           if ($LASTEXITCODE) { throw "Nuget restore failed" }
-          Get-ChildItem "$HOME\.nuget\packages\vosk" -Recurse -File | Select-Object FullName
-          Get-Command iscc -ErrorAction SilentlyContinue
+          Get-ChildItem "$HOME\.nuget\packages\vosk" -Recurse -File | ForEach-Object { Write-Host $_.FullName }
+          Write-Host (Test-Path 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe')
           'using System; class Test { [STAThread] public static void Main(){ Console.WriteLine(Studio.Voice.Devices().Length); } }' | Set-Content Test.cs
           dotnet publish Sufler.csproj -c Release -r win-x64 --self-contained -o work
           if ($LASTEXITCODE) { throw "Publish failed" }
           curl.exe --fail --location --retry 2 --output model.zip https://alphacephei.com/vosk/models/vosk-model-small-ru-0.22.zip
           if ($LASTEXITCODE) { throw "Model missing" }
-          Get-FileHash model.zip -Algorithm SHA256
+          Write-Host (Get-FileHash model.zip -Algorithm SHA256).Hash
