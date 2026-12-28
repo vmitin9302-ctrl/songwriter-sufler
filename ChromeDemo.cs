@@ -14,7 +14,7 @@ static partial class ChromeDemo {
     static bool SafeTitle(string s)=>!string.IsNullOrWhiteSpace(s)&&s==s.Trim()&&s.Length<=160
         &&s.Any(char.IsLetterOrDigit)&&!Regex.IsMatch(s,@"[\p{Cc}\p{Cf}]");
     static bool SongsPage(string path)=>path.TrimEnd('/')=="/webapp/songs";
-    static string Route(Uri url)=>url.AbsolutePath.TrimEnd('/') switch {
+    static string Route(Uri url)=>Topic(url.AbsolutePath)?"topic":url.AbsolutePath.TrimEnd('/') switch {
         "/webapp"=>"home",
         "/webapp/story-editor"=>"story",
         "/webapp/share-editor"=>url.Query.EndsWith("mode=simple")?"simple":"gift",
@@ -205,6 +205,7 @@ static partial class ChromeDemo {
         Packet Down(uint flags)=>new(){mouse=new Mouse{flags=flags,extra=0x534B5944}};
         var pair=new[]{Down(2),Down(4)};
         token.ThrowIfCancellationRequested();
+        if(GetAsyncKeyState(0x77)<0)throw new OperationCanceledException(token);
         var n=SendInput(2,pair,Marshal.SizeOf<Packet>());
         if(n==1)SendInput(1,[pair[1]],Marshal.SizeOf<Packet>());
         if(n!=2)throw new IOException("Windows не приняла нажатие. Проверь права Chrome и суфлёра.");
@@ -249,7 +250,9 @@ static partial class ChromeDemo {
             throw new IOException("Открой бесплатное сравнение фрагмента.");
         if(step.Result=="dismiss"&&!MatchesTrack(page,track,token))throw new IOException("Меню не принадлежит выбранной песне.");
     }
-    public static async Task<string> RunAsync(string action,string track,Binding b,CancellationToken token){
+    public static Task<string> RunAsync(string action,string track,Binding b,CancellationToken token)=>
+        RunBound(action,track,b,token,null);
+    static async Task<string> RunBound(string action,string track,Binding b,CancellationToken token,Page origin){
         if(TextTools.RouteTag(action)){
             var item=await Task.Run(()=>ResolveTrail(action),token).ConfigureAwait(false);
             return await ReplayBoundAsync(b,item,track,token).ConfigureAwait(false);
@@ -258,6 +261,7 @@ static partial class ChromeDemo {
         var prerequisites=await Inspect(()=>{
             var current=Current(b,true);
             if(current==null||!FocusOk(b.H))throw new IOException("Проверь окно Сонграйтера в Chrome.");
+            if(origin!=null&&!SamePage(current,origin))throw new IOException("Страница сменилась.");
             var path=Plan(current.Url,action);
             // Already in the requested tool panel. Clicking the tab a second time
             // can toggle a preview or reset a selection. Never click in that case.
@@ -267,15 +271,17 @@ static partial class ChromeDemo {
         },token).ConfigureAwait(false);
         foreach(var next in prerequisites){
             token.ThrowIfCancellationRequested();
-            await RunOne(next,track,b,token).ConfigureAwait(false);
-            await Task.Delay(240,token).ConfigureAwait(false);
+            await RunOne(next,track,b,token,false,origin).ConfigureAwait(false);
+            origin=null;
+            await Task.Delay(170,token).ConfigureAwait(false);
         }
-        return await RunOne(action,track,b,token).ConfigureAwait(false);
+        return await RunOne(action,track,b,token,false,origin).ConfigureAwait(false);
     }
-    static async Task<string> RunOne(string action,string track,Binding b,CancellationToken token){
+    static async Task<string> RunOne(string action,string track,Binding b,CancellationToken token,bool pointOnly=false,Page origin=null){
         if(TextTools.HoverTag(action))return await HoverFromScript(action,b,token).ConfigureAwait(false);
         if(!Steps.TryGetValue(action,out var step))throw new IOException("Неизвестная метка.");
-        if(action=="@ГЛАВНАЯ"&&compactSource is { } previous&&previous.H==b.H){
+        if(pointOnly)step=step with{Click=false};
+        if(!pointOnly&&action=="@ГЛАВНАЯ"&&compactSource is { } previous&&previous.H==b.H){
             var now=await Inspect(()=>Current(b),token).ConfigureAwait(false);
             compactSource=null;
             if(SamePage(now,previous)){
@@ -293,7 +299,8 @@ static partial class ChromeDemo {
                     var found=await Inspect(()=>{
                         var page=Current(b);
                         if(page==null||!FocusOk(page.H))return (false,(Target)null);
-                        if(step.Result is "home" or "songs" or "tools"&&IsExpected(page,step))return (true,(Target)null);
+                        if(origin!=null&&!SamePage(page,origin))throw new IOException("Страница сменилась. Команда отменена.");
+                        if(!pointOnly&&step.Result is "home" or "songs" or "tools"&&IsExpected(page,step))return (true,(Target)null);
                         var resolved=Adapt(step,page);
                         CheckStep(resolved,page,track,token);
                         var t=Find(page,resolved.Match,track,b.Monitor,true,token);
@@ -307,7 +314,7 @@ static partial class ChromeDemo {
             }while(watch.ElapsedMilliseconds<3500);
             if(target==null)throw new IOException($"Не вижу «{step.Label}». Проверь страницу, название и видимость окна.");
             await MiniSkydive.AimAsync(target.Pt.X,target.Pt.Y,token).ConfigureAwait(false);
-            await Task.Delay(125,token).ConfigureAwait(false);
+            await Task.Delay(origin!=null?55:125,token).ConfigureAwait(false);
             await Inspect(()=>{
                 var page=Current(b);
                 if(!SamePage(page,target.Page)||!FocusOk(b.H))throw new IOException("Страница или активное окно изменились.");
@@ -346,6 +353,7 @@ static partial class ChromeDemo {
         finally{Busy.Release();}
     }
     public static void Check(Action<bool,string> check){
+        CheckSpokenCatalog(check);CheckSpokenRoutes(check);ButtonListener.Check(check);
         CheckFind(check);CheckWalk(check);CheckTrails(check);CheckPanels(check);CheckPlans(check);CheckGuide(check);LearnedMap.Check(check);
         check(Marshal.SizeOf<Packet>()==40,"x64 SendInput packet");
         check(Allowed("https://easysong.ru/webapp/songs",out _),"songs navigation");

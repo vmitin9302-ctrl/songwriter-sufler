@@ -26,6 +26,7 @@ sealed class Voice : IDisposable {
     int stopped,failed;
     bool Inactive=>Volatile.Read(ref stopped)!=0||Volatile.Read(ref failed)!=0;
     public event Action<string,bool> Heard;
+    public event Action<string,bool,string> Button;
     public event Action<double> Level;
     public event Action<string> Failed;
 
@@ -97,17 +98,27 @@ sealed class Voice : IDisposable {
         return JsonSerializer.Serialize(lines,GrammarJson);
     }
     public static Decoder Make(RussianModel model,string[] tokens)=>new(model,Grammar(tokens));
-    public async Task Start(string[] tokens){
-        var rec=await Task.Run(()=>Inactive?null:Make(ModelInstance.Value,tokens));
-        if(Inactive){rec?.Dispose();return;}
+    public async Task Start(string[] tokens,string[] names=null,bool bare=false){
+        if(tokens==null&&names==null)throw new ArgumentException("Нет текста или команд.");
+        Decoder rec=null;
+        ButtonListener buttons=null;
+        try{
+            await Task.Run(()=>{
+                if(Inactive)return;
+                var model=ModelInstance.Value;
+                if(tokens!=null)rec=Make(model,tokens);
+                if(names!=null&&!Inactive)buttons=new ButtonListener(model,names,bare);
+            });
+        }catch{rec?.Dispose();buttons?.Dispose();throw;}
+        if(Inactive){rec?.Dispose();buttons?.Dispose();return;}
         try{mic.StartRecording();}
         catch(Exception e){
-            rec.Dispose();
+            rec?.Dispose();buttons?.Dispose();
             throw new IOException("Проверь доступ к микрофону в Windows и выбранный вход. "+e.Message,e);
         }
         // Neither the blocking audio queue nor decoding should occupy a worker
         // needed by WinMM to dispatch its own buffers.
-        _=Task.Factory.StartNew(()=>Work(rec),CancellationToken.None,TaskCreationOptions.LongRunning,TaskScheduler.Default);
+        _=Task.Factory.StartNew(()=>Work(rec,buttons),CancellationToken.None,TaskCreationOptions.LongRunning,TaskScheduler.Default);
     }
     IEnumerable<byte[]> Packets(int timeout){
         while(!Inactive){
@@ -117,12 +128,19 @@ sealed class Voice : IDisposable {
             yield break;
         }
     }
-    void Work(Decoder rec){
+    void Work(Decoder rec,ButtonListener buttons){
         try{
-            Decode(rec,Packets(StallMs),improve,()=>Inactive,
-                level=>Level?.Invoke(level),(s,final)=>Heard?.Invoke(s,final));
+            // One command per capture. No buffered utterances survive a transition.
+            bool accepted=false;
+            void ActionHeard(string name,bool click){
+                if(accepted||Inactive)return;
+                accepted=true;
+                Button?.Invoke(name,click,buttons.Phrase);
+            }
+            Decode(rec,Packets(StallMs),improve,()=>Inactive||accepted,
+                level=>Level?.Invoke(level),(s,final)=>Heard?.Invoke(s,final),buttons,ActionHeard);
         }catch(Exception e){Fail(e.Message);}
-        finally{rec.Dispose();}
+        finally{rec?.Dispose();buttons?.Dispose();}
     }
     sealed class InputFilter {
         double previous,filtered,gain=1,floor=.001;
@@ -163,20 +181,32 @@ sealed class Voice : IDisposable {
     }
     // The device and the Windows playback test use the same audio path.
     public static void Decode(Decoder rec,IEnumerable<byte[]> packets,bool improve,Func<bool> stoppedNow,
-        Action<double> level,Action<string,bool> heard){
+        Action<double> level,Action<string,bool> heard,ButtonListener buttons=null,Action<string,bool> button=null){
         var filter=new InputFilter();
-        string last="",lastJson=null;
+        string last="",lastJson=null,heldFinal=null;
         foreach(var bytes in packets){
             if(stoppedNow())break;
             if(bytes.Length==0)continue;
             level(filter.Process(bytes,improve));
+            buttons?.Feed(bytes,button);
+            if(stoppedNow())break;
+            if(rec==null)continue;
+            // Don't let an early script endpoint dispose the capture just
+            // before the same audio resolves into an actionable command.
+            if(heldFinal!=null&&!buttons.IsDeciding){
+                heard(heldFinal,true);heldFinal=null;
+                if(stoppedNow())break;
+            }
             bool final=rec.AcceptWaveform(bytes,bytes.Length);
             var result=final?rec.Result():rec.PartialResult();
             if(!final&&result==lastJson)continue;
             lastJson=final?null:result;
             using var json=JsonDocument.Parse(result);
             var words=json.RootElement.TryGetProperty(final?"text":"partial",out var t)?t.GetString()??"":"";
-            if(final||words!=last)heard(words,final);
+            if(final&&buttons?.IsDeciding==true){
+                if(heldFinal!=null)heard(heldFinal,true);
+                heldFinal=words;
+            }else if(final||words!=last)heard(words,final);
             last=final?"":words;
         }
     }

@@ -1,7 +1,7 @@
 using System.Diagnostics;
-using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Text;
 
 namespace Studio;
 
@@ -37,25 +37,72 @@ internal static class MiniSkydive {
     }
     static string Engine=>Path.Combine(AppContext.BaseDirectory,"MiniSkydive");
     public static bool Installed=>File.Exists(Path.Combine(Engine,"python.exe"))&&File.Exists(Path.Combine(Engine,"pointer.py"));
-    public static async Task AimAsync(int x,int y,CancellationToken token){
-        token.ThrowIfCancellationRequested();
+    static Process Start(){
         if(!Installed)throw new IOException("Нет модуля MiniSkydive. Повтори установку Суфлёра 4.");
-        var psi=new ProcessStartInfo(Path.Combine(Engine,"python.exe")){WorkingDirectory=Engine,UseShellExecute=false,CreateNoWindow=true};
-        foreach(var arg in new[]{"-I","-B",Path.Combine(Engine,"pointer.py"),x.ToString(CultureInfo.InvariantCulture),y.ToString(CultureInfo.InvariantCulture)})
+        var psi=new ProcessStartInfo(Path.Combine(Engine,"python.exe")){
+            WorkingDirectory=Engine,UseShellExecute=false,CreateNoWindow=true,
+            RedirectStandardInput=true,RedirectStandardOutput=true,
+            StandardInputEncoding=Encoding.ASCII,StandardOutputEncoding=Encoding.ASCII
+        };
+        foreach(var arg in new[]{"-I","-B",Path.Combine(Engine,"pointer.py"),"--session"})
             psi.ArgumentList.Add(arg);
         psi.Environment.Remove("MINISKYDIVE_SIM_DISPLAYS");
-        using var timer=CancellationTokenSource.CreateLinkedTokenSource(token);
-        timer.CancelAfter(TimeSpan.FromSeconds(5));
-        using var process=Process.Start(psi)??throw new IOException("Не удалось запустить MiniSkydive.");
-        using var cancel=timer.Token.Register(()=>{
-            try{if(!process.HasExited)process.Kill();}catch(InvalidOperationException){}catch(System.ComponentModel.Win32Exception){}
-        });
-        await process.WaitForExitAsync(timer.Token).ConfigureAwait(false);
+        return Process.Start(psi)??throw new IOException("Не удалось запустить MiniSkydive.");
+    }
+    // Overlap interpreter startup with Chrome target discovery. Scope the pipe
+    // to this async command, including any prerequisite navigation. No queued
+    // coordinates or shared worker surviving the command.
+    static readonly AsyncLocal<Session> current=new();
+    public static IDisposable Prepare()=>current.Value=new Session(current.Value);
+    public static async Task AimAsync(int x,int y,CancellationToken token){
         token.ThrowIfCancellationRequested();
-        if(process.ExitCode!=0)throw new IOException(process.ExitCode switch {
-            2=>"Точка вне выбранного экрана. Проверь расположение окна Chrome.",
-            3=>"Наведение прервано. Отпусти мышь и оставь окно на выбранном экране.",
-            _=>"MiniSkydive не смог переместить указатель. Проверь доступ к рабочему столу."
-        });
+        using var own=current.Value==null?Prepare():null;
+        await current.Value.Move(x,y,token).ConfigureAwait(false);
+    }
+    sealed class Session(Session previous):IDisposable {
+        readonly Task<Process> started=Task.Run(Start);
+        int busy,closed;
+        static void Abort(Process process){
+            try{if(!process.HasExited)process.Kill();}
+            catch(InvalidOperationException){}catch(System.ComponentModel.Win32Exception){}
+        }
+        public async Task Move(int x,int y,CancellationToken token){
+            if(Volatile.Read(ref closed)!=0||Interlocked.Exchange(ref busy,1)!=0)
+                throw new IOException("Наведение недоступно. Дождись завершения текущего движения.");
+            using var timer=CancellationTokenSource.CreateLinkedTokenSource(token);
+            timer.CancelAfter(TimeSpan.FromSeconds(5));
+            var process=await started.WaitAsync(timer.Token).ConfigureAwait(false);
+            using var cancel=timer.Token.Register(()=>Abort(process));
+            try{
+                timer.Token.ThrowIfCancellationRequested();
+                var point=FormattableString.Invariant($"{x} {y}");
+                await process.StandardInput.WriteLineAsync(point.AsMemory(),timer.Token).ConfigureAwait(false);
+                var status=await process.StandardOutput.ReadLineAsync(timer.Token).ConfigureAwait(false);
+                timer.Token.ThrowIfCancellationRequested();
+                if(status!="0")throw new IOException(status switch {
+                    "2"=>"Точка вне выбранного экрана. Проверь расположение окна Chrome.",
+                    "3"=>"Наведение прервано. Отпусти мышь и оставь окно на выбранном экране.",
+                    _=>"MiniSkydive не смог переместить указатель. Проверь доступ к рабочему столу."
+                });
+            }catch{
+                Abort(process);
+                timer.Token.ThrowIfCancellationRequested();
+                throw;
+            }
+            Volatile.Write(ref busy,0);
+        }
+        public void Dispose(){
+            if(Interlocked.Exchange(ref closed,1)!=0)return;
+            if(current.Value==this)current.Value=previous;
+            // The user can stop while Python is still starting. Don't block
+            // the WPF dispatcher or leave a reader waiting for another point.
+            _=started.ContinueWith(task=>{
+                if(!task.IsCompletedSuccessfully){_=task.Exception;return;}
+                using var process=task.Result;
+                if(Volatile.Read(ref busy)!=0)Abort(process);
+                try{process.StandardInput.Close();}catch(IOException){Abort(process);}
+                process.StandardOutput.Close();
+            },TaskScheduler.Default);
+        }
     }
 }

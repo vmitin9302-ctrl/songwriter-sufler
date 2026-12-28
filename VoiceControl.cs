@@ -1,0 +1,146 @@
+using System.IO;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+using System.Windows.Threading;
+namespace Studio;
+
+sealed partial class AppWindow {
+    CancellationTokenSource readingChrome;
+    ChromeDemo.Seen[] knownPanels;
+    async Task<ChromeDemo.ButtonScreen> PrepareButtons(ShowPlan live){
+        using var cts=new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        readingChrome=cts;
+        try{
+            if(knownPanels==null){
+                var saved=await Task.Run(()=>{
+                    try{return LearnedMap.Current.Load().Where(x=>x.Trail!=null).ToArray();}
+                    catch(IOException){return Array.Empty<ChromeDemo.Seen>();}
+                },cts.Token);
+                cts.Token.ThrowIfCancellationRequested();
+                knownPanels=saved;
+            }
+            var screen=await ChromeDemo.ReadButtons(live.Window,live.Track,live.Instrument,knownPanels,cts.Token);
+            cts.Token.ThrowIfCancellationRequested();
+            if(plan!=live)throw new OperationCanceledException();
+            RememberMap(screen.Rows);
+            return screen;
+        }finally{if(readingChrome==cts)readingChrome=null;}
+    }
+
+    static string CommandTitle(string name,bool click)=>(click?"Нажимаю · ":"Навожу · ")+name;
+    static string StopReason(Exception ex)=>ex is OperationCanceledException?
+        "Время ожидания вышло. Проверь результат в Chrome.":ex.Message;
+    async Task<string> MoveByName(ShowPlan live,ChromeDemo.ButtonScreen screen,string name,bool click){
+        using var cts=new CancellationTokenSource(TimeSpan.FromSeconds(32));
+        move=cts;
+        try{
+            if(!MiniSkydive.Displays().Contains(live.Display))throw new IOException("Изменилось расположение мониторов. Выбери экран заново.");
+            using var pointer=MiniSkydive.Prepare();
+            var result=await ChromeDemo.SpeakAsync(screen,name,click,live.Track,live.Instrument,cts.Token);
+            cts.Token.ThrowIfCancellationRequested();
+            return result;
+        }finally{if(move==cts)move=null;}
+    }
+    // A command may be a line the presenter is reading, or an aside. Only
+    // commit the exact next words of the script and never skip a screen cue.
+    int ReadCommand(string phrase){
+        int end=MatchRu.Align(tokens,confirmed,phrase,true);
+        if(end<=confirmed)return confirmed;
+        var said=phrase.Replace('ё','е');
+        return string.Join(' ',tokens[confirmed..end].Select(MatchRu.Say)).Replace('ё','е')==said?end:confirmed;
+    }
+    async void SpokenAction(ShowPlan live,ChromeDemo.ButtonScreen screen,string name,bool click,string phrase){
+        if(project==null||move!=null||!live.Spoken||plan!=live||voice==null)return;
+        int before=confirmed,end=ReadCommand(phrase),next=limit;
+        Stop();
+        int ticket=session;
+        status.Text=stageStatus.Text=CommandTitle(name,click);
+        feedback.Text="Отпусти мышь. F8 — стоп.";go.Content="Остановить";
+        try{
+            string result=await MoveByName(live,screen,name,click);
+            if(plan!=live||ticket!=session)return;
+            if(end>before){
+                confirmed=end;
+                if(end==tokens.Length){
+                    if(next==cues.Count){
+                        RestoreConfirmed();PaintWords(true);complete=true;Disarm();PaintPlan();
+                        status.Text=stageStatus.Text="Сценарий прочитан";feedback.Text=result;go.Content="Ещё раз";return;
+                    }
+                    Jump(next);
+                    if(cues[next].Screen)return;
+                }else RestoreConfirmed();
+            }
+            ToggleMic();
+        }catch(Exception ex){
+            if(plan!=live||ticket!=session)return;
+            status.Text="Команда на паузе";feedback.ToolTip=feedback.Text=stageStatus.Text=StopReason(ex)+"   ·   Пробел — продолжить";
+            go.Content="Продолжить";
+        }
+    }
+
+    // Reuse the monitor binding, microphone, emergency hotkey and dispatcher
+    // without creating a project or modifying the last saved reading position.
+    void ButtonConsole(){
+        var live=plan;
+        var d=Dialog("Кнопки голосом   ·   Суфлёр",716,670);
+        d.Background=Twilight;
+        var body=new DockPanel{Margin=new Thickness(24,18,24,18)};
+        var signal=T("Подключаюсь…",26,Green,true);
+        var result=T("Дождись статуса «Слушаю».",16,Paper,true);
+        var level=new ProgressBar{Height=5,Minimum=0,Maximum=1,Background=Soft,Foreground=Green,BorderThickness=new Thickness(0),Margin=new Thickness(5,8,5,10)};
+        var names=T("",15);
+        var point=T("",15,Muted);
+        Button retry=null;
+        retry=B("Обновить и продолжить",Listen,true);
+        var hint=T(live.Bare?"Можно сказать отдельно «Песни» или «Все функции». Для коротких и похожих названий добавь «Нажми».":"Скажи «Нажми Все функции» или «Наведи на Песни». Для следующей команды дождись «Слушаю».",15,Muted);
+        Put(body,Stack(Capsule("CHROME   /   ЭКРАН "+live.Display.Name,Green,Paint("#3534988F")),signal,level,result,hint));
+        Put(body,Stack(T("F8 остановит мышь и микрофон суфлёра. Запись FocuSee продолжится.",14,Gold),
+            Row(retry,B("Остановить",Panic))),Dock.Bottom);
+        Put(body,new ScrollViewer{VerticalScrollBarVisibility=ScrollBarVisibility.Auto,Content=Stack(
+            Card(Stack(T("Нажми…",18,Gold,true),names),14),Card(Stack(T("Наведи на…",18,Green,true),point),14))});
+        d.Content=body;
+        void Pause(string reason){
+            Stop();level.Value=0;signal.Text="Пауза";signal.Foreground=Gold;
+            result.Text=reason;retry.IsEnabled=true;
+        }
+        async void Run(ChromeDemo.ButtonScreen screen,string name,bool click){
+            Stop();
+            int ticket=session;
+            retry.IsEnabled=false;level.Value=0;signal.Text=CommandTitle(name,click);
+            result.Text="Отпусти мышь. F8 — стоп.";
+            try{
+                string answer=await MoveByName(live,screen,name,click);
+                if(ticket!=session||plan!=live)return;
+                result.Text=answer;Listen();
+            }catch(Exception ex){if(ticket==session&&plan==live)Pause(StopReason(ex));}
+        }
+        async void Listen(){
+            if(!d.IsLoaded||plan!=live||move!=null)return;
+            Stop();int ticket=session;
+            retry.IsEnabled=false;signal.Text="Проверяю кнопки…";signal.Foreground=Green;
+            try{
+                var screen=await PrepareButtons(live);
+                if(plan!=live||ticket!=session)return;
+                var press=screen.Examples(true);
+                names.Text=press.Length==0?"На этом экране доступно только наведение.":string.Join("   ·   ",press);
+                point.Text=string.Join("   ·   ",screen.Examples(false));
+                var v=new Voice(DeviceIndex(),db.Room);voice=v;
+                v.Level+=x=>Dispatcher.InvokeAsync(()=>{if(v==voice)level.Value=x;});
+                v.Button+=(name,click,_)=>Dispatcher.InvokeAsync(()=>{
+                    if(ticket==session&&v==voice&&ready&&plan==live)Run(screen,name,click);
+                });
+                v.Failed+=s=>Dispatcher.InvokeAsync(()=>{if(ticket==session&&v==voice)Pause(s);});
+                await v.Start(null,screen.Names,live.Bare);
+                if(ticket!=session||v!=voice||plan!=live)return;
+                ready=true;level.Value=0;signal.Text="Слушаю";retry.IsEnabled=true;
+                if(!result.Text.StartsWith("Готово")&&!result.Text.StartsWith("Указатель"))result.Text="Произнеси одну команду и сделай короткую паузу.";
+            }catch(Exception e){if(ticket==session&&plan==live)Pause(StopReason(e));}
+        }
+        closeButtons=()=>{if(d.IsVisible)d.Close();};
+        d.Loaded+=(_,_)=>Listen();
+        d.PreviewKeyDown+=(_,e)=>{if(e.Key==System.Windows.Input.Key.Escape){e.Handled=true;Panic();}};
+        d.Closing+=(_,_)=>{closeButtons=null;Disarm();Stop();};
+        try{d.ShowDialog();}finally{closeButtons=null;Disarm();Stop();}
+    }
+}

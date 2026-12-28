@@ -73,7 +73,7 @@ sealed partial class AppWindow:Window {
     void Note(string s)=>MessageBox.Show(this,s,"Суфлёр",MessageBoxButton.OK,MessageBoxImage.Information);
     bool Ask(string s)=>MessageBox.Show(this,s,"Суфлёр",MessageBoxButton.YesNo,MessageBoxImage.Question)==MessageBoxResult.Yes;
     AppWindow(Library data,bool test=false){
-        db=data;smoke=test;Title="Суфлёр   /   Сонграйтер     ·     4.2.2";Width=1220;Height=845;
+        db=data;smoke=test;Title="Суфлёр   /   Сонграйтер     ·     4.3.0";Width=1220;Height=845;
         MinWidth=850;MinHeight=570;Background=Ink;Foreground=Paper;FontFamily=StudioFont;UseLayoutRounding=true;
         WindowStartupLocation=WindowStartupLocation.CenterScreen;
         if(SystemParameters.WorkArea.Height<Height||SystemParameters.WorkArea.Width<Width)WindowState=WindowState.Maximized;
@@ -123,7 +123,7 @@ sealed partial class AppWindow:Window {
         if(project!=null)Save();
         project=null;editing=false;
         root=new DockPanel{Margin=new Thickness(30,22,30,19)};
-        var brand=Stack(T("СОНГРАЙТЕР   /   СУФЛЁР",18,Gold,true),T("СТУДИЯ     4.2.2",11,Muted,true));
+        var brand=Stack(T("СОНГРАЙТЕР   /   СУФЛЁР",18,Gold,true),T("СТУДИЯ     4.3.0",11,Muted,true));
         var top=new DockPanel{Margin=new Thickness(3,0,3,16)};
         Put(top,Row(B("＋ Новый проект",()=>Edit(null),true),B("Микрофон",()=>Settings(true)),B("Настройки",()=>Settings(false))),Dock.Right);
         Put(top,brand);Put(root,top);
@@ -369,7 +369,7 @@ sealed partial class AppWindow:Window {
     void ApplySpeech(string raw,bool final){
         if(string.IsNullOrWhiteSpace(raw)&&pending==confirmed)return;
         int previous=pending,wasConfirmed=confirmed;
-        bool strictEnd=plan!=null&&limit>first&&cues[limit-1].Action!="";
+        bool strictEnd=ScriptPlan&&limit>first&&cues[limit-1].Action!="";
         int commandStart=strictEnd&&ends.Length>1?ends[^2]:0;
         pending=aligner.Align(tokens,confirmed,raw,final,strictEnd,commandStart);
         stable=final?pending:Math.Max(confirmed,Math.Min(pending,Math.Max(previous,pending-1)));
@@ -419,6 +419,7 @@ sealed partial class AppWindow:Window {
     void Stop(){
         bool interrupted=move!=null;
         CancelMovement();
+        readingChrome?.Cancel();readingChrome=null;
         session++;retrying=false;
         bool testing=probe;
         var old=voice;voice=null;ready=false;probe=false;
@@ -460,7 +461,7 @@ sealed partial class AppWindow:Window {
         var section=new List<string>();var endOffsets=new List<int>();
         while(limit<cues.Count&&!cues[limit].Screen&&section.Count<2000){
             section.AddRange(MatchRu.Words(cues[limit++].Text));endOffsets.Add(section.Count);
-            if(plan!=null&&cues[limit-1].Action!="")break;
+            if(ScriptPlan&&cues[limit-1].Action!="")break;
         }
         ends=endOffsets.ToArray();tokens=section.ToArray();
         basis=0;stable=confirmed=pending=offset;
@@ -494,10 +495,26 @@ sealed partial class AppWindow:Window {
             v.Level+=x=>Dispatcher.InvokeAsync(()=>{if(v==voice){if(calibration!=null)calibration(x);else meter.Value=x;}});
             v.Heard+=(s,f)=>Dispatcher.InvokeAsync(()=>{if(v!=voice)return;if(sample!=null)sample(s,f);else Hear(s,f);});
             v.Failed+=s=>Dispatcher.InvokeAsync(()=>Error(s,true));
-            await v.Start(input??MatchRu.Words(TestPhrase));
+            var live=plan;
+            bool listen=!probe&&live is {Spoken:true};
+            ChromeDemo.ButtonScreen screen=null;
+            if(listen){
+                try{screen=await PrepareButtons(live);}
+                catch(Exception ex){
+                    if(v!=voice)return;
+                    Panic();
+                    feedback.Text=stageStatus.Text=ex is OperationCanceledException?"Chrome долго не отвечает. Проверь вкладку.":ex.Message;
+                    return;
+                }
+                if(v!=voice||live!=plan)return;
+                v.Button+=(name,click,phrase)=>Dispatcher.InvokeAsync(()=>{
+                    if(v==voice&&live==plan&&ticket==session&&ready)SpokenAction(live,screen,name,click,phrase);
+                });
+            }
+            await v.Start(input??MatchRu.Words(TestPhrase),screen?.Names,listen&&live.Bare);
             if(v!=voice)return;
             ready=true;onReady?.Invoke();
-            if(!probe){stageStatus.Text="";status.Text="Слушаю";go.Content="Пауза";feedback.Text="Читай с выделенного слова.";}
+            if(!probe){stageStatus.Text="";status.Text="Слушаю";go.Content="Пауза";feedback.Text=listen?"Для управления сделай паузу и скажи «Нажми» или «Наведи на» и название.":"Читай с выделенного слова.";}
         }catch(Exception e){Error(e.Message,e is IOException);}
     }
     void ToggleFocus(){
@@ -674,6 +691,7 @@ sealed partial class AppWindow:Window {
         Check(screen.line==1&&screen.pending==4&&screen.words[4].Foreground==Gold,"saved project reopens on correct word");
         string fixture=Environment.GetEnvironmentVariable("SUFLER_SPEECH_TEST");
         if(!string.IsNullOrEmpty(fixture)){
+            ChromeDemo.CheckCommandAudio(Path.GetDirectoryName(fixture),Check);
             var pcm=File.ReadAllBytes(fixture);
             Check(pcm.Length>16000 && pcm.Length%2==0,"synthetic Russian PCM, 16 kHz");
             foreach(bool improve in new[]{true,false}){

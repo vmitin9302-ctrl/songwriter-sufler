@@ -11,8 +11,10 @@ using static Studio.TextTools;
 namespace Studio;
 
 sealed partial class AppWindow {
-    sealed record ShowPlan(MiniSkydive.Display Display,ChromeDemo.Binding Window,string Track,string Instrument);
+    sealed record ShowPlan(MiniSkydive.Display Display,ChromeDemo.Binding Window,string Track,string Instrument,bool Spoken=false,bool Bare=false);
     ShowPlan plan;
+    bool ScriptPlan=>plan is {Spoken:false};
+    Action closeButtons;
     string trackName="",instrumentName="";
     long lastDisplay;
     Button director,manual;
@@ -27,12 +29,12 @@ sealed partial class AppWindow {
         if(director==null||project==null||editing||cues.Count==0)return;
         var action=cues[line].Action;
         director.Content=plan==null?"Показ в Chrome":"Показ включён";
-        manual.Visibility=plan!=null&&action!=""&&move==null?Visibility.Visible:Visibility.Collapsed;
+        manual.Visibility=ScriptPlan&&action!=""&&move==null?Visibility.Visible:Visibility.Collapsed;
         manual.ToolTip=Description(action);
         stateLabel.Visibility=plan==null?Visibility.Collapsed:Visibility.Visible;
         if(plan!=null){
             stateLabel.Text="Chrome"+"   ·   экран "+plan.Display.Name+
-                (action==""?"":"   /   "+Description(action))+"    ·    F8 стоп";
+                (plan.Spoken?plan.Bare?"   /   По названию":"   /   Голосовые команды":action==""?"":"   /   "+Description(action))+"    ·    F8 стоп";
             stateLabel.Foreground=Green;
         }
     }
@@ -41,7 +43,7 @@ sealed partial class AppWindow {
         pendingMove?.Cancel();
     }
     void Disarm(){
-        CancelMovement();plan=null;
+        CancelMovement();plan=null;knownPanels=null;
         if(hook!=null){
             UnregisterHotKey(hook.Handle,HotkeyId);
             hook.RemoveHook(StopKey);hook=null;
@@ -51,6 +53,7 @@ sealed partial class AppWindow {
         if(plan==null)return;
         Disarm();
         Stop();
+        closeButtons?.Invoke();
         if(project!=null&&!editing){
             PaintPlan();
             status.Text=stageStatus.Text="Показ остановлен";
@@ -92,7 +95,7 @@ sealed partial class AppWindow {
             }catch(Exception e){Note(e.Message);}
         }
         var panel=Card(Stack(T("Сонграйтер в Chrome",17,Gold,true),
-            Row(B("Карта приложения",ShowSiteMap,true),B(p==null?"Загрузить обзор":"Новогодний обзор",Load))),11);
+            Row(B("Кнопки голосом",Demonstration,true),B("Карта приложения",ShowSiteMap),B(p==null?"Загрузить обзор":"Новогодний обзор",Load))),11);
         panel.Background=Blend(.55,"#6834777A","#50265766","#472C3652");return panel;
     }
     static void OpenSite(){
@@ -112,13 +115,10 @@ sealed partial class AppWindow {
         }catch(Exception){ /* The optional index never interrupts the take. */ }
     }
     void Demonstration(){
-        if(project==null||editing)return;
+        if(editing)return;
+        bool standalone=project==null;
         Stop();Disarm();PaintPlan();
-        var marked=cues.Select((c,i)=>(c,i)).Where(x=>x.c.Action!="").ToList();
-        if(marked.Count==0){
-            if(Ask("В проекте нет меток показа. Открыть карту приложения, чтобы скопировать метку для редактора?"))ShowSiteMap();
-            return;
-        }
+        var marked=cues.Select((c,i)=>(c,i)).Where(x=>!standalone&&x.c.Action!="").ToList();
         var d=Dialog("Показ в Chrome   ·   Суфлёр 4",756,814);
         d.Background=Twilight;
         var layout=new DockPanel{Margin=new Thickness(22,18,22,18)};
@@ -135,6 +135,19 @@ sealed partial class AppWindow {
         var jumpToFirst=new CheckBox{Content="Сразу к первой реплике с наведением",IsChecked=false,Foreground=Paper,FontSize=15,Margin=new Thickness(6,9,6,8)};
         fromStart.Checked+=(_,_)=>jumpToFirst.IsChecked=false;
         jumpToFirst.Checked+=(_,_)=>fromStart.IsChecked=false;
+        var spoken=new CheckBox{Content="Голосовые команды без меток",IsChecked=marked.Count==0,IsEnabled=marked.Count>0,Foreground=Green,FontSize=17,FontWeight=FontWeights.Bold,Margin=new Thickness(6)};
+        var bare=new CheckBox{Content="Нажимать и по одному названию без «нажми»",IsChecked=false,Foreground=Paper,FontSize=15,Margin=new Thickness(6)};
+        var options=Stack(T("Говори отдельной фразой. «Нажми Все функции», «Открой Песни» или «Наведи на Песни». После короткой паузы суфлёр выполнит одну команду.",14,Muted),
+            bare,T("С этой галочкой отдельное «Песни» тоже откроет раздел. Для обычного рассказа оставь её выключенной.",13,Muted));
+        var markedList=new StackPanel();
+        void SwitchMode(){
+            bool byName=spoken.IsChecked==true;
+            options.Visibility=byName?Visibility.Visible:Visibility.Collapsed;
+            markedList.Visibility=byName?Visibility.Collapsed:Visibility.Visible;
+            if(byName)jumpToFirst.IsChecked=false;
+        }
+        spoken.Checked+=(_,_)=>SwitchMode();spoken.Unchecked+=(_,_)=>SwitchMode();
+        SwitchMode();
         bool Checking=false;
         using var closed=new CancellationTokenSource();
         d.Closed+=(_,_)=>closed.Cancel();
@@ -145,13 +158,18 @@ sealed partial class AppWindow {
             }
             if(!MiniSkydive.Installed){alert.Text="Переустанови Суфлёр 4. Модуль MiniSkydive отсутствует.";return;}
             int firstAction=marked.FirstOrDefault(x=>x.c.Action=="@ФОТО_AI").i;
-            int at=fromStart.IsChecked==true?0:jumpToFirst.IsChecked==true?(firstAction>0?firstAction:marked[0].i):line;
+            bool commands=spoken.IsChecked==true;
+            int at=standalone||fromStart.IsChecked==true?0:!commands&&marked.Count>0&&jumpToFirst.IsChecked==true?(firstAction>0?firstAction:marked[0].i):line;
+            if(!standalone&&commands){
+                while(at<cues.Count&&cues[at].Screen)at++;
+                if(at>=cues.Count){alert.Text="Выбери раздел с текстом или открой «Кнопки голосом» из проектов.";return;}
+            }
             using var timeout=CancellationTokenSource.CreateLinkedTokenSource(closed.Token);
             timeout.CancelAfter(TimeSpan.FromSeconds(10));
             Checking=true;area.IsEnabled=false;
             try{
                 alert.Text="Ищу окно Сонграйтера на экране "+chosen.Name+"…";
-                var window=await ChromeDemo.ConnectAsync(chosen.Handle,Winter(project)&&at<=firstAction,timeout.Token);
+                var window=await ChromeDemo.ConnectAsync(chosen.Handle,!commands&&Winter(project)&&at<=firstAction,timeout.Token);
                 timeout.Token.ThrowIfCancellationRequested();
                 if(!start){
                     var scanned=await ChromeDemo.ScanBoundAsync(window,timeout.Token);
@@ -160,52 +178,50 @@ sealed partial class AppWindow {
                     alert.Text=$"Вижу Сонграйтер на экране {chosen.Name}. Элементов в карте — {scanned.Count}. Можно начинать.";
                     return;
                 }
-                if(!Enable(new ShowPlan(chosen,window,title.Text.Trim(),instrument.Text.Trim()))){
+                if(!Enable(new ShowPlan(chosen,window,title.Text.Trim(),instrument.Text.Trim(),commands,commands&&bare.IsChecked==true))){
                     alert.Text="F8 занята. Освободи клавишу аварийной остановки и повтори.";return;
                 }
-                if(at!=line||fromStart.IsChecked==true||jumpToFirst.IsChecked==true||cues[line].Action!="")Jump(at);
+                if(!standalone&&(at!=line||fromStart.IsChecked==true||jumpToFirst.IsChecked==true||!commands&&cues[line].Action!=""))Jump(at);
                 d.DialogResult=true;
             }catch(OperationCanceledException){alert.Text="Не дождался Chrome. Проверь окно и повтори.";}
             catch(Exception ex){Disarm();PaintPlan();alert.Text=ex.Message;}
             finally{Checking=false;area.IsEnabled=true;}
         }
-        Put(layout,Stack(Capsule("EASYSONG.RU   /   CHROME",Green,Paint("#3534988F")),T("Читаешь ты, мышь ведёт суфлёр",25,Paper,true)));
-        Put(layout,Stack(alert,Row(B("Начать по голосу",()=>Connect(true),true),B("Проверить окно",()=>Connect(false)),B("Только чтение",d.Close))),Dock.Bottom);
+        Put(layout,Stack(Capsule("EASYSONG.RU   /   CHROME",Green,Paint("#3534988F")),T(standalone?"Кнопки голосом":"Читаешь ты, мышь ведёт суфлёр",25,Paper,true)));
+        Put(layout,Stack(alert,Row(B("Начать по голосу",()=>Connect(true),true),B("Проверить окно",()=>Connect(false)),B(standalone?"Отмена":"Только чтение",d.Close))),Dock.Bottom);
         Add(Card(Stack(T("1    Открой Сонграйтер в Chrome",17,Gold,true),
-            T("Выбери тот же монитор, который записывает FocuSee. Оставь суфлёр на другом. В Chrome должна быть видна главная страница твоего аккаунта.",14,Muted),
+            T("Выбери тот же монитор, который записывает FocuSee. Оставь суфлёр на другом. Оставь одно видимое окно Сонграйтера на выбранном экране.",14,Muted),
             displays,Row(B("Открыть сайт",()=>{try{OpenSite();}catch(Exception ex){alert.Text=ex.Message;}}),
                 B("Карта приложения",()=>{d.Close();Dispatcher.InvokeAsync(ShowSiteMap);}))),12));
-        if(marked.Any(x=>TextTools.RouteTag(x.c.Action)||x.c.Action=="@ТРЕК"||x.c.Action=="@УЛУЧШИТЬ_ЗВУЧАНИЕ"||x.c.Action is "@ИНСТРУМЕНТАЛ" or "@СТУДИЯ_МУЗЫКА" or "@СТУДИЯ_ВОКАЛ")){
-            var tracks=Stack(T("2    Треки для показа",17,Gold,true),
-                T("Для маршрутов через меню песни впиши точное название трека. Для других разделов оставь поле пустым.",14,Muted),title);
-            if(marked.Any(x=>x.c.Action is "@ИНСТРУМЕНТАЛ" or "@СТУДИЯ_МУЗЫКА")){
-                tracks.Children.Add(T("Инструментал для студии, если есть",14,Muted));tracks.Children.Add(instrument);
-            }
-            if(marked.Any(x=>x.c.Action is "@СТУДИЯ_ВОКАЛ" or "@СТУДИЯ_МУЗЫКА"))
-                tracks.Children.Add(T("Для указанных песен откроется студия. Сайт подготовит бесплатный фрагмент до 30 секунд. Воспроизведение и заказ обработки остаются за тобой.",14,Muted));
-            Add(Card(tracks,12));
-        }
+        var mode=Stack(marked.Count==0?T("Голосовые команды без меток",17,Green,true):spoken,options,markedList);
+        if(!standalone)mode.Children.Add(fromStart);
+        Add(Card(mode,12));
+        var tracks=Stack(T("Песня с вокалом",14,Paper,true),title,T("Инструментал",14,Paper,true),instrument,
+            T("Для меню песни или студии введи точное название. При открытии студии сайт подготовит бесплатный фрагмент. Запуск воспроизведения и заказ обработки остаются за тобой.",14,Muted));
+        Add(Card(new Expander{Header="Треки для показа  ·  необязательно",Foreground=Gold,FontSize=16,
+            IsExpanded=marked.Any(x=>x.c.Action is "@ТРЕК" or "@СТУДИЯ_ВОКАЛ" or "@СТУДИЯ_МУЗЫКА" or "@ИНСТРУМЕНТАЛ" or "@УЛУЧШИТЬ_ЗВУЧАНИЕ"),Content=tracks},12));
         var group=new StackPanel();
         foreach(var (cue,i) in marked){
             var row=new DockPanel();Put(row,T(Description(cue.Action),13,Gold,true),Dock.Right);
             var label=T($"{i+1}   {cue.Text}",13);label.TextWrapping=TextWrapping.NoWrap;label.ToolTip=cue.Text;label.TextTrimming=TextTrimming.CharacterEllipsis;
             Put(row,label);group.Children.Add(row);
         }
-        Add(Card(Stack(T("После реплик   ·   "+marked.Count+" действий",16,Green,true),
+        markedList.Children.Add(Stack(T("После реплик   ·   "+marked.Count+" действий",16,Green,true),
             T("Для знакомых инструментов суфлёр сам откроет главное меню и «Все функции». В редакторе он может выбрать вкладку перед настройкой.",13,Muted),
-            new ScrollViewer{Content=group,MaxHeight=90,VerticalScrollBarVisibility=ScrollBarVisibility.Auto},fromStart,jumpToFirst),12));
+            new ScrollViewer{Content=group,MaxHeight=90,VerticalScrollBarVisibility=ScrollBarVisibility.Auto},jumpToFirst));
         Add(T("Суфлёр нажимает кнопки навигации и меняет макет без сохранения. При выходе из редактора несохранённый пример пропадёт. Скрой личные данные заранее. Не двигай мышь во время переходов. F8 — стоп.",14,Muted));
         Put(layout,new ScrollViewer{Content=area,VerticalScrollBarVisibility=ScrollBarVisibility.Auto});
         if(d.ShowDialog()==true&&plan!=null){
-            Learn(plan);
+            if(standalone){ButtonConsole();return;}
+            if(!plan.Spoken)Learn(plan);
             ToggleMic();
         }
     }
     // A manual jump never executes a command. Only a final match at a boundary
     // or the dedicated manual control can start one operation at a time.
-    bool EndOfCommand(bool final)=>plan!=null&&final&&limit>first&&confirmed==tokens.Length&&cues[limit-1].Action!="";
+    bool EndOfCommand(bool final)=>ScriptPlan&&final&&limit>first&&confirmed==tokens.Length&&cues[limit-1].Action!="";
     async void RunStep(bool resume){
-        if(plan==null||project==null||move!=null||cues[line].Action=="")return;
+        if(!ScriptPlan||project==null||move!=null||cues[line].Action=="")return;
         int current=line;
         var cue=cues[current];
         var sessionPlan=plan;
@@ -218,6 +234,7 @@ sealed partial class AppWindow {
         try{
             if(!MiniSkydive.Displays().Contains(sessionPlan.Display))
                 throw new IOException("Изменилось расположение мониторов. Открой «Показ в Chrome» ещё раз.");
+            using var pointer=MiniSkydive.Prepare();
             string selected=cue.Action is "@ИНСТРУМЕНТАЛ" or "@СТУДИЯ_МУЗЫКА"?sessionPlan.Instrument:sessionPlan.Track;
             string result=await ChromeDemo.RunAsync(cue.Action,selected,sessionPlan.Window,cts.Token);
             if(move!=cts||plan!=sessionPlan)return;
@@ -273,6 +290,9 @@ sealed partial class AppWindow {
             check(EndOfCommand(true)&&move==null,"complete match at boundary "+i);
         }
         Jump(3);check(move==null&&cues[line].Screen,"manual navigation never clicks");
+        plan=plan with{Spoken=true};Jump(0);BeginWindow(0);
+        ApplySpeech("открою раздел с песнями",true);
+        check(limit==3&&line==1&&manual.Visibility==Visibility.Collapsed&&!EndOfCommand(true),"free speech never fires script directives");
         Panic();check(plan==null&&move==null,"emergency disarms");
         Read(new Project{Script="Сегодня я коротко расскажу про новую студию.\nОткрою раздел с песнями.\n@ПЕСНИ",Title="Пересказ"});
         plan=new ShowPlan(new MiniSkydive.Display(1,"2",-1920,0,1920,1080,false),new ChromeDemo.Binding(1,0,0),"Трек","");

@@ -25,6 +25,8 @@ static class SpeechChecks {
         Test("uncertain input cannot fill a missing word","Я не согласен","я [unk] согласен",1);
         Test("accents and uppercase yo","Ещё раз, друзья!","ЕЩЁ ра́з друзья",3);
         Test("abbreviation","Нажмите QR-код","нажмите ку ар код",2);
+        Test("release formats","MP3 WAV AI QR","эм пэ три вэйв эй ай ку ар",4);
+        Test("alternate wave","WAV","вейв",1);
         Test("partial abbreviation","Нажмите QR-код","нажмите кью ар",1);
         Test("currency","Оплата 1 000 ₽","оплата тысяча рублей",2);
         Test("missing unit","Оплата 1 000 ₽","оплата тысяча",1);

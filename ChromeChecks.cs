@@ -25,6 +25,7 @@ static partial class ChromeDemo {
         void Log(string line)=>File.AppendAllText("smoke.txt",line+Environment.NewLine);
         Binding b=null;
         try{
+            using var pointer=MiniSkydive.Prepare();
             var watch=Stopwatch.StartNew();
             while(b==null&&watch.ElapsedMilliseconds<12000&&!process.HasExited){
                 await Task.Delay(260,token).ConfigureAwait(false);
@@ -45,10 +46,43 @@ static partial class ChromeDemo {
             Log("Chrome map hover OK");
             await RunAsync("@ПОКАЗАТЬ /webapp/ | Песни","",b,token);
             Log("Chrome voice map marker OK");
+            async Task<ButtonScreen> Listen()=>await ReadButtons(b,"","",[],token);
+            async Task Command(string name,bool click=true){
+                var current=await Listen();
+                Log("SPOKEN "+name+" => "+current.Find(name,click)?.Tag);
+                await SpeakAsync(current,name,click,"","",token);
+            }
+            var original=await Listen();
+            await Command("песни",false);
+            await Inspect(()=>MustStay(b,"/webapp/"),token);
+            await Command("мои песни");
+            await Inspect(()=>MustStay(b,"/webapp/songs"),token);
+            bool blocked=false;
+            try{await SpeakAsync(original,"главная",true,"","",token);}
+            catch(IOException){blocked=true;}
+            if(!blocked)throw new IOException("Voice accepted command from stale page.");
+            await Command("создать инструментал");
+            await Inspect(()=>MustStay(b,"/webapp/create?mode=instrumental"),token);
+            await Command("главная");
+            await Command("мои релизы");
+            await Inspect(()=>MustStay(b,"/webapp/releases"),token);
+            await Command("главная");
+            await Command("создать песню");
+            await Command("разделы");
+            await Command("подсказки");
+            var panel=await Listen();
+            if(panel.Find("подробнее",true)==null||panel.Find("удалить",true)!=null||panel.Find("оплатить",true)!=null)
+                throw new IOException("Spoken structural panel check failed.");
+            await Command("главная");
+            await Command("фотоконкурс");
+            await Command("правила конкурса");
+            await Command("закрыть конкурс");
+            await Inspect(()=>MustStay(b,"/webapp/"),token);
+            Log("Chrome spoken commands, hover, instrument, releases, contest, tabs, stale page and blocked clicks OK");
             foreach(var (tag,dest) in new[]{("@УБРАТЬ_ВОКАЛ","/webapp/split?tool=vocal"),
                 ("@СОЗДАТЬ_ПЕСНЮ","/webapp/create"),("@ГЛАВНАЯ","/webapp/")}){
                 Log("AUTO "+tag);
-                await RunAsync(tag,"",b,token);
+                if(tag=="@УБРАТЬ_ВОКАЛ")await Command("убрать вокал");else await RunAsync(tag,"",b,token);
                 await Task.Delay(220,token);
                 await Inspect(()=>MustStay(b,dest),token);
             }

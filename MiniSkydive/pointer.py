@@ -1,4 +1,4 @@
-"""One offline pointer move in physical screen pixels. Windows x64 only.
+"""Guarded offline pointer moves in physical screen pixels. Windows x64 only.
 
 Modified for Sufler from MiG-NJU/MiniSkydive at commit
 ea8252910bd03098c0fe0563aabea74e0f2f65fd, Apache-2.0.
@@ -147,10 +147,9 @@ class WindowsExecutor:
         self._send_inputs([self._mouse_input(MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK, ax, ay)])
 
 
-# Sufler additions. Esc and all five physical mouse buttons have priority.
-_STOP_KEYS = (0x1B, 0x01, 0x02, 0x04, 0x05, 0x06)
-_DURATION = 0.450
-_FRAMES = 27
+# Check F8 here as well as in the WPF window, even when its dispatcher is busy.
+_STOP_KEYS = (0x77, 0x1B, 0x01, 0x02, 0x04, 0x05, 0x06)
+_FPS = 120
 
 
 def _configure(user32):
@@ -168,21 +167,37 @@ def _configure(user32):
     user32.SendInput.restype = ctypes.c_uint32
 
 
-def _point(start, end, frame):
+def _frames(start, end):
+    # Short movements should not consume the same time as crossing a monitor.
+    dx, dy = end[0] - start[0], end[1] - start[1]
+    distance = (dx * dx + dy * dy) ** 0.5
+    return min(42, round(6 + 0.75 * distance ** 0.5)) if distance else 0
+
+
+def _point(start, end, frame, frames):
     # Continuous 0.45-of-remaining correction, retimed for the presenter.
     # Smooth the start and scale the finite series to reach the exact endpoint.
-    t = max(0, min(_FRAMES, frame)) / _FRAMES
-    steps = 4.0
+    t = frame / frames
+    steps = 1.5
     u = t * t * (3 - 2 * t)
     progress = (1 - (1 - 0.45) ** (steps * u)) / (1 - (1 - 0.45) ** steps)
     return tuple(round(a + (b - a) * progress) for a, b in zip(start, end))
 
 
-def _on_screen(user32, pos, bounds):
+def _monitor(user32, pos, bounds):
     x, y = pos
     left, top, width, height = bounds
-    return (left <= x < left + width and top <= y < top + height
-            and bool(user32.MonitorFromPoint(_POINT(x, y), 0)))
+    if left <= x < left + width and top <= y < top + height:
+        return user32.MonitorFromPoint(_POINT(x, y), 0)
+
+
+def _connected(user32, a, b, bounds):
+    # Sample every pixel at monitor boundaries. Two valid frames on opposite
+    # sides of a narrow desktop gap must not be treated as adjacent screens.
+    dx, dy = b[0] - a[0], b[1] - a[1]
+    n = max(abs(dx), abs(dy))
+    return all(_monitor(user32, (round(a[0] + dx * i / n), round(a[1] + dy * i / n)), bounds)
+               for i in range(1, n))
 
 
 def _stopped(user32, window, expected, actual):
@@ -197,29 +212,75 @@ def _stopped(user32, window, expected, actual):
 def _glide(user32, target, executor, bounds_fn, cursor_fn, clock, sleep):
     window = user32.GetForegroundWindow()
     bounds = bounds_fn()
-    if not _on_screen(user32, target, bounds):
+    destination = _monitor(user32, target, bounds)
+    if not destination:
         return 2
     start = cursor_fn()
     if start is None or _stopped(user32, window, start, start):
         return 3
-    # Resolve the entire trajectory before moving. Never jump a gap between displays.
-    path = [_point(start, target, i) for i in range(1, _FRAMES + 1)]
-    if not all(_on_screen(user32, p, bounds) for p in path):
+    previous = _monitor(user32, start, bounds)
+    if not previous:
         return 3
+    # Resolve the entire trajectory before moving. Never jump a gap between displays.
+    frames = _frames(start, target)
+    path = []
+    last = start
+    for i in range(1, frames + 1):
+        pos = _point(start, target, i, frames)
+        monitor = _monitor(user32, pos, bounds)
+        if not monitor or (monitor != previous and not _connected(user32, last, pos, bounds)):
+            return 3
+        path.append((pos, monitor))
+        last, previous = pos, monitor
     expected = start
     began = clock()
-    for i, pos in enumerate(path, start=1):
-        due = began + _DURATION * i / _FRAMES
-        sleep(max(0, due - clock()))
-        if clock() > due + 0.100 or bounds_fn() != bounds:
+    for i, (pos, monitor) in enumerate(path, start=1):
+        due = began + i / _FPS
+        delay = due - clock()
+        if delay > 0:
+            sleep(delay)
+        now = clock()
+        if (now > due + 0.100 or bounds_fn() != bounds
+                or _monitor(user32, target, bounds) != destination
+                or _monitor(user32, pos, bounds) != monitor):
             return 3
         if _stopped(user32, window, expected, cursor_fn()):
             return 3
+        # If Windows woke us late, don't burst stale packets into the recorder.
+        if i < frames and now >= began + (i + 1) / _FPS:
+            continue
         if pos != expected:
             executor._move_abs(*pos)
             expected = pos
     sleep(0.016)
-    return 3 if _stopped(user32, window, expected, cursor_fn()) else 0
+    actual = cursor_fn()
+    if (_stopped(user32, window, target, actual) or bounds_fn() != bounds
+            or _monitor(user32, actual, bounds) != destination):
+        return 3
+    return 0
+
+
+def _target(args):
+    if len(args) == 2 and all(s.isascii() and 1 <= len(s) <= 11 and
+                              s.removeprefix("-").isdecimal() for s in args):
+        result = tuple(map(int, args))
+        if all(-2147483648 <= x <= 2147483647 for x in result):
+            return result
+
+
+def _session(source, sink, move):
+    # One in-flight request from the parent's anonymous pipe. No commands,
+    # names or saved targets, and no continuation after any failed move.
+    while line := source.readline(26):
+        target = None
+        if line.endswith(b"\n") and line.isascii():
+            target = _target(line[:-1].removesuffix(b"\r").decode("ascii").split(" "))
+        status = move(target) if target is not None else 2
+        sink.write(f"{status}\n".encode("ascii"))
+        sink.flush()
+        if status:
+            return status
+    return 0
 
 
 def _check():
@@ -243,12 +304,17 @@ def _check():
         key = None
         window = 12
         interfere = False
+        gap = None
+        switch = False
+        hit_stop = False
 
         def GetForegroundWindow(self):
             return self.window
 
         def MonitorFromPoint(self, pt, flags):
-            return 1
+            if pt.x == self.gap:
+                return None
+            return 1 if pt.x < 0 else 2
 
         def GetAsyncKeyState(self, key):
             return 0x8000 if key == self.key else 0
@@ -262,13 +328,23 @@ def _check():
             self.now += seconds
             if self.interfere and self.moves == 3:
                 self.pos = (1000, 900)
+            if self.switch and self.moves == 3:
+                self.window = 13
+            if self.hit_stop and self.moves == 3:
+                self.key = 0x77
 
         def run(self, target=(1010, -50)):
             return _glide(self, target, self, lambda: bounds, lambda: self.pos, lambda: self.now, self.wait)
 
     sim = SimulatedDisplay()
     require(sim.run() == 0 and sim.pos == (1010, -50) and sim.moves > 20)
-    require(0.45 <= sim.now <= 0.48)
+    require(0.33 <= sim.now <= 0.37)
+    sim = SimulatedDisplay()
+    require(sim.run(sim.pos) == 0 and sim.moves == 0 and sim.now == 0.016)
+    require(sim.run((-960, 300)) == 0 and sim.pos == (-960, 300) and sim.now < 0.14)
+    sim = SimulatedDisplay()
+    sim.gap = 0
+    require(sim.run() == 3 and not sim.moves)
     sim = SimulatedDisplay()
     require(sim.run((1920, 100)) == 2 and not sim.moves)
     for key in _STOP_KEYS:
@@ -280,6 +356,18 @@ def _check():
     sim = SimulatedDisplay()
     sim.interfere = True
     require(sim.run() == 3 and sim.moves == 3)
+    sim = SimulatedDisplay()
+    sim.switch = True
+    require(sim.run() == 3 and sim.moves == 3)
+    sim = SimulatedDisplay()
+    sim.hit_stop = True
+    require(sim.run() == 3 and sim.moves == 3)
+    from io import BytesIO
+    sim = SimulatedDisplay()
+    sink = BytesIO()
+    require(_session(BytesIO(b"-995 290\r\n-900 250\n1 2 3\n1 0\n"), sink, sim.run) == 2)
+    require(sink.getvalue() == b"0\n0\n2\n" and sim.pos == (-900, 250))
+    require(_session(BytesIO(b"1 1"), BytesIO(), sim.run) == 2 and sim.pos == (-900, 250))
     if sys.stdout is not None:
         print("MiniSkydive OK (offline, no input sent)")
     return 0
@@ -288,16 +376,26 @@ def _check():
 def main(args):
     if args == ["--check"]:
         return _check()
-    if len(args) != 2 or not all(s.isascii() and 1 <= len(s) <= 11 and
-                                 s.removeprefix("-").isdecimal() for s in args):
+    session = args == ["--session"]
+    target = _target(args)
+    if not session and target is None:
         return 2
     if sys.platform != "win32" or ctypes.sizeof(ctypes.c_void_p) != 8:
         return 4
     user32 = ctypes.windll.user32
     _configure(user32)
     enable_windows_dpi_awareness()
-    return _glide(user32, tuple(map(int, args)), WindowsExecutor(),
-                  get_windows_virtual_bounds, _get_windows_cursor_pos, time.monotonic, time.sleep)
+    executor = WindowsExecutor()
+
+    def move(point):
+        return _glide(user32, point, executor, get_windows_virtual_bounds,
+                      _get_windows_cursor_pos, time.perf_counter, time.sleep)
+
+    if session:
+        if sys.stdin is None or sys.stdout is None or sys.stdin.isatty() or sys.stdout.isatty():
+            return 4
+        return _session(sys.stdin.buffer, sys.stdout.buffer, move)
+    return move(target)
 
 
 if __name__ == "__main__":
