@@ -141,7 +141,7 @@ static partial class ChromeDemo {
             or "apCreateBtn" or "apAddTrack" or "stDeleteLink" or "stRetryLink" or "stCopyLink" or "lmCopyBtn"
             or "stSaveGallery" or "stDownloadFile" or "stOpenLink"))return false;
         if(type==ControlType.Hyperlink){
-            if(!Allowed(Value(item),out var uri))return false;
+            if(!Allowed(Value(item),out var uri)||!NavLinkMatches(raw,uri))return false;
             if(raw=="Песни"&&!SongsPage(uri.AbsolutePath)||raw=="Главная"&&uri.AbsolutePath.TrimEnd('/')!="/webapp")return false;
         }
         if(r.Kind is "button" or "share"&&type!=ControlType.Button)return false;
@@ -268,7 +268,7 @@ static partial class ChromeDemo {
             }
             choices.Add(candidate);
         }
-        if(choices.Count>1&&r.Kind=="link"&&r.Names.Length==1&&r.Names[0] is "Главная" or "Песни"){
+        if(choices.Count>1&&r.Kind=="link"&&r.Names.Length==1&&r.Names[0] is "Главная" or "Песни" or "Медиа" or "Чарты" or "Тарифы" or "Заработать"){
             // Both responsive navigation bars can be exposed by Chromium.
             // A single visible link wins only when all destinations agree.
             var shown=choices.Where(Visible).ToList();

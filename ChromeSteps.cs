@@ -37,7 +37,7 @@ static partial class ChromeDemo {
         Add("БЫСТРЫЙ_ДОСТУП","Моя артист-страница",home,artist);
         Add("АРТИСТ","Моя артист-страница","home songs",artist,true,"artist");
         Add("ПРОФИЛЬ","Профиль","artist",new([],"any","apProfileToggle"));
-        Add("ТРЕКИ_АРТИСТА","Треки на странице","artist",new([],"any","apTrackList"));
+        Add("ТРЕКИ_АРТИСТА","Треки на странице","artist",new(["Треки на странице","Треки на странице ("],"heading",Prefix:true));
         Add("ОТКРЫТЬ_СТРАНИЦУ","Открыть страницу","artist",new([],"any","apMgrOpen"));
         Add("ПЕСНИ","Песни","home artist songs photo voice-clone "+editor,new(["Песни"],"link"),true,"songs");
         Add("ТРЕК","Действия с треком",song,new([],"track"),true,"track");
@@ -78,6 +78,25 @@ static partial class ChromeDemo {
         Add("ПУБЛИКАЦИЯ","Публикация музыки",home,new(["Публикация музыки"],"heading"));
         Add("ЗАГРУЗИТЬ_НАВЕСТИ","Загрузить на площадки",home,new(["Загрузить на площадки"],Css:"pub-cta"));
         Add("МОИ_РЕЛИЗЫ_НАВЕСТИ","Мои релизы",home,new(["Мои релизы"],Css:"pub-item",Prefix:true));
+        // Opening the studio prepares a free fragment. Neither playback nor a full-song order is invoked.
+        var preview=new Rule(["✦ Улучшить звучание","Улучшить звучание"],"sound",Css:"soundbtn",Prefix:true);
+        Add("СТУДИЯ_ВОКАЛ","Студия · вокал",song,preview,true,"studio");
+        Add("СТУДИЯ_МУЗЫКА","Студия · инструментал",song,preview,true,"studio");
+        Add("ЗАКРЫТЬ_СТУДИЮ","Закрыть студию",song,new(["✕"],Css:"close"),true,"studioClosed");
+        void Preset(string tag,string name,params string[] detail){
+            var labels=detail.Append("В подготовке").SelectMany(d=>new[]{name+" "+d,name+d}).Prepend(name);
+            Add("ВЫДЕЛИТЬ_"+tag,name,song,new(labels.ToArray(),Css:"opt"));
+        }
+        Preset("ВОКАЛ","Студийный вокал","Голос на первом плане");
+        Preset("МАСТЕРИНГ","Мастеринг","Сведение инструментов","Все четыре дорожки");
+        Preset("БАС","Мощный бас","Бас и удар бочки");
+        Preset("БАЛАНС","Баланс","Мягкая коррекция");
+        Preset("ОБЪЁМ","Объёмный звук","Шире в наушниках");
+        Preset("ОРИГИНАЛ","Оригинал","Без обработки");
+        AddRoutes(all);
+        var more=string.Join(' ',all.Values.Where(x=>x.Result.StartsWith("goto:")).Select(x=>x.Result.Split('/').Last().Split('?')[0]).Distinct());
+        foreach(var key in new[]{"@ГЛАВНАЯ","@ПЕСНИ","@МЕДИА","@ЧАРТЫ","@ТАРИФЫ","@ЗАРАБОТАТЬ"})
+            all[key]=all[key] with {Routes=all[key].Routes+" "+more+" songs artist voice-clone"};
         return all;
     }
 }

@@ -70,5 +70,22 @@ find('#scPage').onclick=()=>location.href='share-editor.html?song_id=123&mode=gi
 find('#scSimple').onclick=()=>location.href='share-editor.html?song_id=123&mode=simple'
 find('#scStory').onclick=()=>location.href='story-editor.html?song_id=123'
 find('#scCancel').onclick=()=>{formats.hidden=true}
+
+for(const b of document.querySelectorAll('button.soundbtn')){
+ b.onclick=()=>{
+  const studio=document.createElement("div")
+  studio.id="sm"
+  studio.style.cssText="position:fixed;inset:0;background:white;z-index:2;padding:28px"
+  studio.innerHTML='<section><button class="close">✕</button><h2>Студийный звук</h2><input type="range" aria-label="Позиция в отрывке" disabled><div class="tabs"></div><button class="buy">Выбери обработку</button></section>'
+  const opt=studio.querySelector('.tabs')
+  const music=b.dataset.instrumental==='1'
+  opt.innerHTML='<button class="opt">Оригинал Без обработки</button><button class="opt">Баланс Мягкая коррекция</button><button class="opt">Мощный бас Бас и удар бочки</button>'+
+   (music?'':'<button class="opt">Студийный вокал Голос на первом плане</button>')+
+   '<button class="opt">Объёмный звук Шире в наушниках</button><button class="opt">Мастеринг '+(music?'Сведение инструментов':'Все четыре дорожки')+'</button>'
+  document.body.append(studio)
+  studio.querySelector('.close').onclick=()=>studio.remove()
+  for(const limit of studio.querySelectorAll('.buy,.opt'))limit.onclick=()=>document.body.textContent='unexpected click'
+ }
+}
 </script>
 </html>

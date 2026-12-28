@@ -28,7 +28,7 @@ static partial class ChromeDemo {
         if(testRoot!=null&&Uri.TryCreate(value,UriKind.Absolute,out var local)&&local.IsFile&&!local.IsUnc&&local.Host==""
             &&Path.GetDirectoryName(local.LocalPath)==testRoot&&Path.GetExtension(local.LocalPath)==".html"){
             var name=Path.GetFileNameWithoutExtension(local.LocalPath);
-            if(name is not ("home" or "artist" or "songs" or "photo" or "share-editor" or "story-editor"))return false;
+            if(name is not ("home" or "artist" or "songs" or "photo" or "share-editor" or "story-editor" or "create" or "split" or "voice-clone"))return false;
             value="https://easysong.ru/webapp/"+(name=="home"?"":name)+local.Query;
         }
 #endif
@@ -39,6 +39,7 @@ static partial class ChromeDemo {
     }
     static bool Allowed(string value,out Uri uri){
         if(!ReadAllowed(value,out uri)||uri.Fragment!="")return false;
+        if(KnownRoute(uri))return true;
         return uri.AbsolutePath.TrimEnd('/') switch{
             "/webapp" or "/webapp/songs" or "/webapp/artist" or "/webapp/voice-clone"=>uri.Query=="",
             "/webapp/photo"=>uri.Query=="?contest=1",
@@ -158,10 +159,12 @@ static partial class ChromeDemo {
         foreach(var (tag,step) in Steps.OrderByDescending(x=>x.Value.Click)){
             if(!step.Routes.Split(' ').Contains(route)&&!(route=="gift"&&step.Routes.Contains("simple")))continue;
             var r=step.Match;
+            if(r.Kind=="link"&&item.Kind!="Ссылка"||r.Kind=="button"&&item.Kind=="Ссылка"||r.Kind=="sound")continue;
             if(r.Id!=""&&item.Id!=""&&r.Id!=item.Id)continue;
             if(r.Id!=""&&r.Id==item.Id&&r.Names.Length==0||r.Names.Any(n=>AcceptedCaption(n,item.Label,r.Prefix||r.Kind=="share")||
                 r.Kind=="option"&&OptionLabel(item.Label,n,r.Css=="thumb")))return tag;
         }
+        if(route=="songs"&&item.Kind=="Кнопка"&&item.Label=="Действия")return "@ТРЕК";
         var hover="@ПОКАЗАТЬ "+item.Path+" | "+item.Label;
         return TextTools.HoverTag(hover)&&!item.Label.StartsWith("Без подписи №")?hover:"";
     }
@@ -206,14 +209,18 @@ static partial class ChromeDemo {
         if(n==1)SendInput(1,[pair[1]],Marshal.SizeOf<Packet>());
         if(n!=2)throw new IOException("Windows не приняла нажатие. Проверь права Chrome и суфлёра.");
     }
-    static bool CanClick(Rule r)=>r.Kind is "link" or "button" or "track" or "share" or "editorBack" or "option";
+    static bool CanClick(Rule r)=>r.Kind=="sound"&&r.Css=="soundbtn"&&r.Names.Length==2||
+        r.Kind is "link" or "button" or "track" or "share" or "editorBack" or "option";
     static bool SamePage(Page a,Page b)=>a!=null&&b!=null&&a.H==b.H&&a.Pid==b.Pid&&a.Url==b.Url&&Same(a.Document,b.Document);
     static bool IsExpected(Page page,Step s){
         string dest=s.Result;
         if(page==null)return false;
+        if(dest.StartsWith("goto:"))return ReachedRoute(page.Url,dest);
         if(dest is "home" or "photo" or "songs" or "artist" or "voice-clone" or "story" or "gift" or "simple")return Route(page.Url)==dest;
         if(!s.Routes.Split(' ').Contains(Route(page.Url)))return false;
         return dest switch{
+            "studio"=>Has(page,"Студийный звук")&&Has(page,"Позиция в отрывке"),
+            "studioClosed"=>!Has(page,"Позиция в отрывке")&&!Has(page,"Студийный звук"),
             "contest"=>Has(page,"Новый год моей мечты")||Has(page,"Создать картинку"),
             "rules"=>Has(page,"Что создать?")||Has(page,"Как подтвердить заявку?")||Has(page,"Вернуться"),
             "closed"=>!Has(page,"Назад")||!Has(page,"Правила конкурса"),
@@ -236,6 +243,9 @@ static partial class ChromeDemo {
             throw new IOException("Введи точное название песни в настройках показа.");
         if(step.Result is "gift" or "simple" or "story"&&!Has(page,"Как поделиться песней?"))
             throw new IOException("Сначала открой «Поделиться песней» для нужного трека.");
+        if(step.Result=="studio"&&Has(page,"Студийный звук"))throw new IOException("Сначала закрой открытую студию.");
+        if((step.Result=="studioClosed"||step.Match.Css=="opt")&&(!Has(page,"Студийный звук")||!Has(page,"Позиция в отрывке")))
+            throw new IOException("Открой бесплатное сравнение фрагмента.");
         if(step.Result=="dismiss"&&!MatchesTrack(page,track,token))throw new IOException("Меню не принадлежит выбранной песне.");
     }
     public static async Task<string> RunAsync(string action,string track,Binding b,CancellationToken token){
@@ -317,6 +327,9 @@ static partial class ChromeDemo {
             &&!Steps.ContainsKey("@ОПЛАТИТЬ"),"clicks restricted to reviewed navigation and temporary styles");
         check(TextTools.Parse("Наведение\n@ПОКАЗАТЬ /webapp/photo | Новая надпись").Single().Action.EndsWith("Новая надпись")
             &&!TextTools.HoverTag("@ПОКАЗАТЬ /other | Delete")&&!TextTools.HoverTag("@ПОКАЗАТЬ /webapp/songs | Текст | Клик"),"custom map tags are hover-only");
+        check(Steps.Values.Count(s=>s.Result.StartsWith("goto:"))==33&&Steps.Values.Where(s=>s.Result.StartsWith("goto:")).All(s=>
+            Allowed("https://easysong.ru"+s.Result[5..],out var dest)&&ReachedRoute(dest,s.Result))
+            &&!Allowed("https://easysong.ru/webapp/create?mode=cover&pay=1",out _)&&!Allowed("https://easysong.ru/webapp/photo?sticker=2",out _),"reviewed destinations");
         check(Steps.Keys.All(t=>TextTools.Parse("Пример\n"+t).Single().Action==t),"all directives recognized");
     }
 }

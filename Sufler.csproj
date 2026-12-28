@@ -15,7 +15,7 @@
     <PublishSingleFile>false</PublishSingleFile>
     <Product>Суфлёр 4</Product>
     <ApplicationManifest>app.manifest</ApplicationManifest>
-    <Version>4.0.1</Version>
+    <Version>4.0.2</Version>
     <ApplicationIcon Condition="Exists('Sufler.ico')">Sufler.ico</ApplicationIcon>
   </PropertyGroup>
   <ItemGroup>

@@ -13,12 +13,14 @@ section{padding:6px}#contest{display:inline-flex;gap:6px}.spacer{height:102vh}.p
 <h1>Сонграйтер</h1>
 <section class="sec sec--songs">
  <div class="section-title"><span class="eyebrow">Песни AI</span></div>
+ <button class="act primary" id="createSongBtn" onclick="location.href='create.html'"><span>Создать песню</span><span>Нажмите, чтобы создать песню</span></button>
  <button hidden id="voiceCloneBtn">Клонировать голос</button>
  <button class="act" id="toolsToggleBtn" aria-expanded="false" aria-controls="toolsGrid">
    <span class="lbl">Все функции</span><span class="sub">Караоке, минус, обрезка и др.</span>
  </button>
  <div class="act-grid tools-grid" id="toolsGrid" hidden>
-   <button class="act" data-howto="voice-clone"><span class="lbl">Клонировать голос</span><span class="sub">Свой голос для песен</span></button>
+   <button class="act" onclick="location.href='split.html?tool=vocal'"><span>Убрать вокал</span><span>Сделать минус</span></button>
+ <button class="act" onclick="location.href='voice-clone.html'" data-howto="voice-clone"><span class="lbl">Клонировать голос</span><span class="sub">Свой голос для песен</span></button>
  </div>
 </section>
 <section class="sec sec--pub">

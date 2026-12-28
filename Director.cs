@@ -175,12 +175,14 @@ sealed partial class AppWindow {
             T("Выбери тот же монитор, который записывает FocuSee. Оставь суфлёр на другом. В Chrome должна быть видна главная страница твоего аккаунта.",14,Muted),
             displays,Row(B("Открыть сайт",()=>{try{OpenSite();}catch(Exception ex){alert.Text=ex.Message;}}),
                 B("Карта приложения",()=>{d.Close();Dispatcher.InvokeAsync(ShowSiteMap);}))),12));
-        if(marked.Any(x=>x.c.Action=="@ТРЕК"||x.c.Action=="@УЛУЧШИТЬ_ЗВУЧАНИЕ"||x.c.Action=="@ИНСТРУМЕНТАЛ")){
+        if(marked.Any(x=>x.c.Action=="@ТРЕК"||x.c.Action=="@УЛУЧШИТЬ_ЗВУЧАНИЕ"||x.c.Action is "@ИНСТРУМЕНТАЛ" or "@СТУДИЯ_МУЗЫКА" or "@СТУДИЯ_ВОКАЛ")){
             var tracks=Stack(T("2    Треки для показа",17,Gold,true),
                 T("Введи точное название своей песни. Если оставить пустым, суфлёр остановится перед выбором трека.",14,Muted),title);
-            if(marked.Any(x=>x.c.Action=="@ИНСТРУМЕНТАЛ")){
+            if(marked.Any(x=>x.c.Action is "@ИНСТРУМЕНТАЛ" or "@СТУДИЯ_МУЗЫКА")){
                 tracks.Children.Add(T("Инструментал для студии, если есть",14,Muted));tracks.Children.Add(instrument);
             }
+            if(marked.Any(x=>x.c.Action is "@СТУДИЯ_ВОКАЛ" or "@СТУДИЯ_МУЗЫКА"))
+                tracks.Children.Add(T("Для указанных песен откроется студия. Сайт подготовит бесплатный фрагмент до 30 секунд. Воспроизведение и заказ обработки остаются за тобой.",14,Muted));
             Add(Card(tracks,12));
         }
         var group=new StackPanel();
@@ -215,7 +217,7 @@ sealed partial class AppWindow {
         try{
             if(!MiniSkydive.Displays().Contains(sessionPlan.Display))
                 throw new IOException("Изменилось расположение мониторов. Открой «Показ в Chrome» ещё раз.");
-            string selected=cue.Action=="@ИНСТРУМЕНТАЛ"?sessionPlan.Instrument:sessionPlan.Track;
+            string selected=cue.Action is "@ИНСТРУМЕНТАЛ" or "@СТУДИЯ_МУЗЫКА"?sessionPlan.Instrument:sessionPlan.Track;
             string result=await ChromeDemo.RunAsync(cue.Action,selected,sessionPlan.Window,cts.Token);
             if(move!=cts||plan!=sessionPlan)return;
             cts.Token.ThrowIfCancellationRequested();

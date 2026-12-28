@@ -177,7 +177,7 @@ sealed partial class AppWindow {
             detail.Text=tag.StartsWith("@ПОКАЗАТЬ ",StringComparison.Ordinal)
                 ?"Метка содержит подпись элемента. Проверь её перед вставкой в сценарий."
                 :row==null?"Ctrl + F — поиск. Ctrl + C — скопировать метку. Esc — закрыть карту."
-                :tag!=""?"Вставь метку отдельной строкой сразу после нужной реплики.":"Можно навести указатель на доступный элемент в Chrome.";
+                :tag!=""?ChromeDemo.Describe(tag)+"   ·   Вставь под репликой.":"Можно навести указатель на доступный элемент в Chrome.";
             copy.IsEnabled=tag!="";
             aim.IsEnabled=target?.Enabled==true&&point==null;
             ToolTipService.SetShowOnDisabled(aim,true);
