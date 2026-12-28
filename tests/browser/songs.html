@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Сонграйтер — мои песни</title>
+<style>
+body,button{font:18px sans-serif}body{margin:24px}a,button{margin:5px;padding:10px}
+[hidden]{display:none!important}.song-main{display:flex;align-items:center;gap:25px}.song-card{margin:18px 0}
+.modal-ovl,#shareChoiceOverlay{position:fixed;inset:0;background:#0005;display:grid;place-items:center}
+.modal-card,.formats{max-height:90vh;overflow:auto;background:white;border:1px solid;padding:14px}
+.act-row,.sc-format,small{display:block}.fmt{margin-left:10px}
+</style>
+<nav><a data-nav="home" href="home.html">Главная</a><a data-nav="songs" href="songs.html">Песни</a></nav>
+<h1>Мои песни</h1>
+<button class="top-tile" id="tileArtist" onclick="location.href='artist.html'">Моя артист-страница<small>Публичная страница ваших треков</small></button>
+<div id="songsList" class="songs-list">
+ <div class="song-card" data-id="123">
+  <div class="song-main">
+   <button aria-label="Слушать">▶</button>
+   <div class="song-info"><div class="song-title" data-act="info">Проверка звука</div></div>
+   <div class="song-actions"><button class="song-act song-menu" aria-label="Действия" data-act="menu">⋮</button></div>
+  </div>
+  <button class="soundbtn" data-sound="123" data-instrumental="0">✦ Улучшить звучание</button>
+ </div>
+ <div class="song-card" data-id="124">
+  <div class="song-main">
+   <button aria-label="Слушать">▶</button>
+   <div class="song-info"><div class="song-title" data-act="info">Без вокала</div></div>
+   <div class="song-actions"><button class="song-act song-menu" aria-label="Действия" data-act="menu">⋮</button></div>
+  </div>
+  <button class="soundbtn" data-sound="124" data-instrumental="1">✦ Улучшить звучание</button>
+ </div>
+</div>
+<div class="modal-ovl" id="trackMenuModal" hidden>
+ <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="trackMenuTitle">
+  <button class="modal-close" data-close="trackMenuModal" aria-label="Закрыть">×</button>
+  <div class="modal-title" id="trackMenuTitle">Действия с треком</div>
+  <div class="act-list" id="trackMenuList">
+   <button class="act-row" data-menu-act="share">Поделиться песней <span>NEW</span></button>
+   <button class="act-row" data-menu-act="download">Скачать <span class="act-fmt"><span class="fmt" data-fmt="mp3">MP3</span> <span class="fmt" data-fmt="wav">WAV</span></span></button>
+   <button class="act-row danger" disabled>Удалить</button>
+  </div>
+ </div>
+</div>
+<div id="shareChoiceOverlay" hidden>
+ <div class="formats">
+  <div id="scTitle">Как поделиться песней?</div>
+  <div id="scSub">Выберите формат</div>
+  <button class="sc-format" id="scPage"><span>Песня в подарок<small>Музыкальное письмо с анимацией открытия</small></span></button>
+  <button class="sc-format" id="scStory"><span>Видео для сторис<small>Вертикальный клип 9:16 с музыкой</small></span></button>
+  <button class="sc-format" id="scSimple"><span>Страница песни<small>Обложка, текст и плеер по ссылке</small></span></button>
+  <button id="scCancel">Отмена</button>
+ </div>
+</div>
+<script>
+const find=selector=>document.querySelector(selector)
+const menu=find('#trackMenuModal'),formats=find('#shareChoiceOverlay')
+for(const b of document.querySelectorAll('button.song-menu')){
+ b.onclick=()=>{
+  menu.dataset.song=b.closest('.song-card').dataset.id
+  menu.hidden=false
+ }
+}
+find('.modal-close').onclick=()=>{menu.hidden=true}
+find('[data-menu-act=share]').onclick=()=>{
+ menu.hidden=true
+ if(menu.dataset.song==='123')formats.hidden=false
+}
+find('#scPage').onclick=()=>location.href='share-editor.html?song_id=123&mode=gift'
+find('#scSimple').onclick=()=>location.href='share-editor.html?song_id=123&mode=simple'
+find('#scStory').onclick=()=>location.href='story-editor.html?song_id=123'
+find('#scCancel').onclick=()=>{formats.hidden=true}
+</script>
+</html>

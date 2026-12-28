@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; frame-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Сонграйтер — видео для сторис</title>
+<style>
+body{margin:8px;font:18px sans-serif}iframe{display:block;border:1px solid;width:calc(100% - 4px);height:clamp(340px,72vh,535px)}
+button{font:inherit;padding:10px}#legacy[hidden]{display:none}
+</style>
+<body>
+<div id="legacy" hidden><button id="stBack">← Назад</button></div>
+<iframe class="sw-studio" title="Оформление песни"></iframe>
+<div class="st-block">
+ <div class="st-lbl">Отрезок песни</div>
+ <button class="st-btn" id="stPlaySeg">▶ Прослушать отрезок</button>
+ <button class="st-btn primary" id="stCreate" disabled>Создать видео</button>
+</div>
+<template id="fixture">
+ <style>
+ body{margin:12px;font:17px sans-serif}button{font:inherit;padding:9px;min-height:38px}
+ header{display:flex;align-items:center;justify-content:space-between;gap:24px}
+ .tabs,.rail,.grid,.openoptions,.palettes,.row,.stage{display:flex;align-items:center;gap:8px;margin:14px 0;flex-wrap:wrap}
+ .tabs{flex-wrap:nowrap;overflow-x:auto}.circ{min-width:40px}.pal{width:52px}
+ .selected,.on{background:#daeaff}.chevron{display:block;width:8px;height:8px;border:solid currentColor;border-width:0 0 2px 2px;transform:rotate(45deg);margin:auto}
+ i{font-style:normal;margin-right:5px}[hidden]{display:none!important}h2{font:inherit}
+ </style>
+ <header>
+  <button class="circ"><span aria-hidden="true" class="chevron"></span></button>
+  <span id="caption"></span>
+  <button class="circ" aria-label="Избранное">★</button>
+ </header>
+ <div class="stage"><button class="preview">Проверка звука</button>
+  <button class="tool">В избранное</button><button class="tool">Развернуть</button>
+ </div>
+ <div class="tabs"></div>
+ <div class="panel"></div>
+ <script>
+ const kind=document.body.dataset.mode
+ const gift=kind==='gift',story=kind==='story'
+ const by=s=>document.querySelector(s)
+ by('#caption').textContent=gift?'Песня в подарок':story?'Видео для сторис':'Страница песни'
+ const panels={
+  'Форма':['▣ Квадрат','● Круг','♥ Сердце','⬮ Овал','◉ Винил','▣ Polaroid'],
+  'Шрифт':['Аа Рукописный','Аа Классика','Аа Современный','Аа Декоративный'],
+  'Эффекты':['○ Без эффекта','❄ Снег','╱ Дождь','✦ Искры','⋯ Пыль','❀ Лепестки','♥ Сердечки'],
+  'Визуализатор':['≋ Волна','▂▅▇▃ Столбики','◌ Кольцо','▥ Эквалайзер'],
+  'Дизайн':story?['Клип','Строки','Винил']:['Винил','Билет','Строки','Неон'],
+  'Открытие':['Конверт','Коробка','Занавес','Шары']
+ }
+ const first=gift?'Открытие':'Дизайн'
+ const tabs=[first,'Цвет','Фото','Текст','Эффекты','Форма','Шрифт','Визуализатор']
+ const panel=by('.panel'),favorites=by('[aria-label="Избранное"]')
+ function button(parent,css,text,fn){
+  const b=document.createElement('button')
+  b.className=css;b.textContent=text;b.onclick=fn;parent.append(b);return b
+ }
+ function choose(container,item){
+  for(const b of container.querySelectorAll('button')){
+   b.classList.toggle(b.classList.contains('thumb')?'selected':'on',b===item)
+   b.setAttribute('aria-pressed',String(b===item))
+  }
+ }
+ function show(tab,preview=false){
+  favorites.hidden=preview
+  panel.replaceChildren()
+  for(const b of by('.tabs').children)b.classList.toggle('selected',!preview&&b.textContent===tab)
+  if(tab==='Фото'){button(panel,'chip','Обложка песни');return}
+  if(tab==='Текст'){panel.textContent=gift?'Кому и что хотите пожелать':'Название песни';return}
+  if(tab==='Открытие'){
+   const head=document.createElement('div');head.className='row'
+   const h=document.createElement('h2');h.textContent=preview?'Открытие подарка':'Как откроется подарок';head.append(h)
+   button(head,'minor',preview?'К оформлению':'Посмотреть ↗',()=>show(tab,!preview))
+   panel.append(head)
+  }
+  const list=document.createElement('div')
+  list.className=tab==='Дизайн'?'rail':tab==='Открытие'?'openoptions':tab==='Цвет'?'palettes':'grid'
+  panel.append(list)
+  if(tab==='Цвет'){
+   button(panel,'minor','✦ Подобрать по фото',event=>choose(panel,event.currentTarget))
+   for(let i=1;i<=3;i++)button(list,'pal',String(i),event=>choose(list,event.currentTarget)).setAttribute('aria-label','Палитра '+i)
+   return
+  }
+  for(const name of panels[tab]){
+   const el=button(list,tab==='Дизайн'?'thumb':'chip',name,()=>{
+    if(tab==='Открытие'&&!preview){
+     show(tab,true)
+     choose(by('.openoptions'),[...by('.openoptions').children].find(b=>b.textContent===name))
+    }else choose(list,el)
+   })
+   el.setAttribute('aria-pressed','false')
+  }
+ }
+ for(const tab of tabs)button(by('.tabs'),'',tab,()=>show(tab,gift&&tab==='Открытие'&&by('.openoptions')!==null))
+ by('header .circ').onclick=()=>{
+  if(favorites.hidden)show(first)
+  else parent.location.href='songs.html'
+ }
+ show(first)
+ </script>
+</template>
+<script>
+const url=new URL(location.href)
+const mode=url.pathname.endsWith('story-editor.html')?'story':url.searchParams.get('mode')
+if(url.searchParams.get('song_id')==='123'&&['simple','gift','story'].includes(mode)){
+ const head='<!doctype html><html lang="ru"><meta charset="utf-8"><title>Оформление песни</title>'
+ const body='<body data-mode="'+mode+'">'+document.getElementById('fixture').innerHTML+'</body></html>'
+ document.querySelector('iframe').srcdoc=head+body
+}
+</script>
+</body>
+</html>

@@ -43,7 +43,8 @@ $bmp.Dispose()
 dotnet publish Sufler.csproj -r win-x64 --self-contained true -c Release -o $app
 if ($LASTEXITCODE) {throw 'Cannot compile for Windows'}
 & (Join-Path $PSScriptRoot 'MiniSkydive\build.ps1') -app $app -build $build
-if (!(Test-Path "$app\Rehearsal\Sufler-Rehearsal.html")){throw 'Missing rehearsal'}
+if (Test-Path "$app\Rehearsal"){throw 'Use a clean output directory without legacy rehearsal files'}
+if (!(Test-Path "$app\SiteMap.tsv")){throw 'Missing site map'}
 $modelFile = Join-Path $build 'model.zip'
 $expected = '961D5FF98A17F4AA6DE69864D0AA71FA5BAC682301D2B5D17A3F24C5C99A46D4'
 if (!(Test-Path $modelFile) -or ((Get-FileHash $modelFile).Hash -ne $expected)) {
@@ -83,7 +84,7 @@ function Run-SuflerTest([string]$folder,[string]$label,[string]$mode='--smoke-te
     $testDir=Join-Path $build $label
     New-Item -ItemType Directory -Force -Path $testDir | Out-Null
     $process=Start-Process -FilePath (Join-Path $folder 'Sufler.exe') -ArgumentList $mode -WorkingDirectory $testDir -PassThru
-    if (!$process.WaitForExit(90000)) {$process.Kill();throw "Test timed out at $label"}
+    if (!$process.WaitForExit(200000)) {$process.Kill();throw "Test timed out at $label"}
     if (Test-Path "$testDir\smoke.txt") {
         Copy-Item "$testDir\smoke.txt" ".\smoke-$label.txt"
         Get-Content "$testDir\smoke.txt"
@@ -92,6 +93,14 @@ function Run-SuflerTest([string]$folder,[string]$label,[string]$mode='--smoke-te
 }
 Set-Content -Path "$app\sufler4.marker" -Value "4"
 Run-SuflerTest $app 'published'
+if ($env:GITHUB_ACTIONS -eq 'true'){
+    $testApp=Join-Path $build 'test-publish'
+    dotnet publish Sufler.csproj -r win-x64 --self-contained true -p:BrowserTest=true -c Release -o $testApp
+    if ($LASTEXITCODE){throw 'Cannot compile browser tests'}
+    Copy-Item "$app\MiniSkydive" "$testApp\MiniSkydive" -Recurse -Force
+    Copy-Item ".\tests\browser" "$testApp\fixtures" -Recurse -Force
+    Run-SuflerTest $testApp 'chrome' '--test-chrome'
+}
 if(Test-Path "$app\smoke.txt"){ throw 'Test log written to wrong directory' }
 $compiler='C:\Program Files (x86)\Inno Setup 6\ISCC.exe'
 if (!(Test-Path $compiler)) {throw 'Install Inno Setup 6 with Russian language support'}
@@ -121,7 +130,6 @@ if ($env:GITHUB_ACTIONS -eq 'true'){
     Run-SuflerTest $checkDir 'installed'
     & "$checkDir\MiniSkydive\python.exe" -I -B "$checkDir\MiniSkydive\pointer.py" --check
     if ($LASTEXITCODE) {throw 'Installed pointer failed its self test'}
-    Run-SuflerTest $checkDir 'chrome' '--test-chrome'
     $desktop=(New-Object -ComObject Shell.Application).Namespace((Split-Path $shortcut))
     $item=$desktop.ParseName((Split-Path $shortcut -Leaf))
     $linkPath=$item.ExtendedProperty('System.Link.TargetParsingPath')

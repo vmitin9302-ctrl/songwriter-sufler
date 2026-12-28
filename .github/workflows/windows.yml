@@ -8,7 +8,7 @@ on:
       - '**.iss'
       - '**.ps1'
       - 'app.manifest'
-      - 'Rehearsal/**'
+      - 'SiteMap.tsv'
       - 'MiniSkydive/**'
       - 'Fonts/**'
       - 'tests/**'
@@ -61,8 +61,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          tag="v4.0.0-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}"
-          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest --title "Суфлёр 4.0 для Windows x64 • $tag" --notes "Скачайте Sufler-Setup.exe и запустите двойным щелчком. Установщик добавит отдельный ярлык «Суфлёр 4». Версия 3.0 сохранится. Для показа нужен Google Chrome. На главном экране нажмите «Попробовать». Указатель MiniSkydive и зимняя репетиция Liquid Glass работают локально. F8 останавливает показ. Модель русской речи и среда .NET входят в установщик. Для установки без интернета достаточно одного EXE. Sufler-Windows.zip содержит тот же установщик и инструкцию. Приложение без цифровой подписи." dist/Sufler-Setup.exe dist/Sufler-Windows.zip dist/SHA256.txt dist/Start.txt
+          tag="v4.0.1-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}"
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest --title "Суфлёр 4.0.1 для Windows x64 • $tag" --notes "Обновление Суфлёра 4 для настоящего easysong.ru в Google Chrome. Закройте суфлёр и запустите Sufler-Setup.exe. Устанавливайте поверх 4.0, профиль сохраняется. Версия 3.0 остаётся отдельно. Новая карта приложения распознаёт доступные элементы. F8 отключает показ, запись FocuSee идёт на экране Chrome. Личные сценарии загружаются отдельно. Без цифровой подписи." dist/Sufler-Setup.exe dist/Sufler-Windows.zip dist/SHA256.txt dist/Start.txt
           mkdir verification
           gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern 'Sufler*' --dir verification
           (cd verification && sha256sum -c ../dist/SHA256.txt)

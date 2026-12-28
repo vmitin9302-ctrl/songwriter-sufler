@@ -1,7 +1,7 @@
 ﻿[Setup]
 AppId=Songwriter.Sufler.Desktop4
 AppName=Суфлёр 4
-AppVersion=4.0.0
+AppVersion=4.0.1
 AppPublisher=Songwriter Sufler
 DefaultDirName={localappdata}\Programs\Songwriter Sufler 4
 DefaultGroupName=Суфлёр 4
@@ -22,6 +22,13 @@ CloseApplications=yes
 Name: "ru"; MessagesFile: "compiler:Languages\Russian.isl"
 [Files]
 Source: "work\publish\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+[InstallDelete]
+Type: files; Name: "{app}\Rehearsal\Sufler-Rehearsal.html"
+Type: files; Name: "{app}\Rehearsal\licenses\Liquid-Glass.txt"
+Type: files; Name: "{app}\Rehearsal\licenses\React.txt"
+Type: files; Name: "{app}\Rehearsal\licenses\Manrope-OFL.txt"
+Type: dirifempty; Name: "{app}\Rehearsal\licenses"
+Type: dirifempty; Name: "{app}\Rehearsal"
 [Icons]
 Name: "{userdesktop}\Суфлёр 4"; Filename: "{app}\Sufler.exe"; WorkingDir: "{app}"
 Name: "{userprograms}\Суфлёр 4"; Filename: "{app}\Sufler.exe"; WorkingDir: "{app}"

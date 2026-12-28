@@ -36,7 +36,6 @@ internal static class MiniSkydive {
         return result.OrderBy(x=>x.Name).ToList();
     }
     static string Engine=>Path.Combine(AppContext.BaseDirectory,"MiniSkydive");
-    public static string Page=>Path.Combine(AppContext.BaseDirectory,"Rehearsal","Sufler-Rehearsal.html");
     public static bool Installed=>File.Exists(Path.Combine(Engine,"python.exe"))&&File.Exists(Path.Combine(Engine,"pointer.py"));
     public static async Task AimAsync(int x,int y,CancellationToken token){
         token.ThrowIfCancellationRequested();

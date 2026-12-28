@@ -1,0 +1,83 @@
+namespace Studio;
+
+// Only this catalogue may cause a click. Search results and the script are not selectors.
+static partial class ChromeDemo {
+    sealed record Step(string Label,string Routes,Rule Match,bool Click=false,string Result="");
+    static readonly Dictionary<string,Step> Steps=BuildSteps();
+    public static string Describe(string name)=>TextTools.HoverTag(name)?"Навести · "+name.Split('|')[^1].Trim():Steps.TryGetValue(name,out var s)?
+        (s.Click?"Открыть · ":"Навести · ")+s.Label:"";
+    public static IEnumerable<string> Tags=>Steps.Keys;
+    static Dictionary<string,Step> BuildSteps(){
+        var all=new Dictionary<string,Step>(StringComparer.Ordinal);
+        void Add(string tag,string label,string paths,Rule rule,bool click=false,string result="")=>
+            all.Add("@"+tag,new Step(label,paths,rule,click,result));
+        const string home="home",song="songs",gift="gift",editor="gift story simple";
+        var contest=new Rule(["Фотоконкурс"],Id:"contest",Prefix:true);
+        var artist=new Rule(["Моя артист-страница"],Prefix:true);
+        Add("ГЛАВНАЯ","Главная","home artist songs photo voice-clone",new(["Главная"],"link"),true,"home");
+        Add("ФОТО_AI","Фотоконкурс",home,contest);
+        Add("ФОТОКОНКУРС","Фотоконкурс",home,contest,true,"contest");
+        void Dialog(string tag,string label,bool click=false,string result="")=>
+            Add(tag,label,home,new([label],Scope:"nyDialog"),click,result);
+        Dialog("ПРАВИЛА","Правила конкурса",true,"rules");
+        Dialog("КОНКУРС_НАЗАД","Назад",true,"contest");
+        Dialog("ЗАКРЫТЬ_КОНКУРС","Закрыть",true,"closed");
+        Dialog("СОЗДАТЬ_КАРТИНКУ","Создать картинку",true,"photo");
+        Dialog("МОИ_РАБОТЫ","Выбрать из моих работ");
+        void Guide(string tag,string title)=>Add(tag,title,home,new([title],"heading",Scope:"nyDialog"));
+        Guide("ДАТЫ","Правила конкурса");
+        Guide("ПОДТВЕРЖДЕНИЕ","Как подтвердить заявку?");
+        Guide("ЧЕСТНОСТЬ","Как мы обеспечиваем честное голосование?");
+        Guide("ПРОГРЕСС","Когда можно голосовать?");
+        Guide("РЕЙТИНГ","Как определим победителей?");
+        Add("КВАДРАТ","Формат 1:1","photo",new(["1:1"],"any","size_1_1"));
+        Add("МОДЕЛЬ","Выбор модели","photo",new([],"any","modelOptGpt"));
+        Add("ШАБЛОНЫ","Готовые шаблоны","photo",new([],"any","tplBanner"));
+        Add("ОПИСАНИЕ","Описание","photo",new([],"any","promptField"));
+        Add("БЫСТРЫЙ_ДОСТУП","Моя артист-страница",home,artist);
+        Add("АРТИСТ","Моя артист-страница","home songs",artist,true,"artist");
+        Add("ПРОФИЛЬ","Профиль","artist",new([],"any","apProfileToggle"));
+        Add("ТРЕКИ_АРТИСТА","Треки на странице","artist",new([],"any","apTrackList"));
+        Add("ОТКРЫТЬ_СТРАНИЦУ","Открыть страницу","artist",new([],"any","apMgrOpen"));
+        Add("ПЕСНИ","Песни","home artist songs photo voice-clone "+editor,new(["Песни"],"link"),true,"songs");
+        Add("ТРЕК","Действия с треком",song,new([],"track"),true,"track");
+        Add("ПОДЕЛИТЬСЯ","Поделиться песней",song,new(["Поделиться песней"],"share"),true,"formats");
+        Add("СКАЧАТЬ_НАВЕСТИ","Скачать",song,new(["Скачать MP3 WAV","Скачать MP3WAV","СкачатьMP3WAV","Скачать"],Scope:"trackMenuList"));
+        Add("ЗАКРЫТЬ_МЕНЮ","Закрыть меню",song,new(["Закрыть"],Scope:"trackMenuModal"),true,"dismiss");
+        void Format(string tag,string hover,string id,string label,string dest){
+            var button=new Rule([label],Id:id,Prefix:true);
+            Add(tag,label,song,button,true,dest);
+            Add(hover,label,song,button);
+        }
+        Format("ПОДАРОК","НАВЕСТИ_ПОДАРОК","scPage","Песня в подарок","gift");
+        Format("СТОРИС","НАВЕСТИ_СТОРИС","scStory","Видео для сторис","story");
+        Format("СТРАНИЦА_ПЕСНИ","НАВЕСТИ_СТРАНИЦА","scSimple","Страница песни","simple");
+        Add("НАВЕСТИ","Песня в подарок",song,new(["Песня в подарок"],Id:"scPage",Prefix:true));
+        foreach(string tab in new[]{"Фото","Текст","Цвет","Форма","Шрифт","Эффекты","Визуализатор","Открытие","Дизайн"})
+            Add(tab.ToUpperInvariant(),tab,tab=="Дизайн"?"story simple":tab=="Открытие"?gift:editor,
+                new([tab],Scope:"tabs"),true,"tab");
+        foreach(string name in new[]{"Палитра 1","Палитра 3"})
+            Add(name.ToUpperInvariant().Replace(' ','_'),name,gift,new([name],Css:"pal"),true,"editor");
+        Add("ПОДОБРАТЬ_ПО_ФОТО","Подобрать по фото",gift,new(["✦ Подобрать по фото","Подобрать по фото"],Css:"minor"),true,"editor");
+        string[] choices={"Круг","Квадрат","Сердце","Овал","Винил","Polaroid","Рукописный","Декоративный",
+            "Без эффекта","Снег","Дождь","Искры","Пыль","Лепестки","Сердечки","Волна","Столбики","Кольцо",
+            "Эквалайзер","Конверт","Коробка","Занавес","Шары"};
+        foreach(var name in choices){
+            string tag=name.ToUpperInvariant().Replace(' ','_')+(name is "Винил" or "Квадрат"?"_ФОТО":"");
+            Add(tag,name,gift,new([name],"option",Css:"chip"),true,"editor");
+        }
+        foreach(var name in new[]{"Клип","Билет","Строки","Винил","Неон"})
+            Add(name.ToUpperInvariant(),name,"story simple",new([name],"option",Css:"thumb"),true,"editor");
+        Add("К_ОФОРМЛЕНИЮ","К оформлению",gift,new(["К оформлению"],Css:"minor"),true,"editor");
+        Add("ИЗБРАННОЕ_НАВЕСТИ","В избранное",gift,new(["В избранное"],Css:"tool"));
+        Add("ССЫЛКА_НАВЕСТИ","Сохранить и скопировать ссылку",gift,new([],"any","edSave"));
+        Add("УЛУЧШИТЬ_ЗВУЧАНИЕ","Студия · песня",song,new([],"sound"));
+        Add("ИНСТРУМЕНТАЛ","Студия · инструментал",song,new([],"sound"));
+        Add("ВСЕ_ФУНКЦИИ","Все функции",home,new(["Все функции"],Id:"toolsToggleBtn",Prefix:true),true,"tools");
+        Add("КЛОНИРОВАТЬ_ГОЛОС","Клонировать голос",home,new(["Клонировать голос"],Scope:"toolsGrid",Prefix:true),true,"voice-clone");
+        Add("ПУБЛИКАЦИЯ","Публикация музыки",home,new(["Публикация музыки"],"heading"));
+        Add("ЗАГРУЗИТЬ_НАВЕСТИ","Загрузить на площадки",home,new(["Загрузить на площадки"],Css:"pub-cta"));
+        Add("МОИ_РЕЛИЗЫ_НАВЕСТИ","Мои релизы",home,new(["Мои релизы"],Scope:"pubLast",Prefix:true));
+        return all;
+    }
+}

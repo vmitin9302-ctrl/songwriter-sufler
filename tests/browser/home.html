@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Сонграйтер</title>
+<style>
+body,button{font:18px sans-serif}body{margin:24px}button,a{padding:9px;margin:4px}button span{display:block}
+[hidden]{display:none!important}dialog{width:min(620px,85vw);max-height:78vh;overflow:auto}dialog button span{display:inline}
+section{padding:6px}#contest{display:inline-flex;gap:6px}.spacer{height:102vh}.prizes{display:flex;gap:30px}.pub-item span{display:block}
+</style>
+<nav><a data-nav="home" href="home.html">Главная</a><a data-nav="songs" href="songs.html">Песни</a></nav>
+<nav hidden><a data-nav="songs" href="songs.html">Песни</a></nav>
+<h1>Сонграйтер</h1>
+<section class="sec sec--songs">
+ <div class="section-title"><span class="eyebrow">Песни AI</span></div>
+ <button hidden id="voiceCloneBtn">Клонировать голос</button>
+ <button class="act" id="toolsToggleBtn" aria-expanded="false" aria-controls="toolsGrid">
+   <span class="lbl">Все функции</span><span class="sub">Караоке, минус, обрезка и др.</span>
+ </button>
+ <div class="act-grid tools-grid" id="toolsGrid" hidden>
+   <button class="act" data-howto="voice-clone"><span class="lbl">Клонировать голос</span><span class="sub">Свой голос для песен</span></button>
+ </div>
+</section>
+<section class="sec sec--pub">
+ <div class="section-title"><span class="eyebrow">Публикация музыки</span></div>
+ <div class="pub-card"><span class="pub-title">Ваши песни в стриминге</span>
+  <button class="pub-cta">Загрузить на площадки</button>
+  <div id="pubLast"><button class="pub-item"><span class="lbl">Мои релизы</span><span class="sub">2 релиза</span></button></div>
+ </div>
+</section>
+<div class="spacer" aria-hidden="true"></div>
+<section class="sec sec--photo">
+ <div class="section-title"><span class="eyebrow">Фото AI</span><button id="contest"><b>Фотоконкурс</b><span>›</span></button></div>
+</section>
+<section class="sec sec--quick">
+ <div class="section-title"><span class="eyebrow">Быстрый доступ</span></div>
+ <button class="act" onclick="location.href='artist.html'"><span class="lbl">Моя артист-страница</span><span class="sub">Публичная страница треков</span></button>
+</section>
+<dialog id="nyDialog">
+ <div id="ny" data-page="info">
+  <div class="nybar"><button aria-label="Назад" data-a="close">‹</button>Фотоконкурс<button aria-label="Закрыть" data-a="close">×</button></div>
+  <div id="info">
+   <div class="feature"><h1>Новый год моей мечты</h1>
+    <div class="prizes" aria-label="Призы в алмазах"><b>300</b><b>200</b><b>100</b></div>
+   </div>
+   <button class="btn" data-a="album">Выбрать из моих работ</button>
+   <button class="btn lite" data-a="make">Создать картинку</button>
+   <button class="ruleslink" data-a="rules"><span>Правила конкурса</span><span aria-hidden="true">›</span></button>
+  </div>
+  <div id="rules" hidden>
+   <h1>Правила конкурса</h1>
+   <div class="dates"><div>Отправить работу можно <b>до конца 10 января</b></div><div>Проголосовать можно <b>до конца 11 января</b></div><div>Объявим победителей <b>12 января</b></div></div>
+   <div class="guide">
+    <section><h2>Что создать?</h2></section>
+    <section><h2>Как отправить работу?</h2></section>
+    <section><h2>Как подтвердить заявку?</h2><aside><b>Одна заявка — 10 голосований</b></aside></section>
+    <section><h2>Когда можно голосовать?</h2></section>
+    <section class="fair"><h2>Как мы обеспечиваем честное голосование?</h2></section>
+    <section><h2>Как определим победителей?</h2></section>
+   </div>
+   <button class="btn" data-a="info">Вернуться</button>
+  </div>
+ </div>
+</dialog>
+<script>
+const get=id=>document.getElementById(id)
+const dialog=get('nyDialog')
+function contestPage(view){
+ get('ny').dataset.page=view
+ get('info').hidden=view!=='info'
+ get('rules').hidden=view!=='rules'
+ dialog.querySelector('[aria-label="Назад"]').dataset.a=view==='rules'?'info':'close'
+ dialog.scrollTop=0
+}
+get('contest').onclick=()=>{contestPage('info');dialog.showModal()}
+dialog.onclick=event=>{
+ const action=event.target.closest('button')?.dataset.a
+ if(action==='info'||action==='rules')contestPage(action)
+ if(action==='close')dialog.close()
+ if(action==='make')location.href='photo.html?contest=1'
+}
+get('toolsToggleBtn').onclick=event=>{
+ get('toolsGrid').hidden=!get('toolsGrid').hidden
+ event.currentTarget.setAttribute('aria-expanded',String(!get('toolsGrid').hidden))
+}
+</script>
+</html>

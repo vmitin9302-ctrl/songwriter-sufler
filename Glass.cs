@@ -5,7 +5,7 @@ using System.Windows.Media.Animation;
 
 namespace Studio;
 sealed partial class AppWindow {
-    // Native companion to the WebGL material in Rehearsal. No live blur or
+    // No live blur or
     // frame callbacks behind the reading surface, even when recording at 60 fps.
     static Brush Blend(double angle,params string[] colors){
         var gradient=new LinearGradientBrush{StartPoint=new Point(0,0),EndPoint=new Point(Math.Cos(angle),Math.Sin(angle))};
@@ -39,36 +39,5 @@ sealed partial class AppWindow {
         button.PreviewMouseLeftButtonDown+=(_,_)=>Change(.97);
         button.PreviewMouseLeftButtonUp+=(_,_)=>Change(button.IsMouseOver?1.023:1);
         button.IsEnabledChanged+=(_,_)=>button.Opacity=button.IsEnabled?1:.55;
-    }
-    Border TryPanel(){
-        var row=new DockPanel();
-        Put(row,B("Попробовать",Sample),Dock.Right);
-        Put(row,Stack(T("Репетиция в Chrome",18,Gold,true),T("Три реплики управляют показом",13,Muted)));
-        var panel=Card(row,13);
-        panel.Background=Blend(.55,"#6834777A","#50265766","#472C3652");
-        return panel;
-    }
-    const string DemoScript=@"# Репетиция в Chrome
-## ГОЛОС | Делимся музыкой
-> На время показа отпусти мышь. После каждой строки дождись следующей.
-Открываю раздел с моими песнями.
-@ПЕСНИ
-Теперь выберу песню для примера.
-@ТРЕК
-Покажу, как поделиться песней.
-@ПОДЕЛИТЬСЯ
-## ЭКРАН | Готово
-Проверь три варианта на экране. Для повтора обнови страницу в Chrome и выбери первый раздел суфлёра.";
-    void Sample(){
-        if(!Draft())return;
-        var demo=db.Projects.Find(p=>p.Script==DemoScript);
-        if(demo==null){
-            demo=new Project{Title=Unique("Репетиция в Chrome",null),Script=DemoScript};
-            db.Projects.Insert(0,demo);
-            if(!Save()){db.Projects.Remove(demo);return;}
-        }
-        demo.Word=demo.At=0;
-        Read(demo);
-        Demonstration();
     }
 }

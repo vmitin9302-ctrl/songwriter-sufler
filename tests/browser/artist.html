@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Сонграйтер — артист-страница</title>
+<style>
+body,button{font:18px sans-serif}body{margin:24px}button,a{padding:9px;margin:4px}.sec{margin:15px 0}
+</style>
+<nav><a data-nav="home" href="home.html">Главная</a><a data-nav="songs" href="songs.html">Песни</a></nav>
+<h1>Артист-страница</h1>
+<div id="apWizard" hidden><button id="apFinalOpen">Открыть страницу</button></div>
+<div id="apManager">
+ <div class="sec ap-head-card">
+  <button class="ap-btn-primary" id="apMgrOpen"><span class="btn-lbl">Открыть страницу</span></button>
+  <button class="ap-switch" id="apPubSwitch" aria-label="Опубликовать страницу" disabled>Опубликовать страницу</button>
+ </div>
+ <section class="sec" id="apStatsSec"><span class="ap-sec-title">Статистика</span></section>
+ <section class="sec" id="apProfileSec">
+  <button class="ap-sec-head" id="apProfileToggle" aria-expanded="false"><span class="ap-sec-title">Профиль</span></button>
+  <div id="apProfileBody" hidden>Имя артиста</div>
+ </section>
+ <section class="sec" id="apTracksSec"><span class="ap-sec-title">Треки на странице (<span id="apTrackCount">1</span>)</span>
+  <div class="ap-track-list" id="apTrackList"><div class="ap-track"><div class="ap-track-title">Проверка звука</div></div></div>
+ </section>
+</div>
+<script>
+document.getElementById('apProfileToggle').onclick=event=>{
+ const p=document.getElementById('apProfileBody')
+ p.hidden=!p.hidden
+ event.currentTarget.setAttribute('aria-expanded',String(!p.hidden))
+}
+</script>
+</html>

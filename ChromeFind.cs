@@ -1,0 +1,302 @@
+using System.Text.RegularExpressions;
+using System.Windows.Automation;
+using E=System.Windows.Automation.AutomationElement;
+
+namespace Studio;
+
+// Runs on the automation worker. This file only reads the accessibility tree,
+// scrolls the matching item into view, and checks hit testing. It never invokes.
+static partial class ChromeDemo {
+    sealed record Rule(string[] Names,string Kind="button",string Id="",string Css="",string Scope="",bool Prefix=false);
+    const string EditorCaption="Оформление песни", TrackCaption="Действия с треком";
+    static string CleanLabel(string text)=>Regex.Replace(text??"",@"\s+"," ").Trim();
+    static bool Css(E el,string key)=>(el.Current.ClassName??"").Split(' ',StringSplitOptions.RemoveEmptyEntries).Contains(key.TrimStart('.'));
+    static bool ScopeIs(E e,string key)=>e.Current.AutomationId==key.TrimStart('#')||Css(e,key);
+    static bool EditorUrl(Uri uri)=>uri.AbsolutePath.TrimEnd('/') is "/webapp/share-editor" or "/webapp/story-editor";
+
+    // Chromium may concatenate adjacent text and subtitle spans. Allow only
+    // the observed captions and counters, never arbitrary starts-with matches.
+    static bool AcceptedCaption(string label,string raw,bool prefix){
+        var name=CleanLabel(raw);
+        if(label==name)return name.Length>0;
+        if(!prefix||string.IsNullOrWhiteSpace(label)||!name.StartsWith(label,StringComparison.Ordinal))return false;
+        var suffix=name[label.Length..].TrimStart();
+        return label switch{
+            "Моя артист-страница"=>suffix is "Публичная страница треков" or "Публичная страница ваших треков",
+            "Поделиться песней"=>suffix is "NEW" or "new",
+            "Песня в подарок"=>suffix=="Музыкальное письмо с анимацией открытия",
+            "Страница песни"=>suffix=="Обложка, текст и плеер по ссылке",
+            "Видео для сторис"=>suffix=="Вертикальный клип 9:16 с музыкой",
+            "Фотоконкурс" or "Завершить голосование"=>suffix=="›",
+            "Все функции"=>suffix=="Караоке, минус, обрезка и др.",
+            "Клонировать голос"=>suffix is "Создайте Ваш голос для песен" or "Свой голос для песен",
+            "Треки на странице"=>Regex.IsMatch(suffix,@"^\([0-9]+\)$"),
+            "Мои релизы"=>Regex.IsMatch(suffix,@"^[0-9]+ релиз(?:а|ов)?(?: · доход [0-9][0-9 ]* ₽(?:, можно вывести)?)?$"),
+            "✦ Улучшить звучание" or "Улучшить звучание"=>Regex.IsMatch(suffix,@"^(?:\([0-9]+\)|[0-9]+)$"),
+            _=>false
+        };
+    }
+    static bool OptionLabel(string name,string label,bool thumb){
+        if(string.IsNullOrWhiteSpace(label))return false;
+        name=CleanLabel(name);
+        if(!name.EndsWith(label,StringComparison.Ordinal))return false;
+        if(thumb)return label is "Винил" or "Билет" or "Строки" or "Неон" or "Клип";
+        string mark=name[..^label.Length].Trim().Replace("\uFE0F","");
+        return mark is "" or "○" or "❄" or "╱" or "✦" or "⋯" or "❀" or "♥"
+            or "↺" or "▣" or "●" or "⬮" or "◉" or "Аа" or "≋" or "▂▅▇▃" or "◌" or "▥"
+            or "✉" or "🎁" or "🎭" or "🎈" or "♫";
+    }
+    static E ParentOf(E el)=>TreeWalker.RawViewWalker.GetParent(el);
+    // Reject foreign documents, including iframe ads and nested editor frames.
+    // The UIA Document for a srcdoc can be unnamed. Its iframe wrapper owns
+    // the accessible name, while the Document exposes the about:srcdoc URL.
+    static bool ContextOf(Page page,E item,string scope,out E editor){
+        editor=null;
+        bool inScope=scope=="",namedFrame=false;
+        E frameOwner=null;
+        var node=item;
+        for(int depth=0;node!=null&&depth<56;depth++,node=ParentOf(node)){
+            if(Same(node,page.Document))return inScope&&(editor==null||namedFrame);
+            var type=node.Current.ControlType;
+            // Chromium represents a page dialog as UIA Window, and a single
+            // iframe as two adjacent Documents (RootWebArea + frame owner).
+            if(type==ControlType.Window&&node.Current.AutomationId!="nyDialog"&&node.Current.Name!=TrackCaption)return false;
+            if(type==ControlType.Document){
+                if(editor==null){
+                    if(!EditorUrl(page.Url)||Value(node)!="about:srcdoc")return false;
+                    editor=node;frameOwner=ParentOf(node);
+                    namedFrame=CleanLabel(node.Current.Name)==EditorCaption||
+                        frameOwner!=null&&CleanLabel(frameOwner.Current.Name)==EditorCaption;
+                    if(!namedFrame)return false;
+                }else if(frameOwner==null||!Same(frameOwner,node)||node.Current.AutomationId=="RootWebArea"
+                    ||CleanLabel(node.Current.Name)!=EditorCaption)return false;
+            }
+            if(depth>0&&!inScope&&ScopeIs(node,scope))inScope=true;
+        }
+        return false;
+    }
+    static Condition By(AutomationProperty property,object value)=>new PropertyCondition(property,value);
+    static Condition ByNames(IEnumerable<string> names){
+        var filters=names.Distinct().Select(n=>By(E.NameProperty,n)).ToArray();
+        return filters.Length switch{0=>Condition.FalseCondition,1=>filters[0],_=>new OrCondition(filters)};
+    }
+    static IEnumerable<E> Search(E from,Condition filter,CancellationToken token){
+        token.ThrowIfCancellationRequested();
+        var found=from.FindAll(TreeScope.Descendants,filter);
+        foreach(E e in found){
+            token.ThrowIfCancellationRequested();
+            yield return e;
+        }
+    }
+    static bool Has(Page page,string label){
+        if(string.IsNullOrWhiteSpace(label))return false;
+        return Search(page.Document,By(E.NameProperty,label),CancellationToken.None)
+            .Any(e=>Visible(e)&&ContextOf(page,e,"",out _));
+    }
+    static bool InTrackMenu(E item){
+        for(var p=ParentOf(item);p!=null&&p.Current.ControlType!=ControlType.Document;p=ParentOf(p))
+            if(p.Current.AutomationId is "trackMenuList" or "trackMenuModal"||p.Current.Name==TrackCaption)return true;
+        return false;
+    }
+    static bool UniqueEditorBack(E button,E editor,CancellationToken token){
+        if(editor==null||!Visible(button)||button.Current.Name!=""||!Css(button,"circ")||Css(button,"back"))return false;
+        var header=ParentOf(button);
+        if(header==null||Same(header,editor)||header.Current.ControlType==ControlType.Document)return false;
+        var siblings=Search(header,By(E.ControlTypeProperty,ControlType.Button),token).Where(Visible).ToList();
+        if(siblings.Count!=2||!Same(siblings[0],button)||siblings[1].Current.Name!="Избранное")return false;
+        var left=button.Current.BoundingRectangle;var right=siblings[1].Current.BoundingRectangle;
+        return left.Right<right.Left&&Math.Abs(left.Top-right.Top)<Math.Max(left.Height,right.Height)
+            &&!Search(editor,By(E.NameProperty,"К оформлению"),token).Any(Visible);
+    }
+    static bool Eligible(Page page,E item,Rule r,CancellationToken token){
+        var type=item.Current.ControlType;
+        if(type==ControlType.Document||type==ControlType.Window&&r.Kind!="any")return false;
+        if(!item.Current.IsEnabled&&r.Kind is not ("any" or "heading" or "text"))return false;
+        if(r.Id!=""&&item.Current.AutomationId!=r.Id.TrimStart('#'))return false;
+        string raw=item.Current.Name??"";
+        if(!ContextOf(page,item,r.Scope,out var editor))return false;
+        if(r.Css!=""&&!Css(item,r.Css)){
+            // Chromium sometimes omits an HTML class. A stable ID can still
+            // identify a node, but a conflicting class must not be ignored.
+            if(!string.IsNullOrEmpty(item.Current.ClassName)||r.Id=="")return false;
+        }
+        if(r.Kind=="editorBack")return type==ControlType.Button&&UniqueEditorBack(item,editor,token);
+        if(EditorUrl(page.Url)&&r.Scope=="tabs"&&editor==null)return false;
+        if(r.Kind=="option"){
+            bool thumb=Css(item,"thumb");
+            return type==ControlType.Button&&editor!=null&&(thumb||Css(item,"chip"))
+                &&r.Names.Any(n=>OptionLabel(raw,n,thumb));
+        }
+        if(r.Names.Length==0){
+            if(r.Id=="")return false;
+        }else if(!r.Names.Any(n=>AcceptedCaption(n,raw,r.Prefix||r.Kind=="share")))return false;
+        if(r.Kind!="any"&&item.Current.AutomationId is ("edSave" or "edPreview" or "edDelete" or "stCreate" or "apPubSwitch"
+            or "apCreateBtn" or "apAddTrack" or "stDeleteLink" or "stRetryLink" or "stCopyLink" or "lmCopyBtn"
+            or "stSaveGallery" or "stDownloadFile" or "stOpenLink"))return false;
+        if(type==ControlType.Hyperlink){
+            if(!Allowed(Value(item),out var uri))return false;
+            if(raw=="Песни"&&!SongsPage(uri.AbsolutePath)||raw=="Главная"&&uri.AbsolutePath.TrimEnd('/')!="/webapp")return false;
+        }
+        if(r.Kind is "button" or "share"&&type!=ControlType.Button)return false;
+        if(r.Kind!="any"&&(Css(item,"danger")||Css(item,"is-disabled")))return false;
+        return r.Kind switch{
+            "button"=>true,
+            "link"=>type==ControlType.Hyperlink,
+            "text"=>type==ControlType.Text,
+            "heading"=>type==ControlType.Text||type==ControlType.Group||type==ControlType.Custom||type==ControlType.Pane,
+            "any"=>true,
+            "share"=>AcceptedCaption("Поделиться песней",raw,true)&&InTrackMenu(item)
+                &&(Css(item,"act-row")||string.IsNullOrEmpty(item.Current.ClassName)),
+            _=>false
+        };
+    }
+    static IEnumerable<E> Candidates(Page page,Rule r,CancellationToken token){
+        Condition filter;
+        if(r.Id!="")filter=By(E.AutomationIdProperty,r.Id.TrimStart('#'));
+        else if(r.Kind=="editorBack")filter=new AndCondition(By(E.ControlTypeProperty,ControlType.Button),By(E.NameProperty,""));
+        else if(r.Names.Length==0)yield break;
+        else if(r.Kind is "option" or "share"||r.Prefix)
+            filter=r.Kind is "heading" or "any"?Condition.TrueCondition:
+                By(E.ControlTypeProperty,r.Kind=="link"?ControlType.Hyperlink:r.Kind=="text"?ControlType.Text:ControlType.Button);
+        else filter=ByNames(r.Names);
+        foreach(var item in Search(page.Document,filter,token)){
+            if((r.Kind is "option" or "share"||r.Prefix)&&r.Names.Length>0&&!r.Names.Any(n=>
+                r.Kind=="option"?CleanLabel(item.Current.Name).EndsWith(n,StringComparison.Ordinal):
+                AcceptedCaption(n,item.Current.Name,true)))continue;
+            if(Eligible(page,item,r,token))yield return item;
+        }
+    }
+    static bool SoundLabel(string label)=>AcceptedCaption("✦ Улучшить звучание",label,true)
+        ||AcceptedCaption("Улучшить звучание",label,true)||CleanLabel(label)=="Сравнить версии";
+    static E TrackItem(Page page,string track,string kind,CancellationToken token){
+        if(!SongsPage(page.Url.AbsolutePath)||!SafeTitle(track))return null;
+        List<(E title,E item)> rows=new();
+        foreach(var title in Search(page.Document,By(E.NameProperty,track),token)){
+            if(title.Current.ControlType!=ControlType.Text&&!Css(title,"song-title"))continue;
+            if(!ContextOf(page,title,"",out _))continue;
+            for(var p=ParentOf(title);p!=null&&!Same(p,page.Document);p=ParentOf(p)){
+                token.ThrowIfCancellationRequested();
+                if(p.Current.ControlType==ControlType.Document||ScopeIs(p,"songsList")||Css(p,"songs-list"))break;
+                bool row=Css(p,"song-card")||kind!="sound"&&Css(p,"song-main");
+                bool unnamed=string.IsNullOrWhiteSpace(p.Current.ClassName);
+                if(!row&&!unnamed)continue;
+                var buttons=Search(p,By(E.ControlTypeProperty,ControlType.Button),token).ToList();
+                // A raw-tree group with precisely one menu and one play button
+                // may stand in for the card when Chrome omits the CSS class.
+                var menus=buttons.Where(e=>e.Current.Name=="Действия"&&
+                    (Css(e,"song-menu")||string.IsNullOrEmpty(e.Current.ClassName))).ToList();
+                if(!row&&(menus.Count!=1||buttons.Count(e=>e.Current.Name is "Слушать" or "Пауза")!=1
+                    ||!ContextOf(page,title,"songsList",out _)))continue;
+                if(menus.Count>1)Unique(menus.Count);
+                if(menus.Count!=1)break;
+                E item;
+                if(kind=="sound"){
+                    var sounds=buttons.Where(e=>SoundLabel(e.Current.Name)&&
+                        (Css(e,"soundbtn")||string.IsNullOrEmpty(e.Current.ClassName))).ToList();
+                    Unique(sounds.Count);
+                    if(sounds.Count==0&&unnamed)continue;
+                    item=sounds.SingleOrDefault();
+                }else item=kind=="title"?title:menus[0];
+                if(rows.Any(pair=>Same(pair.title,title)||Within(title,pair.title)||Within(pair.title,title)))break;
+                rows.Add((title,item));Unique(rows.Count);break;
+            }
+        }
+        var result=rows.SingleOrDefault().item;
+        return result!=null&&result.Current.IsEnabled&&ContextOf(page,result,"",out _)&&!Css(result,"is-disabled")?result:null;
+    }
+    static bool MatchesTrack(Page page,string track,CancellationToken token){
+        var saved=activeTrack;
+        if(saved==null||saved.Page.H!=page.H||saved.Page.Pid!=page.Pid||saved.Page.Url!=page.Url
+            ||!Same(saved.Page.Document,page.Document)||!Has(page,TrackCaption))return false;
+        var again=TrackItem(page,track,"track",token);
+        return again!=null&&Same(again,saved.Item);
+    }
+    static E OneTarget(Page page,Rule r,string track,CancellationToken token){
+        if(r.Kind is "title" or "track" or "sound"){
+            if(r.Kind=="track"&&Has(page,TrackCaption))return null;
+            var row=TrackItem(page,track,r.Kind,token);
+            if(row==null||r.Id!=""&&row.Current.AutomationId!=r.Id.TrimStart('#')||
+                r.Css!=""&&!Css(row,r.Css)||r.Scope!=""&&!ContextOf(page,row,r.Scope,out _))return null;
+            if(r.Names.Length!=0&&!r.Names.Any(n=>AcceptedCaption(n,row.Current.Name,r.Prefix)))return null;
+            return row;
+        }
+        if(r.Kind=="share"&&!MatchesTrack(page,track,token))return null;
+        List<E> choices=new();
+        foreach(var candidate in Candidates(page,r,token)){
+            // A single h1/h2 can be represented by both a Group and its
+            // StaticText in the raw tree. Collapse only genuine descendants.
+            if(r.Kind is "heading" or "text" or "any"){
+                if(choices.Any(parent=>Within(candidate,parent)))continue;
+                choices.RemoveAll(child=>Within(child,candidate));
+            }
+            choices.Add(candidate);
+        }
+        if(choices.Count>1&&r.Kind=="link"&&r.Names.Length==1&&r.Names[0] is "Главная" or "Песни"){
+            // Both responsive navigation bars can be exposed by Chromium.
+            // A single visible link wins only when all destinations agree.
+            var shown=choices.Where(Visible).ToList();
+            if(shown.Count==1&&choices.All(e=>Value(e)==Value(shown[0])))return shown[0];
+        }
+        Unique(choices.Count);
+        return choices.SingleOrDefault();
+    }
+    static Target Position(Page page,E item,long monitor){
+        if(item==null||!Visible(item))return null;
+        var bounds=item.Current.BoundingRectangle;
+        bounds.Intersect(page.Document.Current.BoundingRectangle);
+        if(bounds.IsEmpty||bounds.Width<2||bounds.Height<2)return null;
+        var pt=new XY((int)Math.Floor(bounds.Left+bounds.Width/2),(int)Math.Floor(bounds.Top+bounds.Height/2));
+        if(MonitorFromPoint(pt,0).ToInt64()!=monitor)return null;
+        return new Target(page,item,item.Current.Name,pt);
+    }
+    static Target Find(Page page,Rule r,string track,long monitor,bool scroll,CancellationToken token){
+        token.ThrowIfCancellationRequested();
+        if(page==null||monitor==0||r?.Names==null||!Allowed(Value(page.Document),out var current)||current!=page.Url)return null;
+        var item=OneTarget(page,r,track,token);
+        if(item==null)return null;
+        var target=Position(page,item,monitor);
+        if(!scroll||target!=null&&AtPoint(target,false))return target;
+        // A blocked visible button is not a reason to manipulate another
+        // window. Restrict scrolling to the same selected Chrome document.
+        if(target!=null&&GetAncestor(WindowFromPoint(target.Pt),2)!=page.H)return null;
+        // Scroll the specific node, including horizontal tabs, never the pointer
+        // or the browser at large. Do not re-target a recycled virtual-list row.
+        if(!item.TryGetCurrentPattern(ScrollItemPattern.Pattern,out var obj))return null;
+        token.ThrowIfCancellationRequested();
+        if(!Allowed(Value(page.Document),out var before)||before!=page.Url||!ContextOf(page,item,"",out _))return null;
+        ((ScrollItemPattern)obj).ScrollIntoView();
+        for(int i=0;i<5;i++){
+            token.WaitHandle.WaitOne(85);token.ThrowIfCancellationRequested();
+            var placed=Position(page,item,monitor);
+            if(placed==null||!AtPoint(placed,false))continue;
+            if(!Allowed(Value(page.Document),out var after)||after!=page.Url)return null;
+            var fresh=OneTarget(page,r,track,token);
+            return fresh!=null&&Same(fresh,item)?Position(page,fresh,monitor):null;
+        }
+        return null;
+    }
+    static bool AtPoint(Target t,bool cursor){
+        var p=t.Pt;
+        if(cursor){
+            if(!GetPhysicalCursorPos(out var actual)||Math.Abs(actual.X-p.X)>3||Math.Abs(actual.Y-p.Y)>3)return false;
+            p=actual;
+        }
+        if(GetAncestor(WindowFromPoint(p),2)!=t.Page.H||!Visible(t.Item)||
+            !t.Item.Current.BoundingRectangle.Contains(p.Point)||!t.Page.Document.Current.BoundingRectangle.Contains(p.Point))return false;
+        var hit=E.FromPoint(p.Point);
+        return hit!=null&&Within(hit,t.Item,true);
+    }
+    static void CheckFind(Action<bool,string> check){
+        check(AcceptedCaption("Фотоконкурс","Фотоконкурс ›",true)
+            &&AcceptedCaption("Видео для сторис","Видео для сторисВертикальный клип 9:16 с музыкой",true)
+            &&AcceptedCaption("Все функции","Все функции Караоке, минус, обрезка и др.",true)
+            &&AcceptedCaption("Мои релизы","Мои релизы 12 релизов",true)
+            &&!AcceptedCaption("Мои релизы","Мои релизы 12 релизов оплатить",true)
+            &&!AcceptedCaption("Песня в подарок","Песня в подарок и оплата",true),"strict labels with subtitles");
+        check(OptionLabel("❄ Снег","Снег",false)&&OptionLabel("♥Сердце","Сердце",false)
+            &&OptionLabel("Сонграйтер Песня Винил","Винил",true)&&OptionLabel("♫ Занавес","Занавес",false)
+            &&!OptionLabel("Отправить Сердце","Сердце",false)&&!OptionLabel("♥ Сердечки","Сердце",false),"editor option labels");
+        check(SoundLabel("✦ Улучшить звучание")&&SoundLabel("Сравнить версии")
+            &&!SoundLabel("Улучшить звучание за 1 алмаз"),"specific sound controls");
+    }
+}

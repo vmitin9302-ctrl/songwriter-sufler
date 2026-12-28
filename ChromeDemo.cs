@@ -8,38 +8,44 @@ using System.Windows.Automation;
 
 namespace Studio;
 
-// Only three named navigation controls can ever be invoked. The fourth cue
-// points at a choice without selecting it. No keyboard, mouse clicks or focus changes.
-static class ChromeDemo {
-    const string Title="Сонграйтер · Репетиция 4.0", Sample="Зимний вечер",
-                 Songs="Песни", Share="Поделиться песней", Gift="Песня в подарок";
-    static readonly string LocalFile=Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,"Rehearsal","Sufler-Rehearsal.html"));
+static partial class ChromeDemo {
     static readonly SemaphoreSlim Busy=new(1,1);
-    static readonly Regex Reserved=new(
-        @"оплат|плат[её]ж|купить|покуп|заказ|продлить|подпис|удали|стереть|снять|отмен|отправ|подар|пересла|загруз|скача|опублик|публик|подели|сохран|созда|запис|выйти|войти|вход|выход|настро|профиль|пополн|потрат|подтвер|разреш|соглас|вылож|измен|добав|переимен|начать|скопир|песни|медиа|главная|тариф|продолж|следующ|дальше|окей|закрыть|принять|приглас|реклам|прикреп|сброс|выбрать|редакт|перевести|вывести|распростран|^(ок|ok|да|нет)$|pay|send|post|upload|save|delete|purchase|share|publish|buy",
-        RegexOptions.IgnoreCase|RegexOptions.CultureInvariant);
-    static bool SafeTitle(string s)=>!string.IsNullOrWhiteSpace(s)&&s.Length<=100&&s==s.Trim()
-        &&s.Any(char.IsLetter)&&s!=Actions&&s!=Menu&&!s.StartsWith('@')&&!s.Contains("://")&&!Regex.IsMatch(s,@"[\p{Cc}\p{Cf}]")
-        &&!Reserved.IsMatch(s.Normalize(NormalizationForm.FormKC));
-    enum Step { Songs,Track,Share,Hover }
-    static Step Parse(string s)=>s switch{
-        "@ПЕСНИ" or "ПЕСНИ"=>Step.Songs,
-        "@ТРЕК" or "ТРЕК"=>Step.Track,
-        "@ПОДЕЛИТЬСЯ" or "ПОДЕЛИТЬСЯ"=>Step.Share,
-        "@НАВЕСТИ" or "НАВЕСТИ"=>Step.Hover,
-        _=>throw new InvalidOperationException("Неизвестная команда показа.")
+    static Target activeTrack;
+    static bool SafeTitle(string s)=>!string.IsNullOrWhiteSpace(s)&&s==s.Trim()&&s.Length<=160
+        &&s.Any(char.IsLetterOrDigit)&&!Regex.IsMatch(s,@"[\p{Cc}\p{Cf}]");
+    static bool SongsPage(string path)=>path.TrimEnd('/')=="/webapp/songs";
+    static string Route(Uri url)=>url.AbsolutePath.TrimEnd('/') switch {
+        "/webapp"=>"home",
+        "/webapp/story-editor"=>"story",
+        "/webapp/share-editor"=>url.Query.EndsWith("mode=simple")?"simple":"gift",
+        _=>url.AbsolutePath.TrimEnd('/').Split('/').Last()
     };
-    static bool SongsPage(string path)=>path is "/webapp/songs" or "/webapp/songs/";
-    static bool Allowed(string value,string title,bool local,out Uri uri){
+    // A generic map can inspect more screens than the action dispatcher.
+    static bool ReadAllowed(string value,out Uri uri){
         uri=null;
-        if(string.IsNullOrWhiteSpace(value)||value!=value.Trim()||value.Any(char.IsControl)
-            ||!Uri.TryCreate(value,UriKind.Absolute,out uri)||uri.UserInfo!=""||uri.Query!=""||uri.Fragment!="")return false;
-        if(local)return uri.IsFile&&!uri.IsUnc&&uri.Host==""&&title==Title
-            &&string.Equals(uri.LocalPath,LocalFile,StringComparison.OrdinalIgnoreCase);
+        if(string.IsNullOrWhiteSpace(value)||value!=value.Trim()||value.Any(char.IsControl))return false;
+#if BROWSER_CHECK
+        if(testRoot!=null&&Uri.TryCreate(value,UriKind.Absolute,out var local)&&local.IsFile&&!local.IsUnc&&local.Host==""
+            &&Path.GetDirectoryName(local.LocalPath)==testRoot&&Path.GetExtension(local.LocalPath)==".html"){
+            var name=Path.GetFileNameWithoutExtension(local.LocalPath);
+            if(name is not ("home" or "artist" or "songs" or "photo" or "share-editor" or "story-editor"))return false;
+            value="https://easysong.ru/webapp/"+(name=="home"?"":name)+local.Query;
+        }
+#endif
         return value.StartsWith("https://easysong.ru/",StringComparison.OrdinalIgnoreCase)
-            &&uri.Scheme=="https"&&uri.Host=="easysong.ru"&&uri.IsDefaultPort
-            &&value.Equals("https://easysong.ru"+uri.AbsolutePath,StringComparison.OrdinalIgnoreCase)
-            &&(uri.AbsolutePath is "/webapp" or "/webapp/"||SongsPage(uri.AbsolutePath));
+            &&Uri.TryCreate(value,UriKind.Absolute,out uri)&&uri.UserInfo==""&&uri.Host=="easysong.ru"&&uri.Scheme=="https"
+            &&uri.IsDefaultPort&&Regex.IsMatch(uri.AbsolutePath,@"^/webapp(?:/[a-zA-Z0-9_-]+)*/?$")&&
+            value.Equals("https://easysong.ru"+uri.AbsolutePath+uri.Query+uri.Fragment,StringComparison.Ordinal);
+    }
+    static bool Allowed(string value,out Uri uri){
+        if(!ReadAllowed(value,out uri)||uri.Fragment!="")return false;
+        return uri.AbsolutePath.TrimEnd('/') switch{
+            "/webapp" or "/webapp/songs" or "/webapp/artist" or "/webapp/voice-clone"=>uri.Query=="",
+            "/webapp/photo"=>uri.Query=="?contest=1",
+            "/webapp/share-editor"=>Regex.IsMatch(uri.Query,@"^\?song_id=[1-9][0-9]{0,18}&mode=(gift|simple)$"),
+            "/webapp/story-editor"=>Regex.IsMatch(uri.Query,@"^\?song_id=[1-9][0-9]{0,18}$"),
+            _=>false
+        };
     }
     [StructLayout(LayoutKind.Sequential)] readonly struct XY(int x,int y){
         public readonly int X=x,Y=y;
@@ -104,280 +110,213 @@ static class ChromeDemo {
     }
     sealed record Page(IntPtr H,int Pid,AutomationElement Document,Uri Url);
     sealed record Target(Page Page,AutomationElement Item,string Name,XY Pt);
-    // Chromium exposes the committed URL as the document Value. Never trust
-    // page text, the tab title alone, a typed omnibox value or a nested frame.
-    static Page Read(IntPtr h,bool local){
+    static void Unique(int count){
+        if(count>1)throw new InvalidOperationException("Несколько совпадений. Оставь одно окно сайта и проверь название трека.");
+    }
+    static Page Read(IntPtr h,bool map=false){
         var root=AutomationElement.FromHandle(h);
         var documents=root.FindAll(TreeScope.Descendants,new PropertyCondition(AutomationElement.ControlTypeProperty,ControlType.Document));
         Page result=null;
         foreach(AutomationElement d in documents){
-            if(!Visible(d)||!Allowed(Value(d),d.Current.Name,local,out var uri))continue;
+            if(!Visible(d))continue;
+            Uri uri;
+            if(!(map?ReadAllowed(Value(d),out uri):Allowed(Value(d),out uri)))continue;
             var parent=TreeWalker.RawViewWalker.GetParent(d);
             if(parent==null||!Within(parent,root))continue;
-            if(result!=null)throw new InvalidOperationException("Оставь открытым одно окно показа.");
+            if(result!=null)throw new InvalidOperationException("Оставь одну активную вкладку для показа.");
             result=new(h,Pid(h),d,uri);
         }
         return result;
     }
-    static List<AutomationElement> Named(Page page,string name){
-        var found=page.Document.FindAll(TreeScope.Descendants,new PropertyCondition(AutomationElement.NameProperty,name));
-        List<AutomationElement> items=new();
-        foreach(AutomationElement e in found)
-            if(Visible(e)&&Within(e,page.Document))items.Add(e);
-        return items;
+    public sealed record Binding(long Monitor,nint H,int Pid);
+    static Page Current(Binding b,bool map=false){
+        if(!Chrome(b.H,b.Monitor,b.Pid))return null;
+        return Read(b.H,map);
     }
-    static bool Has(Page page,string name)=>Named(page,name).Count>0;
-    static void Unique(int count){
-        if(count>1)throw new InvalidOperationException("Найдено несколько совпадений. Выбери нужный элемент вручную.");
-    }
-    const string Actions="Действия", Menu="Действия с треком";
-    const string Caption="Музыкальное письмо с анимацией открытия";
-    static readonly string[] ShareLabels=[Share, Share+" NEW", Share+" new", Share+"NEW", Share+"new"];
-    static readonly string[] GiftLabels=[Gift, Gift+" "+Caption, Gift+Caption];
-    static bool Class(AutomationElement e,string name)=>(e.Current.ClassName??"").Split(' ').Contains(name);
-    static bool InMenu(AutomationElement e){
-        for(var p=TreeWalker.RawViewWalker.GetParent(e);p!=null&&p.Current.ControlType!=ControlType.Document;
-            p=TreeWalker.RawViewWalker.GetParent(p))
-            if(p.Current.AutomationId is "trackMenuList" or "trackMenuModal"||p.Current.Name==Menu)return true;
-        return false;
-    }
-    // On the live site a title opens song information. Only the adjacent
-    // "Действия" button in the same accessible song card opens its menu.
-    static AutomationElement TrackMenu(Page page,string track){
-        var labels=Named(page,track).Where(e=>e.Current.ControlType==ControlType.Text||Class(e,"song-title")).ToList();
-        var buttons=Named(page,Actions).Where(e=>e.Current.ControlType==ControlType.Button&&
-            e.Current.IsEnabled&&Class(e,"song-menu")).ToList();
-        var rows=new List<AutomationElement>();
-        foreach(var label in labels){
-            for(var parent=TreeWalker.RawViewWalker.GetParent(label);parent!=null&&!Same(parent,page.Document);
-                parent=TreeWalker.RawViewWalker.GetParent(parent)){
-                if(!Class(parent,"song-main")&&!Class(parent,"song-card"))continue;
-                var row=buttons.Where(e=>Within(e,parent)).ToList();
-                Unique(row.Count);
-                if(row.Count==1&&!rows.Any(e=>Same(e,row[0])))rows.Add(row[0]);
-                break;
-            }
-        }
-        Unique(rows.Count);
-        return rows.SingleOrDefault();
-    }
-    static bool HasGift(Page page,bool local)=>local?Has(page,Gift):
-        GiftLabels.Any(text=>Named(page,text).Any(e=>e.Current.ControlType==ControlType.Button&&e.Current.AutomationId=="scPage"));
-    static Target activeTrack;
-    static Target Find(Page page,Step step,string track,bool local,long monitor){
-        if(!local&&step!=Step.Songs&&!SongsPage(page.Url.AbsolutePath))return null;
-        bool gift=step==Step.Hover&&HasGift(page,local);
-        if(step==Step.Share||step==Step.Hover){
-            if(local&&!Has(page,track))return null;
-            if(!local&&!gift){
-                if(!Has(page,Menu)||activeTrack==null||activeTrack.Page.H!=page.H||
-                    !Same(activeTrack.Page.Document,page.Document))return null;
-                var verified=TrackMenu(page,track);
-                if(verified==null||!Same(activeTrack.Item,verified))return null;
-            }
-            if(step==Step.Share&&HasGift(page,local))return null;
-        }
-        var matches=new List<AutomationElement>();
-        if(!local&&step==Step.Track){
-            if(Has(page,Menu))return null;
-            var menu=TrackMenu(page,track);
-            if(menu!=null)matches.Add(menu);
-        }else{
-            string[] names=step switch{
-                Step.Songs=>[Songs], Step.Track=>[track],
-                _ when gift=>local?[Gift]:GiftLabels,
-                _=>local?[Share]:ShareLabels
-            };
-            string id=step switch {Step.Songs=>"vm-songs",Step.Track=>"vm-track",_ when gift=>"vm-gift",_=>"vm-share"};
-            foreach(string name in names)
-            foreach(var e in Named(page,name)){
-                var type=e.Current.ControlType;
-                if(!local&&step==Step.Songs){
-                    if(type!=ControlType.Hyperlink||!Allowed(Value(e),"",false,out var link)||!SongsPage(link.AbsolutePath))continue;
-                }else if(type!=ControlType.Button)continue;
-                if(local&&e.Current.AutomationId is {Length:>0} key&&key!=id)continue;
-                if(!local&&step!=Step.Songs){
-                    if(gift){if(e.Current.AutomationId!="scPage")continue;}
-                    else if(!Class(e,"act-row")||Class(e,"is-disabled")||Class(e,"danger")||!InMenu(e))continue;
-                }
-                if(e.Current.IsEnabled)matches.Add(e);
-            }
-        }
-        Unique(matches.Count);
-        if(matches.Count==0)return null;
-        var item=matches[0];
-        var r=item.Current.BoundingRectangle;
-        var pt=new XY((int)Math.Floor(r.Left+r.Width/2),(int)Math.Floor(r.Top+r.Height/2));
-        if(!page.Document.Current.BoundingRectangle.Contains(pt.Point)||MonitorFromPoint(pt,0).ToInt64()!=monitor)return null;
-        return new(page,item,item.Current.Name,pt);
-    }
-    static bool AtPoint(Target t,bool cursor){
-        var p=t.Pt;
-        if(cursor){
-            if(!GetPhysicalCursorPos(out var actual)||Math.Abs(actual.X-p.X)>3||Math.Abs(actual.Y-p.Y)>3)return false;
-            p=actual;
-        }
-        if(GetAncestor(WindowFromPoint(p),2)!=t.Page.H)return false;
-        var hit=AutomationElement.FromPoint(p.Point);
-        return hit!=null&&Within(hit,t.Item,true);
-    }
-    static Target Locate(long monitor,Step step,string track,bool local,int testPid,bool pointer){
-        var pages=Windows(monitor,testPid).Select(h=>Read(h,local)).Where(p=>p!=null).ToList();
+    static Page Discover(long monitor,bool map=false,int pid=0){
+        if(monitor==0)throw new InvalidOperationException("Выбери монитор с Chrome.");
+        var pages=Windows(monitor,pid).Select(h=>Read(h,map)).Where(p=>p!=null).ToList();
         Unique(pages.Count);
-        if(pages.Count==0)return null;
-        var page=pages[0];
-        if(pointer&&!FocusOk(page.H))return null;
-        var item=Find(page,step,track,local,monitor);
-        if(item==null||pointer&&!AtPoint(item,false))return null;
-        return item;
+        return pages.SingleOrDefault()??throw new InvalidOperationException("Открой easysong.ru/webapp/ в обычном Chrome на выбранном экране. Войди в аккаунт и оставь вкладку видимой.");
     }
-    static bool Perform(Target target,Step step,string track,bool local,long monitor,bool pointer,CancellationToken token){
-        // Fresh page and element lookup after moving. If the browser navigated,
-        // a list changed, or a window covered the point, never retarget the click.
-        var page=target.Page;
-        if(!Chrome(page.H,monitor,page.Pid))return false;
-        var current=Read(page.H,local);
-        if(current==null||current.Url!=page.Url||!Same(current.Document,page.Document))return false;
-        var item=Find(current,step,track,local,monitor);
-        if(item==null||item.Name!=target.Name||!Same(item.Item,target.Item))return false;
-        if(pointer&&(!FocusOk(page.H)||!AtPoint(item,true)))return false;
-        token.ThrowIfCancellationRequested();
-        if(step==Step.Hover)return true;
-        if(!item.Item.TryGetCurrentPattern(InvokePattern.Pattern,out var action))
-            throw new InvalidOperationException("Эту кнопку Chrome не может нажать через интерфейс доступности. Нажми её вручную.");
-        if(!Allowed(Value(current.Document),current.Document.Current.Name,local,out var url)||url!=page.Url
-            ||item.Item.Current.Name!=target.Name||!item.Item.Current.IsEnabled||!Visible(item.Item)
-            ||!Chrome(page.H,monitor,page.Pid)||pointer&&(!FocusOk(page.H)||!AtPoint(item,true)))return false;
-        token.ThrowIfCancellationRequested();
-        ((InvokePattern)action).Invoke();
-        return true;
+    public static Task<Binding> ConnectAsync(long monitor,bool home,CancellationToken token)=>Inspect(()=>{
+        var p=Discover(monitor);
+        if(home&&Route(p.Url)!="home")throw new InvalidOperationException("Для начала обзора открой главную страницу Сонграйтера.");
+        return new Binding(monitor,p.H,p.Pid);
+    },token);
+    public static Task<List<Seen>> ScanAsync(long monitor,CancellationToken token)=>Inspect(()=>{
+        var p=Discover(monitor,true);
+        return Scan(p,token);
+    },token);
+    public static Task<List<Seen>> ScanBoundAsync(Binding b,CancellationToken token)=>Inspect(()=>{
+        var p=Current(b,true);
+        return p==null?new List<Seen>():Scan(p,token);
+    },token);
+    public static string TagFor(Seen item){
+        if(!Uri.TryCreate("https://easysong.ru"+item.Path,UriKind.Absolute,out var uri))return "";
+        string route=Route(uri);
+        foreach(var (tag,step) in Steps.OrderByDescending(x=>x.Value.Click)){
+            if(!step.Routes.Split(' ').Contains(route)&&!(route=="gift"&&step.Routes.Contains("simple")))continue;
+            var r=step.Match;
+            if(r.Id!=""&&item.Id!=""&&r.Id!=item.Id)continue;
+            if(r.Id!=""&&r.Id==item.Id&&r.Names.Length==0||r.Names.Any(n=>AcceptedCaption(n,item.Label,r.Prefix||r.Kind=="share")||
+                r.Kind=="option"&&OptionLabel(item.Label,n,r.Css=="thumb")))return tag;
+        }
+        var hover="@ПОКАЗАТЬ "+item.Path+" | "+item.Label;
+        return TextTools.HoverTag(hover)&&!item.Label.StartsWith("Без подписи №")?hover:"";
     }
-    static bool Result(Page original,Step step,string track,bool local,long monitor){
-        if(!Chrome(original.H,monitor,original.Pid))return false;
-        var page=Read(original.H,local);
-        if(page==null||!local&&!SongsPage(page.Url.AbsolutePath))return false;
-        return step switch {
-            Step.Songs=>local?Has(page,track):true,
-            Step.Track=>local?Has(page,track)&&Has(page,Share):Has(page,Menu)&&ShareLabels.Any(name=>Has(page,name)),
-            Step.Share=>HasGift(page,local),
+    static async Task<string> HoverFromScript(string tag,Binding b,CancellationToken token){
+        var pieces=tag["@ПОКАЗАТЬ ".Length..].Split('|',StringSplitOptions.TrimEntries);
+        var list=await ScanBoundAsync(b,token).ConfigureAwait(false);
+        var matches=list.Where(x=>x.Path.TrimEnd('/')==pieces[0].TrimEnd('/')&&x.Label==pieces[1]).ToList();
+        Unique(matches.Count);
+        if(matches.Count!=1)throw new IOException("Открой нужный раздел или обнови метку из карты приложения.");
+        await PointAsync(b.Monitor,matches[0],token).ConfigureAwait(false);
+        return "Указатель на выбранном элементе.";
+    }
+    public static async Task PointAsync(long monitor,Seen seen,CancellationToken token){
+        if(!await Busy.WaitAsync(0,token))throw new InvalidOperationException("Подожди завершения текущего движения.");
+        try{
+            var target=await Inspect(()=>{
+                var page=Discover(monitor,true);
+                return FocusOk(page.H)?FindSeen(page,seen,monitor,true,token):null;
+            },token);
+            if(target==null||!await Inspect(()=>AtPoint(target,false),token))throw new IOException("Кнопка недоступна. Открой этот экран и обнови карту.");
+            await MiniSkydive.AimAsync(target.Pt.X,target.Pt.Y,token);
+            if(!await Inspect(()=>Chrome(target.Page.H,monitor,target.Page.Pid)&&FocusOk(target.Page.H)&&ReadCurrent(target.Page)&&AtPoint(target,true),token))
+                throw new IOException("Окно изменилось. Считай его снова.");
+        }finally{Busy.Release();}
+    }
+    // Left down/up are sent together at the already verified cursor position.
+    // The recorder can observe the same hardware-style click as in a manual take.
+    [StructLayout(LayoutKind.Sequential)] struct Mouse {
+        public int x,y; public uint data,flags,time; public nuint extra;
+    }
+    [StructLayout(LayoutKind.Sequential)] struct Packet { public uint type; public Mouse mouse; }
+    [DllImport("user32.dll")] static extern short GetAsyncKeyState(int key);
+    [DllImport("user32.dll",SetLastError=true)] static extern uint SendInput(uint count,Packet[] packets,int size);
+    static void Click(Target target,CancellationToken token){
+        if(new[]{1,2,4,5,6,16,17,18,27,91,92}.Any(k=>GetAsyncKeyState(k)<0))
+            throw new IOException("Отпусти кнопки мыши и клавиши управления.");
+        if(!FocusOk(target.Page.H)||!AtPoint(target,true))throw new IOException("Окно или указатель сместились.");
+        Packet Down(uint flags)=>new(){mouse=new Mouse{flags=flags,extra=0x534B5944}};
+        var pair=new[]{Down(2),Down(4)};
+        token.ThrowIfCancellationRequested();
+        var n=SendInput(2,pair,Marshal.SizeOf<Packet>());
+        if(n==1)SendInput(1,[pair[1]],Marshal.SizeOf<Packet>());
+        if(n!=2)throw new IOException("Windows не приняла нажатие. Проверь права Chrome и суфлёра.");
+    }
+    static bool CanClick(Rule r)=>r.Kind is "link" or "button" or "track" or "share" or "editorBack" or "option";
+    static bool SamePage(Page a,Page b)=>a!=null&&b!=null&&a.H==b.H&&a.Pid==b.Pid&&a.Url==b.Url&&Same(a.Document,b.Document);
+    static bool IsExpected(Page page,Step s){
+        string dest=s.Result;
+        if(page==null)return false;
+        if(dest is "home" or "photo" or "songs" or "artist" or "voice-clone" or "story" or "gift" or "simple")return Route(page.Url)==dest;
+        if(!s.Routes.Split(' ').Contains(Route(page.Url)))return false;
+        return dest switch{
+            "contest"=>Has(page,"Новый год моей мечты")||Has(page,"Создать картинку"),
+            "rules"=>Has(page,"Что создать?")||Has(page,"Как подтвердить заявку?")||Has(page,"Вернуться"),
+            "closed"=>!Has(page,"Назад")||!Has(page,"Правила конкурса"),
+            "track"=>Has(page,TrackCaption),
+            "dismiss"=>!Has(page,TrackCaption),
+            "formats"=>Has(page,"Как поделиться песней?")||Has(page,"Выберите формат"),
+            "tools"=>Has(page,"Клонировать голос Свой голос для песен")||Has(page,"Клонировать голосСвой голос для песен"),
+            "tab" or "editor"=>EditorUrl(page.Url),
             _=>false
         };
     }
-    public static Task<string> RunAsync(string action,string track,long monitor,bool rehearsal,
-        Func<int,int,CancellationToken,Task> aim,CancellationToken token)=>
-        Execute(Parse(action),track,monitor,rehearsal,aim,token,0);
-
-    static async Task<string> Execute(Step step,string track,long monitor,bool local,
-        Func<int,int,CancellationToken,Task> aim,CancellationToken token,int testPid){
-        if(monitor==0)throw new InvalidOperationException("Выбери монитор для показа.");
-        if(local)track=Sample;
-        if(step!=Step.Songs&&!SafeTitle(track))
-            throw new InvalidOperationException("Укажи точное название демонстрационного трека. Названия, похожие на команды, открой вручную.");
-        if(aim==null&&(!local||testPid==0))throw new ArgumentNullException(nameof(aim));
-        bool pointer=aim!=null;
-        if(!await Busy.WaitAsync(0,token).ConfigureAwait(false))
-            throw new InvalidOperationException("Предыдущая команда показа ещё выполняется.");
+    static Step Adapt(Step s,Page page){
+        var route=Route(page.Url);
+        if(!s.Routes.Split(' ').Contains(route))throw new IOException("Открыт другой раздел. Перейди к нужной части обзора.");
+        if(s.Result=="songs"&&EditorUrl(page.Url))return s with{Match=new Rule([],"editorBack")};
+        return s;
+    }
+    static void CheckStep(Step step,Page page,string track,CancellationToken token){
+        if(step.Match.Kind is "track" or "sound"&&!SafeTitle(track))
+            throw new IOException("Введи точное название песни в настройках показа.");
+        if(step.Result is "gift" or "simple" or "story"&&!Has(page,"Как поделиться песней?"))
+            throw new IOException("Сначала открой «Поделиться песней» для нужного трека.");
+        if(step.Result=="dismiss"&&!MatchesTrack(page,track,token))throw new IOException("Меню не принадлежит выбранной песне.");
+    }
+    public static async Task<string> RunAsync(string action,string track,Binding b,CancellationToken token){
+        if(TextTools.HoverTag(action))return await HoverFromScript(action,b,token).ConfigureAwait(false);
+        if(!Steps.TryGetValue(action,out var step))throw new IOException("Неизвестная метка.");
+        if(!await Busy.WaitAsync(0,token).ConfigureAwait(false))throw new IOException("Дождись предыдущего движения.");
         try{
-            if(step is Step.Songs or Step.Track)activeTrack=null;
             Target target=null;
             var watch=Stopwatch.StartNew();
             do{
                 token.ThrowIfCancellationRequested();
-                try{target=await Inspect(()=>Locate(monitor,step,track,local,testPid,pointer),token).ConfigureAwait(false);}
-                catch(ElementNotAvailableException){}
+                try{
+                    var found=await Inspect(()=>{
+                        var page=Current(b);
+                        if(page==null||!FocusOk(page.H))return (false,(Target)null);
+                        if(step.Result is "home" or "songs" or "tools"&&IsExpected(page,step))return (true,(Target)null);
+                        var resolved=Adapt(step,page);
+                        CheckStep(resolved,page,track,token);
+                        var t=Find(page,resolved.Match,track,b.Monitor,true,token);
+                        return (false,t!=null&&AtPoint(t,false)?t:null);
+                    },token).ConfigureAwait(false);
+                    if(found.Item1)return "Раздел уже открыт.";
+                    target=found.Item2;
+                }catch(ElementNotAvailableException){}
                 if(target!=null)break;
-                await Task.Delay(160,token).ConfigureAwait(false);
-            }while(watch.ElapsedMilliseconds<(testPid==0?2500:8000));
-            if(target==null){
-                string name=step switch{Step.Songs=>Songs,Step.Track=>track,Step.Share=>Share,_=>Gift};
-                throw new InvalidOperationException($"Не вижу «{name}». Покажи нужную страницу Chrome на выбранном мониторе, без других окон поверх неё. Если кнопка недоступна, продолжи вручную.");
-            }
-            if(pointer){
-                token.ThrowIfCancellationRequested();
-                await aim(target.Pt.X,target.Pt.Y,token).ConfigureAwait(false);
-                await Task.Delay(150,token).ConfigureAwait(false);
-            }
-            if(!await Inspect(()=>Perform(target,step,track,local,monitor,pointer,token),token).ConfigureAwait(false))
-                throw new InvalidOperationException("Окно, кнопка или указатель изменились. Продолжи вручную.");
-            if(step==Step.Hover)return $"Указатель на «{target.Name}». Без нажатия.";
+                await Task.Delay(170,token).ConfigureAwait(false);
+            }while(watch.ElapsedMilliseconds<3500);
+            if(target==null)throw new IOException($"Не вижу «{step.Label}». Проверь страницу, название и видимость окна.");
+            await MiniSkydive.AimAsync(target.Pt.X,target.Pt.Y,token).ConfigureAwait(false);
+            await Task.Delay(125,token).ConfigureAwait(false);
+            await Inspect(()=>{
+                var page=Current(b);
+                if(!SamePage(page,target.Page)||!FocusOk(b.H))throw new IOException("Страница или активное окно изменились.");
+                var resolved=Adapt(step,page);
+                CheckStep(resolved,page,track,token);
+                var r=resolved.Match;
+                var now=Find(page,r,track,b.Monitor,false,token);
+                if(now==null||!Same(now.Item,target.Item)||now.Name!=target.Name||!AtPoint(now,true))
+                    throw new IOException("Кнопка сместилась или перекрыта. Проверь Chrome.");
+                if(step.Click){
+                    if(!CanClick(r)||!now.Item.Current.IsEnabled||!Allowed(Value(page.Document),out var uri)||page.Url!=uri)
+                        throw new IOException("Нажатие отменено, цель изменилась.");
+                    Click(now,token);
+                }
+                return true;
+            },token).ConfigureAwait(false);
+            if(!step.Click)return "Указатель на «"+step.Label+"».";
             watch.Restart();
             do{
-                await Task.Delay(170,token).ConfigureAwait(false);
+                await Task.Delay(210,token).ConfigureAwait(false);
                 try{
-                    if(await Inspect(()=>Result(target.Page,step,track,local,monitor),token).ConfigureAwait(false)){
-                        if(!local&&step==Step.Track)activeTrack=target;
-                        if(step==Step.Share)activeTrack=null;
-                        return step switch { Step.Songs=>"Раздел «Песни» открыт.", Step.Track=>"Открыты действия с треком.", _=>"Видно «Песня в подарок». Ничего не отправлено." };
+                    if(await Inspect(()=>IsExpected(Current(b),step),token).ConfigureAwait(false)){
+                        token.ThrowIfCancellationRequested();
+                        if(step.Result=="track")activeTrack=target;
+                        else if(step.Result is "home" or "songs" or "formats" or "dismiss")activeTrack=null;
+                        return "Готово · "+step.Label;
                     }
                 }catch(ElementNotAvailableException){}
-            }while(watch.ElapsedMilliseconds<4500);
-            throw new InvalidOperationException("Не удалось подтвердить результат. Проверь страницу и продолжи вручную. Повторного нажатия не будет.");
-        }catch(Exception ex) when(ex is COMException or ElementNotAvailableException or ElementNotEnabledException){
-            throw new InvalidOperationException("Chrome не показал нужный элемент. Обнови страницу или продолжи вручную.",ex);
-        }finally{Busy.Release();}
+            }while(watch.ElapsedMilliseconds<5000);
+            throw new IOException("Нажатие выполнено. Не вижу результата, проверь экран. Повтора не будет.");
+        }catch(COMException){throw new IOException("Chrome обновляет страницу. Проверь результат на экране.");}
+        finally{Busy.Release();}
     }
     public static void Check(Action<bool,string> check){
-        check(SafeTitle(Sample)&&new[]{"","Действия","Оплатить","Опубликовать","Отправить","Удалить","Песни","Поделиться песней","Начать заново","Купить","Песня в подарок","О\u200bплатить"}.All(x=>!SafeTitle(x)),"track names cannot be commands");
-        bool conflict=false;
-        try{Unique(2);}catch(InvalidOperationException){conflict=true;}
-        check(conflict,"duplicate targets rejected");
-        check(Allowed("https://easysong.ru/webapp/songs","",false,out _)&&
-            !Allowed("https://easysong.ru/webapp/pay.html","",false,out _)&&
-            !Allowed("https://easysong.ru/webapp/pay/../../webapp/songs","",false,out _)&&
-            !Allowed("https://easysong.ru/webapp/songs?send=1","",false,out _)&&
-            !Allowed("https://easysong.ru.attacker.example/webapp/","",false,out _)&&
-            !Allowed("https://easysong.ru@invalid.example/webapp/","",false,out _)&&
-            !Allowed("http://easysong.ru/webapp/","",false,out _),"exact HTTPS navigation routes");
-        string local=new Uri(LocalFile).AbsoluteUri;
-        check(Allowed(local,Title,true,out _)&&!Allowed(local,"",true,out _)&&!Allowed(local,Title,false,out _)
-            &&!Allowed(local+".html",Title,true,out _),"installed rehearsal path and title only");
-        bool bad=false;
-        try{Parse("@ОПЛАТИТЬ");}catch(InvalidOperationException){bad=true;}
-        check(bad&&Parse("@НАВЕСТИ")==Step.Hover,"closed command list and hover only");
-    }
-
-    // Isolated Windows smoke test. Only the new process running our bundled
-    // local page is eligible, even if there are other Chrome windows on the host.
-    public static async Task<string> TestBrowserAsync(string path,CancellationToken token){
-        if(!string.Equals(Path.GetFullPath(path),LocalFile,StringComparison.OrdinalIgnoreCase)||!File.Exists(path))
-            throw new FileNotFoundException("Не найден установленный файл репетиции.");
-        var exe=new[]{Environment.SpecialFolder.ProgramFiles,Environment.SpecialFolder.ProgramFilesX86,Environment.SpecialFolder.LocalApplicationData}
-            .Select(dir=>Path.Combine(Environment.GetFolderPath(dir),"Google","Chrome","Application","chrome.exe")).FirstOrDefault(File.Exists)
-            ??throw new FileNotFoundException("Не найден Google Chrome.");
-        var profile=Directory.CreateTempSubdirectory("SuflerTest-");
-        var start=new ProcessStartInfo(exe){UseShellExecute=false};
-        foreach(var a in new[]{"--user-data-dir="+profile.FullName,"--no-first-run","--no-default-browser-check",
-            "--disable-background-networking","--disable-sync","--disable-component-update","--force-renderer-accessibility",
-            "--disable-webgl","--start-maximized","--app="+new Uri(path).AbsoluteUri})start.ArgumentList.Add(a);
-        using var p=Process.Start(start)??throw new IOException("Не запустился Chrome.");
-        try{
-            var timer=Stopwatch.StartNew();
-            IntPtr h=IntPtr.Zero;
-            while(timer.ElapsedMilliseconds<12000&&!p.HasExited){
-                await Task.Delay(240,token).ConfigureAwait(false);
-                try{
-                    h=await Inspect(()=>Windows(0,p.Id).FirstOrDefault(w=>Read(w,true)!=null),token).ConfigureAwait(false);
-                }catch(ElementNotAvailableException){}
-                if(h!=IntPtr.Zero)break;
-            }
-            if(h==IntPtr.Zero)throw new IOException("Chrome не открыл страницу репетиции для UI Automation.");
-            long monitor=MonitorFromWindow(h,0).ToInt64();
-            bool interactive=Environment.UserInteractive&&GetPhysicalCursorPos(out _)&&GetForegroundWindow()!=IntPtr.Zero;
-            await Task.Delay(420,token).ConfigureAwait(false); // settle first layout before aiming
-            Func<int,int,CancellationToken,Task> aim=interactive?MiniSkydive.AimAsync:null;
-            var report=new StringBuilder(interactive?"Chrome UIA + MiniSkydive":"Chrome UIA, no interactive desktop");
-            foreach(var step in new[]{Step.Songs,Step.Track,Step.Share,Step.Hover}){
-                string answer=await Execute(step,Sample,monitor,true,aim,token,p.Id).ConfigureAwait(false);
-                report.AppendLine().Append(answer);
-                await Task.Delay(220,token).ConfigureAwait(false);
-            }
-            return report.ToString();
-        }finally{
-            if(!p.HasExited){
-                p.CloseMainWindow();
-                if(!p.WaitForExit(2500)&&!p.HasExited)p.Kill(true);
-            }
-            try{profile.Delete(true);}catch(IOException){}catch(UnauthorizedAccessException){}
-        }
+        CheckFind(check);
+        check(Marshal.SizeOf<Packet>()==40,"x64 SendInput packet");
+        check(Allowed("https://easysong.ru/webapp/songs",out _),"songs navigation");
+        check(Allowed("https://easysong.ru/webapp/photo?contest=1",out _)&&
+            Allowed("https://easysong.ru/webapp/share-editor?song_id=52&mode=gift",out _)&&
+            !Allowed("https://easysong.ru/webapp/share-editor?song_id=52&mode=gift&pay=1",out _)&&
+            !Allowed("https://easysong.ru/webapp/../webapp/songs",out _)&&
+            !Allowed("https://easysong.ru.example.org/webapp/",out _)&&
+            !Allowed("https://easysong.ru@fake.com/webapp/",out _)&&
+            !Allowed("http://easysong.ru/webapp/",out _)&&
+            !ReadAllowed("file:///C:/songs.html",out _)&&ReadAllowed("https://easysong.ru/webapp/settings",out _)&&
+            !Allowed("https://easysong.ru/webapp/settings",out _),"read map and narrower action scopes");
+        check(Steps.Values.All(s=>!s.Click||CanClick(s.Match)&&s.Result!="")&&
+            !Steps["@ССЫЛКА_НАВЕСТИ"].Click&&!Steps["@ЗАГРУЗИТЬ_НАВЕСТИ"].Click&&!Steps["@СКАЧАТЬ_НАВЕСТИ"].Click
+            &&!Steps.ContainsKey("@ОПЛАТИТЬ"),"clicks restricted to reviewed navigation and temporary styles");
+        check(TextTools.Parse("Наведение\n@ПОКАЗАТЬ /webapp/photo | Новая надпись").Single().Action.EndsWith("Новая надпись")
+            &&!TextTools.HoverTag("@ПОКАЗАТЬ /other | Delete")&&!TextTools.HoverTag("@ПОКАЗАТЬ /webapp/songs | Текст | Клик"),"custom map tags are hover-only");
+        check(Steps.Keys.All(t=>TextTools.Parse("Пример\n"+t).Single().Action==t),"all directives recognized");
     }
 }

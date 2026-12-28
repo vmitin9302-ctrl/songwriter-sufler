@@ -31,6 +31,5 @@ MiniSkydive Windows pointer, modified (Apache 2.0). See MiniSkydive/NOTICE.txt,
 MiniSkydive/LICENSE-MiniSkydive.txt and Python runtime MiniSkydive/LICENSE.txt.
 https://github.com/MiG-NJU/MiniSkydive
 
-Liquid Glass UI, GlassCard (MIT), https://github.com/bilalgursen/liquid-glass.
-React, React DOM and Scheduler (MIT), Manrope WOFF2 subset (OFL).
-See bundled licenses in Rehearsal/licenses and the offline HTML.
+
+Public UI labels in SiteMap.tsv refer to https://easysong.ru/webapp/ for navigation and accessibility. No site code or artwork is bundled.

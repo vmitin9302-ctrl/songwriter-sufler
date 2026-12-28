@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Сонграйтер — Фото с ИИ</title>
+<style>body,button,textarea{font:18px sans-serif}body{margin:24px}button,a{padding:9px;margin:4px}label,small,textarea{display:block}section{margin:18px 0}</style>
+<nav><a data-nav="home" href="home.html">Главная</a><a data-nav="songs" href="songs.html">Песни</a></nav>
+<h1>Фото с ИИ</h1>
+<button class="tplb" id="tplBanner">Готовые шаблоны<small>Фотосессии, фильмы, сериалы и игры с вами</small></button>
+<button id="stylesBtn" class="styles-btn" hidden>Готовые стили для фото</button>
+<div class="prompt-wrap" id="promptWrap"><label class="field-label" for="promptField">Введите описание:</label><textarea class="ta" id="promptField" readonly></textarea></div>
+<section class="sec" id="sizeSec"><label class="field-label">Формат</label>
+ <button class="size-pill on" id="size_1_1" data-size="1:1">1:1</button>
+ <button class="size-pill" data-size="16:9" hidden>16:9</button>
+</section>
+<section class="sec" id="modelSec"><label class="field-label">Модель:</label>
+ <div id="modelMenu" class="model-menu show"><button class="model-opt sel" id="modelOptGpt">Рекомендуем Оптимальная Лучшее качество 1 алмаз</button><button class="model-opt" id="modelOptBanana">Лучшая Альтернатива 1 алмаз</button></div>
+</section>
+<button class="submit-btn" id="submitBtn" disabled>Создать 1 алмаз</button>
+</html>
