@@ -26,8 +26,10 @@ Bounds and position use real screen metrics without simulation overrides.
 
 The virtual pointer interpolation in _render_virtual_cursor_step inspired
 the 0.45 delta rule, now applied to physical cursor movement with a smooth
-start and finish. The duration depends on distance, up to 350 ms plus a
-16 ms position check. A foreground window change, held mouse button, F8,
+start and finish. Direct moves take up to 350 ms plus a 16 ms position
+check. When a direct path hits a desktop gap, Sufler checks for a
+connected route across shared display edges, optionally via one middle
+monitor. Each leg may take up to 350 ms. A foreground window change, held mouse button, F8,
 Escape, a changed desktop or unexpected cursor position cancels movement.
 The helper checks monitor boundaries before and during each movement.
 Sufler can start it while locating controls and reuse the same process

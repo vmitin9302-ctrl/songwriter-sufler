@@ -26,7 +26,24 @@ sealed partial class AppWindow {
         var d=BuildRehearsal();
         d.ShowDialog();
     }
-    Window BuildRehearsal(){
+    const string CursorScript=@"# Проверка курсора
+Здесь находится моя артист-страница.
+@БЫСТРЫЙ_ДОСТУП
+Откроем раздел с песнями.
+@ПЕСНИ
+Вернёмся на главную страницу.
+@ГЛАВНАЯ";
+    void CursorTest(){
+        if(project!=null||editing||move!=null)return;
+        Stop();Disarm();
+        BuildRehearsal(true).ShowDialog();
+    }
+    Window BuildRehearsal(bool quick=false){
+        // The short built-in test must never overwrite an unsaved script,
+        // create a project, or move the current project's reading position.
+        var project=quick?new Project{Title="Проверка курсора   ·   Одно наведение и два клика",Script=CursorScript}:this.project;
+        var cues=quick?Parse(CursorScript):this.cues;
+        var line=quick?0:this.line;
         var d=Dialog("Автопрогон   /   Суфлёр 5.1",792,794);
         d.Background=Twilight;
         var page=new DockPanel{Margin=new Thickness(20,14,20,16)};
@@ -35,7 +52,7 @@ sealed partial class AppWindow {
         var here=(long)MiniSkydive.MonitorFromWindow(new WindowInteropHelper(this).Handle,2);
         var initial=monitors.Find(m=>m.Handle==lastDisplay)??monitors.Find(m=>m.Handle!=here)??monitors.FirstOrDefault();
         var screens=new ComboBox{ItemsSource=monitors,SelectedItem=initial,Padding=new Thickness(9),FontSize=16,Margin=new Thickness(4)};
-        var speed=new ComboBox{ItemsSource=new[]{"Быстро    ·    0,45 с","Обычно    ·    1 с","Подробно    ·    2 с"},SelectedIndex=1,FontSize=16,Padding=new Thickness(9),Margin=new Thickness(4)};
+        var speed=new ComboBox{ItemsSource=new[]{"Быстро    ·    0,45 с","Обычно    ·    1 с","Подробно    ·    2 с"},SelectedIndex=quick?2:1,FontSize=16,Padding=new Thickness(9),Margin=new Thickness(4)};
         var title=Input(trackName);var music=Input(instrumentName);
         var voiceBox=Stack(T("Песня с вокалом",14,Paper,true),title);
         var musicBox=Stack(T("Инструментал",14,Paper,true),music);
@@ -55,7 +72,7 @@ sealed partial class AppWindow {
             T("Открой Сонграйтер в Chrome на экране, который обычно записывает FocuSee. Суфлёр оставь на другом. Запись включать не нужно.",14,Muted),
             T("Пауза на цели",16,Paper,true),speed,Row(fromHere,manualPause),trackBox),13),
             Card(Stack(T("Сохрани черновики и отпусти мышь",16,Gold,true),
-            T("Суфлёр действительно нажимает кнопки в Chrome. При выходе из редактора несохранённые изменения могут пропасть. Для полного обзора начни с главной.",14,Muted),details),13));
+            T(quick?"Открой главную страницу Сонграйтера. Сначала курсор укажет на «Моя артист-страница». Затем он нажмёт «Песни» и «Главная».":"Суфлёр действительно нажимает кнопки в Chrome. При выходе из редактора несохранённые изменения могут пропасть. Для полного обзора начни с главной.",14,Muted),details),13));
         var running=Stack(Card(Stack(current,detail,progress),16),T("Ход проверки",15,Muted,true),log);
         var scroll=new ScrollViewer{Content=Stack(setup,running),VerticalScrollBarVisibility=ScrollBarVisibility.Auto};
         Put(page,Stack(Row(T("Автопрогон",25,Paper,true),T("БЕЗ МИКРОФОНА",12,Green,true)),
@@ -161,7 +178,7 @@ sealed partial class AppWindow {
                     if(missing!=""){info.Text=missing;return;}
                     using var timeout=CancellationTokenSource.CreateLinkedTokenSource(token);
                     timeout.CancelAfter(TimeSpan.FromSeconds(12));
-                    var connected=await ChromeDemo.ConnectRehearsalAsync(display.Handle,Winter(project)&&start==0,rest.First(c=>c.Action!="").Action,timeout.Token);
+                    var connected=await ChromeDemo.ConnectRehearsalAsync(display.Handle,quick||Winter(project)&&start==0,rest.First(c=>c.Action!="").Action,timeout.Token);
                     token.ThrowIfCancellationRequested();
                     window=connected;trackName=v;instrumentName=i;lastDisplay=display.Handle;
                     ChromeDemo.ResetForRehearsal();scroll.ScrollToHome();
@@ -228,6 +245,11 @@ sealed partial class AppWindow {
         var d=BuildRehearsal();
         d.Show();d.UpdateLayout();d.Close();
         check(oldLine==line&&oldCount==confirmed&&voice==null&&plan==null&&move==null,"rehearsal never arms speech or moves reading position");
+        var original=project;
+        var draft=quickText;
+        var sample=BuildRehearsal(true);sample.Show();sample.UpdateLayout();sample.Close();
+        check(project==original&&draft==quickText&&line==oldLine&&
+            Parse(CursorScript).Select(x=>x.Action).SequenceEqual(["@БЫСТРЫЙ_ДОСТУП","@ПЕСНИ","@ГЛАВНАЯ"]),"standalone cursor check preserves draft and project");
         check(RouteNeedsTrack("@ПЕСНИ>@ТРЕК>D|data")&&!RouteNeedsTrack("D|@ТРЕКИ")&&
             RehearsalRequirements([new Cue{Action="@ПЕСНИ"}],"","")=="","route prerequisites and track-free rehearsal");
     }

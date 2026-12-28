@@ -202,12 +202,105 @@ def _monitor(user32, pos, bounds):
 
 
 def _connected(user32, a, b, bounds):
-    # Sample every pixel at monitor boundaries. Two valid frames on opposite
-    # sides of a narrow desktop gap must not be treated as adjacent screens.
+    # For each diagonal step also test the two pixels touching the corner.
+    # Never cut across a one-pixel notch or two screens meeting at a point.
     dx, dy = b[0] - a[0], b[1] - a[1]
     n = max(abs(dx), abs(dy))
-    return all(_monitor(user32, (round(a[0] + dx * i / n), round(a[1] + dy * i / n)), bounds)
-               for i in range(1, n))
+    x, y = a
+    for i in range(1, n + 1):
+        u, v = round(a[0] + dx * i / n), round(a[1] + dy * i / n)
+        if not _monitor(user32, (u, v), bounds):
+            return False
+        if x != u and y != v and (not _monitor(user32, (x, v), bounds)
+                                  or not _monitor(user32, (u, y), bounds)):
+            return False
+        x, y = u, v
+    return True
+
+
+def _rectangle(user32, pos, screen, bounds):
+    # Each Windows monitor is a rectangle. Locate its inclusive physical
+    # edges by bisection; a second screen can never share the same HMONITOR.
+    def edge(axis, outside):
+        inside = pos[axis]
+        while abs(outside - inside) > 1:
+            mid = (outside + inside) // 2
+            p = (mid, pos[1]) if axis == 0 else (pos[0], mid)
+            if _monitor(user32, p, bounds) == screen:
+                inside = mid
+            else:
+                outside = mid
+        return inside
+
+    return tuple((edge(i, bounds[i] - 1), edge(i, bounds[i] + bounds[i + 2])) for i in (0, 1))
+
+
+def _crossing(a, b, start, target):
+    # Pick two *adjacent* pixels across a shared edge, preferably away
+    # from corners. Each approach remains inside one physical display.
+    for axis in (0, 1):
+        j = 1 - axis
+        low = max(a[j][0], b[j][0])
+        high = min(a[j][1], b[j][1])
+        if low > high:
+            continue
+        for side in (0, 1):
+            x, u = a[axis][side], b[axis][1 - side]
+            if u - x != 2 * side - 1:
+                continue
+            span = target[axis] - start[axis]
+            fraction = max(0, min(1, (x - start[axis]) / span)) if span else 0.5
+            mid = round(start[j] + fraction * (target[j] - start[j]))
+            margin = min(24, (high - low) // 2)
+            y = min(high - margin, max(low + margin, mid))
+            return ((x, y), (u, y)) if axis == 0 else ((y, x), (y, u))
+
+
+def _detour(user32, start, target, bounds, first, last):
+    # A three-display desktop needs at most one intervening monitor. If
+    # there is no shared edge, only search pixels touching the start screen.
+    a = _rectangle(user32, start, first, bounds)
+    b = _rectangle(user32, target, last, bounds)
+    direct = _crossing(a, b, start, target)
+    if direct:
+        return direct + (target,)
+    seen = {first, last}
+    for axis in (0, 1):
+        low, high = a[1 - axis]
+        for outside in (a[axis][0] - 1, a[axis][1] + 1):
+            if not bounds[axis] <= outside < bounds[axis] + bounds[axis + 2]:
+                continue
+            for y in range(low, high + 1):
+                p = (outside, y) if not axis else (y, outside)
+                middle = _monitor(user32, p, bounds)
+                if not middle or middle in seen:
+                    continue
+                seen.add(middle)
+                c = _rectangle(user32, p, middle, bounds)
+                enter = _crossing(a, c, start, target)
+                leave = _crossing(c, b, start, target)
+                if enter and leave:
+                    return enter + leave + (target,)
+    return ()
+
+
+def _route(user32, start, first, waypoints, bounds):
+    path = []
+    previous = first
+    for end in waypoints:
+        last = start
+        frames = _frames(start, end)
+        if max(abs(start[0] - end[0]), abs(start[1] - end[1])) == 1:
+            frames = 1
+        for i in range(1, frames + 1):
+            pos = _point(start, end, i, frames)
+            monitor = _monitor(user32, pos, bounds)
+            if not monitor or (monitor != previous and not _connected(user32, last, pos, bounds)):
+                return None
+            path.append((pos, monitor))
+            last, previous = pos, monitor
+        start = end
+    return path
 
 
 def _stopped(user32, window, expected, actual):
@@ -236,16 +329,14 @@ def _glide(user32, target, executor, bounds_fn, cursor_fn, clock, sleep):
     if not previous:
         return 3
     # Resolve the entire trajectory before moving. Never jump a gap between displays.
-    frames = _frames(start, target)
-    path = []
-    last = start
-    for i in range(1, frames + 1):
-        pos = _point(start, target, i, frames)
-        monitor = _monitor(user32, pos, bounds)
-        if not monitor or (monitor != previous and not _connected(user32, last, pos, bounds)):
-            return 3
-        path.append((pos, monitor))
-        last, previous = pos, monitor
+    path = _route(user32, start, previous, (target,), bounds)
+    if path is None and previous != destination:
+        waypoints = _detour(user32, start, target, bounds, previous, destination)
+        if waypoints:
+            path = _route(user32, start, previous, waypoints, bounds)
+    if path is None or (path and path[-1] != (target, destination)):
+        return 3
+    frames = len(path)
     expected = start
     began = clock()
     for i, (pos, monitor) in enumerate(path, start=1):
@@ -258,14 +349,23 @@ def _glide(user32, target, executor, bounds_fn, cursor_fn, clock, sleep):
                 or _monitor(user32, target, bounds) != destination
                 or _monitor(user32, pos, bounds) != monitor):
             return 3
-        if _stopped(user32, window, expected, cursor_fn()):
+        actual = cursor_fn()
+        if _stopped(user32, window, expected, actual) or _monitor(user32, actual, bounds) != previous:
             return 3
         # If Windows woke us late, don't burst stale packets into the recorder.
-        if i < frames and now >= began + (i + 1) / _FPS:
+        # Do not skip either side of a seam. Recheck the actual segment
+        # before sending, even if prior frames were late or Windows rounded.
+        if (i < frames and now >= began + (i + 1) / _FPS
+                and previous == monitor == path[i][1]):
             continue
         if pos != expected:
+            if previous != monitor:
+                if (not _connected(user32, actual, pos, bounds)
+                        or bounds_fn() != bounds or cursor_fn() != actual
+                        or _stopped(user32, window, expected, actual)):
+                    return 3
             executor._move_abs(*pos)
-            expected = pos
+            expected, previous = pos, monitor
     sleep(0.016)
     actual = cursor_fn()
     if (_stopped(user32, window, target, actual) or bounds_fn() != bounds
@@ -381,6 +481,27 @@ def _check():
     sim = SimulatedDisplay()
     sim.hit_stop = True
     require(sim.run() == 3 and sim.moves == 3)
+    class SteppedDesktop(SimulatedDisplay):
+        pos = (-1800, 20)
+        # A shallow shared seam on each end of a taller middle screen.
+        # The two end displays have no horizontal row in common.
+        def MonitorFromPoint(self, pt, flags):
+            if pt.x < -200:
+                return 1 if pt.y < 70 else None
+            if pt.x < 200:
+                return 2 if pt.y >= 60 else None
+            return 3 if pt.y >= 980 else None
+
+        def _move_abs(self, x, y):
+            require(_connected(self, self.pos, (x, y), bounds))
+            self.moves += 1
+            self.pos = (x, y)
+
+    sim = SteppedDesktop()
+    require(sim.run((1850, 1050)) == 0 and sim.pos == (1850, 1050))
+    sim = SteppedDesktop()
+    sim.hit_stop = True
+    require(sim.run((1850, 1050)) == 3 and sim.moves == 3)
     from io import BytesIO
     sim = SimulatedDisplay()
     sink = BytesIO()

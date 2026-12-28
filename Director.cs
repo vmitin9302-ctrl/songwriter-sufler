@@ -95,7 +95,7 @@ sealed partial class AppWindow {
             }catch(Exception e){Note(e.Message);}
         }
         var panel=Card(Stack(T("Сонграйтер в Chrome",17,Gold,true),
-            Row(B("Кнопки голосом",Demonstration,true),B("Карта приложения",ShowSiteMap),B(p==null?"Загрузить обзор":"Новогодний обзор",Load))),11);
+            Row(B("Проверка курсора",CursorTest,true,"Без микрофона и проекта"),B("Кнопки голосом",Demonstration),B("Карта приложения",ShowSiteMap),B(p==null?"Загрузить обзор":"Новогодний обзор",Load))),11);
         panel.Background=Blend(.55,"#6834777A","#50265766","#472C3652");return panel;
     }
     static void OpenSite(){

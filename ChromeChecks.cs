@@ -209,6 +209,15 @@ static partial class ChromeDemo {
                 }
                 Log($"Rehearsal in Chrome OK {sequence.Length} steps, {sight.Points} hovers, {sight.Clicks} click rings");
             }
+            using(var sight=RehearsalSight.Begin(450)){
+                foreach(var tag in new[]{"@БЫСТРЫЙ_ДОСТУП","@ПЕСНИ","@ГЛАВНАЯ"}){
+                    await RunStationAsync(tag,"",b,token);
+                    await QuietDelay(350,b,token);
+                }
+                await Inspect(()=>MustStay(b,HomePath),token);
+                if(sight.Points!=1||sight.Clicks!=2)throw new IOException("Incorrect quick rehearsal");
+                Log("Rehearsal quick test OK - one hover, two clicks, back home");
+            }
             return "Chrome + MiniSkydive pointer, focus, map, scroll, click and navigation OK "+sequence.Length;
         }catch{
             if(b!=null)try{
