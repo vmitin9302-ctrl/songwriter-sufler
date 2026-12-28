@@ -123,7 +123,9 @@ static partial class ChromeDemo {
             }
             if(before.panel.Open&&(!closing||group.StartsWith("tab:")))return false;
             if(closing&&group=="toggle"&&before.panel.CanReadState&&!before.panel.Open)return false;
+            RehearsalSight.Before(anchor.X,anchor.Y);
             await MiniSkydive.AimFromAsync(anchor.X,anchor.Y,before.target.Pt.X,before.target.Pt.Y,token).ConfigureAwait(false);
+            await ShowLanding(before.target,true,token).ConfigureAwait(false);
             await Task.Delay(110,token).ConfigureAwait(false);
             await Inspect(()=>{
                 var after=Locate(false,true);

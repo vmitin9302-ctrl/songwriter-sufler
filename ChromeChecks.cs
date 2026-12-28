@@ -53,7 +53,11 @@ static partial class ChromeDemo {
             Log("Visible and offscreen preview, retake refuses a different screen OK");
             await PointAsync(b.Monitor,scan.First(i=>i.Id=="toolsToggleBtn"),token);
             Log("Chrome map hover OK");
-            await RunAsync("@ПОКАЗАТЬ /webapp/ | Песни","",b,token);
+            using(var sight=RehearsalSight.Begin(300)){
+                await RunStationAsync("@ПОКАЗАТЬ /webapp/ | Песни","",b,token);
+                if(sight.Points!=1||sight.Clicks!=0)throw new IOException("Rehearsal hover count");
+                Log("Rehearsal hover ring OK");
+            }
             Log("Chrome voice map marker OK");
             async Task<ButtonScreen> Listen()=>await ReadButtons(b,"","",[],token);
             async Task Command(string name,bool click=true){
@@ -89,7 +93,11 @@ static partial class ChromeDemo {
                 throw new IOException("Retake did not return to the checked home page.");
             await Inspect(()=>MustStay(b,HomePath),token);
             await PreviewAsync("@ПЕСНИ","",b,token);
-            await RunAsync("@ПЕСНИ","",b,token);
+            using(var sight=RehearsalSight.Begin(300)){
+                await RunStationAsync("@ПЕСНИ","",b,token);
+                if(sight.Points!=0||sight.Clicks!=1)throw new IOException("Rehearsal click count");
+                Log("Rehearsal click ring OK");
+            }
             await Inspect(()=>MustStay(b,"/webapp/songs"),token);
             Log("Read-only track preflight, last link reversal and prepared command OK");
             bool blocked=false;
@@ -179,10 +187,15 @@ static partial class ChromeDemo {
                 "ПЕСНИ ТРЕК ПОДЕЛИТЬСЯ СТОРИС ДИЗАЙН КЛИП СТРОКИ ВИНИЛ ПЕСНИ ТРЕК ПОДЕЛИТЬСЯ СТРАНИЦА_ПЕСНИ ДИЗАЙН ВИНИЛ БИЛЕТ СТРОКИ НЕОН ПЕСНИ УЛУЧШИТЬ_ЗВУЧАНИЕ ИНСТРУМЕНТАЛ "+
                 "СТУДИЯ_ВОКАЛ ВЫДЕЛИТЬ_ВОКАЛ ВЫДЕЛИТЬ_БАС ВЫДЕЛИТЬ_БАЛАНС ВЫДЕЛИТЬ_ОБЪЁМ ВЫДЕЛИТЬ_ОРИГИНАЛ ЗАКРЫТЬ_СТУДИЮ "+
                 "СТУДИЯ_МУЗЫКА ВЫДЕЛИТЬ_МАСТЕРИНГ ЗАКРЫТЬ_СТУДИЮ ГЛАВНАЯ СОЗДАТЬ_ПЕСНЮ ГЛАВНАЯ ВСЕ_ФУНКЦИИ УБРАТЬ_ВОКАЛ ГЛАВНАЯ ПУБЛИКАЦИЯ ЗАГРУЗИТЬ_НАВЕСТИ МОИ_РЕЛИЗЫ_НАВЕСТИ ВСЕ_ФУНКЦИИ КЛОНИРОВАТЬ_ГОЛОС ПЕСНИ ГЛАВНАЯ").Split(' ');
-            foreach(var tag in sequence){
-                Log("STEP "+tag);
-                await RunAsync("@"+tag,tag is "ИНСТРУМЕНТАЛ" or "СТУДИЯ_МУЗЫКА"?"Без вокала":"Проверка звука",b,token);
-                await Task.Delay(180,token);
+            ResetForRehearsal();
+            using(var sight=RehearsalSight.Begin(230)){
+                foreach(var tag in sequence){
+                    Log("STEP "+tag);
+                    var r=await RunStationAsync("@"+tag,tag is "ИНСТРУМЕНТАЛ" or "СТУДИЯ_МУЗЫКА"?"Без вокала":"Проверка звука",b,token);
+                    if(r==null)throw new IOException("Missing fixture button "+tag);
+                    await QuietDelay(190,b,token);
+                }
+                Log($"Rehearsal in Chrome OK {sequence.Length} steps, {sight.Points} hovers, {sight.Clicks} click rings");
             }
             return "Chrome + MiniSkydive pointer, focus, map, scroll, click and navigation OK "+sequence.Length;
         }catch{

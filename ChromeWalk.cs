@@ -55,13 +55,19 @@ static partial class ChromeDemo {
     static async Task VisitControl(Binding b,string path,Rule rule,string destination,CancellationToken token){
         if(!await Busy.WaitAsync(0,token).ConfigureAwait(false))throw new IOException("Другое движение уже выполняется.");
         try{
+            var anchor=RehearsalSight.Active?MouseAnchor():default;
             var target=await Inspect(()=>{
                 var page=MustStay(b,path);
                 var t=Find(page,rule,"",b.Monitor,true,token);
                 if(t==null||!AtPoint(t,false)||!t.Item.Current.IsEnabled)throw new IOException("Элемент закрыт или недоступен.");
                 return t;
             },token).ConfigureAwait(false);
-            await MiniSkydive.AimAsync(target.Pt.X,target.Pt.Y,token).ConfigureAwait(false);
+            if(RehearsalSight.Active){
+                KeepMouse(anchor);
+                RehearsalSight.Before(anchor.X,anchor.Y);
+                await MiniSkydive.AimFromAsync(anchor.X,anchor.Y,target.Pt.X,target.Pt.Y,token).ConfigureAwait(false);
+                await ShowLanding(target,true,token).ConfigureAwait(false);
+            }else await MiniSkydive.AimAsync(target.Pt.X,target.Pt.Y,token).ConfigureAwait(false);
             await Task.Delay(100,token).ConfigureAwait(false);
             await Inspect(()=>{
                 var page=MustStay(b,path);

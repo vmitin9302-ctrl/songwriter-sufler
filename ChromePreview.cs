@@ -163,7 +163,12 @@ static partial class ChromeDemo {
         // occurs inside a retry block, even if UI Automation times out.
         for(int move=0;move<2;move++){
             KeepMouse(anchor);
+            RehearsalSight.Before(anchor.X,anchor.Y);
             await MiniSkydive.AimFromAsync(anchor.X,anchor.Y,target.Pt.X,target.Pt.Y,token).ConfigureAwait(false);
+            if(RehearsalSight.Active){
+                await ShowLanding(target,step.Click,token).ConfigureAwait(false);
+                started=Environment.TickCount64;
+            }
             anchor=target.Pt;
             await Task.Delay(spoken?55:95,token).ConfigureAwait(false);
             Target fresh=null;
@@ -261,6 +266,7 @@ static partial class ChromeDemo {
         return Clear(root,0)&&count>2;
     }
     static async Task RestPointer(Binding b,Target clicked,Page page,Step step,CancellationToken token){
+        if(RehearsalSight.Active)return;
         // Only after the final, verified navigation click. Stay on a local,
         // empty part of the page. Never park over controls, menus or popups.
         if(step.Result is not ("home" or "songs" or "artist" or "goto:/webapp/media" or "goto:/webapp/charts")||

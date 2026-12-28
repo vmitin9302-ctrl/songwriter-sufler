@@ -188,7 +188,9 @@ static partial class ChromeDemo {
             },token);
             if(target==null||!await Inspect(()=>AtPoint(target,false),token))throw new IOException("Кнопка недоступна. Открой этот экран и обнови карту.");
             KeepMouse(initial);
+            RehearsalSight.Before(initial.X,initial.Y);
             await MiniSkydive.AimFromAsync(initial.X,initial.Y,target.Pt.X,target.Pt.Y,token);
+            await ShowLanding(target,false,token);
             if(!await Inspect(()=>Chrome(target.Page.H,monitor,target.Page.Pid)&&FocusOk(target.Page.H)&&ReadCurrent(target.Page)&&AtPoint(target,true),token))
                 throw new IOException("Окно изменилось. Считай его снова.");
         }finally{Busy.Release();}
@@ -350,7 +352,7 @@ static partial class ChromeDemo {
                         return IsExpected(p,step)&&Confirmed(p,step,target,token)?p:null;
                     },token).ConfigureAwait(false);
                     if(resultPage!=null){
-                        if(!finish)KeepMouse(target.Pt);
+                        if(!finish||RehearsalSight.Active)KeepMouse(target.Pt);
                         if(Route(target.Page.Url)=="home"&&CompactScreens.Contains(Route(resultPage.Url))){compactSource=resultPage;compactViaHub=false;}
                         else if(!SamePage(resultPage,target.Page))compactSource=null;
                         token.ThrowIfCancellationRequested();

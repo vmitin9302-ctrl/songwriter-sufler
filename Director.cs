@@ -175,7 +175,9 @@ sealed partial class AppWindow {
                     foreach(var key in remaining.Select(c=>c.Action).Where(TextTools.RouteTag).Distinct()){
                         var route=LearnedMap.Current.Lookup(key,false);
                         if(route==null){alert.Text="Обнови маршрут в карте · "+key;return;}
-                        if(start&&route.Trail?.Contains("@СТУДИЯ_ВОКАЛ")==true&&vocal==""){alert.Text="Маршруту нужна песня для студии.";return;}
+                        if(start&&RouteNeedsTrack(route.Trail)&&TakeTools.Requires([new Cue{Action="@ТРЕК"}],vocal,music)!=""){
+                            alert.Text="Для маршрута нужно точное название песни с вокалом.";return;
+                        }
                     }
                 }catch(IOException e){alert.Text=e.Message;return;}
             }
@@ -212,7 +214,14 @@ sealed partial class AppWindow {
             finally{Checking=false;area.IsEnabled=true;}
         }
         Put(layout,Stack(Capsule("EASYSONG.RU   /   CHROME",Green,Paint("#3534988F")),T(standalone?"Кнопки голосом":"Читаешь ты, мышь ведёт суфлёр",25,Paper,true)));
-        Put(layout,Stack(alert,Row(B("Начать по голосу",()=>Connect(true),true),B("Проверить окно",()=>Connect(false)),B(standalone?"Отмена":"Только чтение",d.Close))),Dock.Bottom);
+        var footer=Row(B("Начать по голосу",()=>Connect(true),true),B("Проверить окно",()=>Connect(false)),B(standalone?"Отмена":"Только чтение",d.Close));
+        if(!standalone)footer.Children.Insert(1,B("Автопрогон",()=>{
+            if(Checking)return;
+            if(displays.SelectedItem is MiniSkydive.Display m)lastDisplay=m.Handle;
+            trackName=title.Text.Trim();instrumentName=instrument.Text.Trim();
+            d.Close();Dispatcher.InvokeAsync(Rehearse);
+        }));
+        Put(layout,Stack(alert,footer),Dock.Bottom);
         Add(Card(Stack(T("1    Открой Сонграйтер в Chrome",17,Gold,true),
             T("Выбери тот же монитор, который записывает FocuSee. Оставь суфлёр на другом. Оставь одно видимое окно Сонграйтера на выбранном экране.",14,Muted),
             displays,Row(B("Открыть сайт",()=>{try{OpenSite();}catch(Exception ex){alert.Text=ex.Message;}}),

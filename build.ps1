@@ -146,7 +146,7 @@ if ($env:GITHUB_ACTIONS -eq 'true'){
     & "$checkDir\Neural\python.exe" -I -B "$checkDir\Neural\recognize.py" --check $env:SUFLER_SPEECH_TEST
     if ($LASTEXITCODE){throw 'Installed local recognition failed'}
     Run-SuflerTest $priorFolder 'legacy' 
-    Write-Host 'Side-by-side 4.3.1 and 5.0 OK' 
+    Write-Host 'Side-by-side 4.3.1 and 5.1 OK' 
 }
 Copy-Item Start.txt $dist
 Compress-Archive -LiteralPath @($exe,"$dist\Start.txt","$app\GPT-Sufler.txt","$app\Primer.txt") -CompressionLevel NoCompression -DestinationPath "$dist\Sufler-Windows.zip" -Force

@@ -62,8 +62,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          tag="v5.0.0-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}"
-          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest --title "Суфлёр 5.0.0 для Windows x64 • $tag" --notes "Скачай Sufler-Setup.exe и оставь отдельную папку Суфлёра 5. Установщик без цифровой подписи. При первом запуске копируются данные прежней версии. Ярлык и профиль 4.3.1 останутся на месте. Непрерывное чтение во время переходов, голосовой повтор дубля, локальные Faster-Whisper и MiniLM, предварительная проверка сценария и защита от системного звука. F8 останавливает управление Chrome, FocuSee останавливается отдельно. Личные проекты и записи в выпуск не входят." dist/Sufler-Setup.exe dist/Sufler-Windows.zip dist/SHA256.txt dist/Start.txt
+          tag="v5.1.0-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}"
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest --title "Суфлёр 5.1.0 для Windows x64 • $tag" --notes "Скачай Sufler-Setup.exe. Это обновление Суфлёра 5, профиль и ярлык 4.3.1 остаются отдельно. Установщик без цифровой подписи. В окне чтения выбери Автопрогон, экран Chrome и Запустить. Суфлёр выполняет команды проекта без микрофона. Бирюзовое кольцо показывает наведение, золотое предупреждает о нажатии. Сохрани черновики заранее. Для паузы нажми F8. FocuSee управляется отдельно. Личные проекты и записи в выпуск не входят." dist/Sufler-Setup.exe dist/Sufler-Windows.zip dist/SHA256.txt dist/Start.txt
           mkdir verification
           gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern 'Sufler*' --dir verification
           (cd verification && sha256sum -c ../dist/SHA256.txt)

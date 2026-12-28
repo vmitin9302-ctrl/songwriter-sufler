@@ -73,7 +73,7 @@ sealed partial class AppWindow:Window {
     void Note(string s)=>MessageBox.Show(this,s,"Суфлёр",MessageBoxButton.OK,MessageBoxImage.Information);
     bool Ask(string s)=>MessageBox.Show(this,s,"Суфлёр",MessageBoxButton.YesNo,MessageBoxImage.Question)==MessageBoxResult.Yes;
     AppWindow(Library data,bool test=false){
-        db=data;smoke=test;Title="Суфлёр   /   Сонграйтер     ·     5.0.0";Width=1220;Height=845;
+        db=data;smoke=test;Title="Суфлёр   /   Сонграйтер     ·     5.1.0";Width=1220;Height=845;
         MinWidth=850;MinHeight=570;Background=Ink;Foreground=Paper;FontFamily=StudioFont;UseLayoutRounding=true;
         WindowStartupLocation=WindowStartupLocation.CenterScreen;
         if(SystemParameters.WorkArea.Height<Height||SystemParameters.WorkArea.Width<Width)WindowState=WindowState.Maximized;
@@ -123,7 +123,7 @@ sealed partial class AppWindow:Window {
         if(project!=null)Save();
         project=null;editing=false;
         root=new DockPanel{Margin=new Thickness(30,22,30,19)};
-        var brand=Stack(T("СОНГРАЙТЕР   /   СУФЛЁР",18,Gold,true),T("СТУДИЯ     5.0.0",11,Muted,true));
+        var brand=Stack(T("СОНГРАЙТЕР   /   СУФЛЁР",18,Gold,true),T("СТУДИЯ     5.1.0",11,Muted,true));
         var top=new DockPanel{Margin=new Thickness(3,0,3,16)};
         Put(top,Row(B("＋ Новый проект",()=>Edit(null),true),B("Микрофон",()=>Settings(true)),B("Настройки",()=>Settings(false))),Dock.Right);
         Put(top,brand);Put(root,top);
@@ -301,7 +301,7 @@ sealed partial class AppWindow:Window {
         manual=B("Выполнить шаг",()=>RunStep(false));
         stateLabel=T("",14,Green,true);
         stateLabel.HorizontalAlignment=HorizontalAlignment.Center;
-        nav=Bar(p.Title,B("← Проекты",Home),director,B("Микрофон",()=>Settings(true)),B("Настройки",()=>Settings(false)),B("Экран  F",ToggleFocus));
+        nav=Bar(p.Title,B("← Проекты",Home),director,B("Автопрогон",Rehearse,false,"Проверить наведения и переходы без микрофона"),B("Микрофон",()=>Settings(true)),B("Настройки",()=>Settings(false)),B("Экран  F",ToggleFocus));
         Put(root,nav);
         list=new ListBox{Background=Panel,BorderThickness=new Thickness(0),Foreground=Paper,Padding=new Thickness(6),Width=218,FontSize=14};
         ScrollViewer.SetHorizontalScrollBarVisibility(list,ScrollBarVisibility.Disabled);
@@ -755,6 +755,7 @@ sealed partial class AppWindow:Window {
         }
         Check(steps==450&&screen.line==449&&screen.complete,"2700 words through bounded UI and recognizer windows");
         screen.CheckDirector(Check);screen.CheckSession(Check);
+        RehearsalSight.Check(Check);RehearsalPlan.Check(Check);screen.CheckRehearsal(Check);
         screen.Home();screen.Edit(p);screen.UpdateLayout();screen.Close();
         Check(true,"desktop UI and fullscreen");
     }
