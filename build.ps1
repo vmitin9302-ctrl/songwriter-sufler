@@ -42,6 +42,8 @@ $bmp.Dispose()
 
 dotnet publish Sufler.csproj -r win-x64 --self-contained true -c Release -o $app
 if ($LASTEXITCODE) {throw 'Cannot compile for Windows'}
+& (Join-Path $PSScriptRoot 'MiniSkydive\build.ps1') -app $app -build $build
+if (!(Test-Path "$app\Rehearsal\Sufler-Rehearsal.html")){throw 'Missing rehearsal'}
 $modelFile = Join-Path $build 'model.zip'
 $expected = '961D5FF98A17F4AA6DE69864D0AA71FA5BAC682301D2B5D17A3F24C5C99A46D4'
 if (!(Test-Path $modelFile) -or ((Get-FileHash $modelFile).Hash -ne $expected)) {
@@ -77,10 +79,10 @@ if ($env:GITHUB_ACTIONS -eq 'true') {
     if ($LASTEXITCODE) {throw 'Cannot create Russian speech fixture'}
 }
 
-function Run-SuflerTest([string]$folder,[string]$label){
+function Run-SuflerTest([string]$folder,[string]$label,[string]$mode='--smoke-test'){
     $testDir=Join-Path $build $label
     New-Item -ItemType Directory -Force -Path $testDir | Out-Null
-    $process=Start-Process -FilePath (Join-Path $folder 'Sufler.exe') -ArgumentList '--smoke-test' -WorkingDirectory $testDir -PassThru
+    $process=Start-Process -FilePath (Join-Path $folder 'Sufler.exe') -ArgumentList $mode -WorkingDirectory $testDir -PassThru
     if (!$process.WaitForExit(90000)) {$process.Kill();throw "Test timed out at $label"}
     if (Test-Path "$testDir\smoke.txt") {
         Copy-Item "$testDir\smoke.txt" ".\smoke-$label.txt"
@@ -88,7 +90,7 @@ function Run-SuflerTest([string]$folder,[string]$label){
     }
     if ($process.ExitCode -ne 0 -or !(Test-Path "$testDir\smoke.txt")) {throw "Test failed at $label with code $($process.ExitCode)"}
 }
-Set-Content -Path "$app\sufler3.marker" -Value "3"
+Set-Content -Path "$app\sufler4.marker" -Value "4"
 Run-SuflerTest $app 'published'
 if(Test-Path "$app\smoke.txt"){ throw 'Test log written to wrong directory' }
 $compiler='C:\Program Files (x86)\Inno Setup 6\ISCC.exe'
@@ -99,24 +101,27 @@ $exe = Join-Path $dist 'Sufler-Setup.exe'
 if ($env:GITHUB_ACTIONS -eq 'true'){
     # Install the verified previous release in an isolated CI user profile.
     $previous=Join-Path $build 'previous.exe'
-    curl.exe -fsSL --retry 3 --max-time 180 'https://github.com/vmitin9302-ctrl/songwriter-sufler/releases/download/v2.1.7-1/Sufler-Setup.exe' -o $previous
-    if ($LASTEXITCODE -or (Get-FileHash $previous).Hash -ne '495528e8b87a2bddc8bc56b0bb4801e469a16140bc2aed619bf8f2be19004a0c'){throw 'Unexpected 2.1.7 installer'}
+    curl.exe -fsSL --retry 3 --max-time 180 'https://github.com/vmitin9302-ctrl/songwriter-sufler/releases/download/v3.0.0-8-1/Sufler-Setup.exe' -o $previous
+    if ($LASTEXITCODE -or (Get-FileHash $previous).Hash -ne '91ebd782c198121ad948e432808f99f52bc443d3ca157e1c0b7febc0f96605ff'){throw 'Unexpected 3.0 installer'}
     $priorFolder=Join-Path $env:RUNNER_TEMP 'Старая версия'
     $oldInstall=Start-Process $previous -Wait -PassThru -ArgumentList ('/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR="'+$priorFolder+'"')
     if ($oldInstall.ExitCode -ne 0){throw 'Previous installation failed'}
     $legacy=Join-Path $priorFolder 'Sufler.exe'
-    $oldLink=Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) 'Суфлёр.lnk'
-    $hashV2=(Get-FileHash -LiteralPath $legacy).Hash
-    $linkV2=(Get-FileHash -LiteralPath $oldLink).Hash
+    $oldLink=Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) 'Суфлёр 3.lnk'
+    $hashV3=(Get-FileHash -LiteralPath $legacy).Hash
+    $linkV3=(Get-FileHash -LiteralPath $oldLink).Hash
     $checkDir=Join-Path $env:RUNNER_TEMP 'Проверка установки\Суфлёр'
     $install=Start-Process $exe -Wait -PassThru -ArgumentList ('/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR="'+$checkDir+'"')
     if ($install.ExitCode -ne 0) {throw "Installer exit code $($install.ExitCode)"}
-    $shortcut=Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) 'Суфлёр 3.lnk'
+    $shortcut=Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) 'Суфлёр 4.lnk'
     if (!(Test-Path $shortcut)) {throw 'Shortcut missing'}
     $expectedApp=Join-Path $checkDir 'Sufler.exe'
     Write-Host "Install target is $expectedApp"
     if (!(Test-Path -LiteralPath $expectedApp)) { throw 'Installed executable missing' }
     Run-SuflerTest $checkDir 'installed'
+    & "$checkDir\MiniSkydive\python.exe" -I -B "$checkDir\MiniSkydive\pointer.py" --check
+    if ($LASTEXITCODE) {throw 'Installed pointer failed its self test'}
+    Run-SuflerTest $checkDir 'chrome' '--test-chrome'
     $desktop=(New-Object -ComObject Shell.Application).Namespace((Split-Path $shortcut))
     $item=$desktop.ParseName((Split-Path $shortcut -Leaf))
     $linkPath=$item.ExtendedProperty('System.Link.TargetParsingPath')
@@ -126,9 +131,9 @@ if ($env:GITHUB_ACTIONS -eq 'true'){
     if (!(Test-Path -LiteralPath $linkPath -PathType Leaf)) {throw 'Shortcut target missing'}
     if ((Get-FileHash -LiteralPath $linkPath).Hash -ne (Get-FileHash -LiteralPath $expectedApp).Hash) {throw 'Shortcut does not open the installed EXE'}
     Write-Host 'Desktop shortcut OK'
-    if ((Get-FileHash -LiteralPath $legacy).Hash -ne $hashV2 -or (Get-FileHash -LiteralPath $oldLink).Hash -ne $linkV2){throw 'Unexpected modification of installation 2.1.7'}
+    if ((Get-FileHash -LiteralPath $legacy).Hash -ne $hashV3 -or (Get-FileHash -LiteralPath $oldLink).Hash -ne $linkV3){throw 'Unexpected modification of installation 3.0'}
     Run-SuflerTest $priorFolder 'legacy'
-    Write-Host 'Side-by-side 2.1.7 and 3.0 OK' 
+    Write-Host 'Side-by-side 3.0 and 4.0 OK' 
 }
 Copy-Item Start.txt $dist
 Compress-Archive -LiteralPath @($exe,"$dist\Start.txt","$app\GPT-Sufler.txt","$app\Primer.txt") -CompressionLevel NoCompression -DestinationPath "$dist\Sufler-Windows.zip" -Force

@@ -11,6 +11,7 @@ public sealed class Cue {
     public string Hint {get;set;} = "";
     public string Text {get;set;} = "";
     public bool Screen {get;set;}
+    public string Action {get;set;} = "";
     public int Block {get;set;}
 }
 public sealed class Project {
@@ -81,16 +82,23 @@ public sealed class Library {
 }
 // Separate store instances keep the smoke test away from the user's real profile.
 internal sealed class LibraryStore {
-    readonly string legacy;
+    readonly string v2,v3;
+    static readonly string[] Sources={"projects.json","projects.json.bak","unsaved.json","unsaved.json.bak","quick.json","quick.json.bak"};
+    string Snapshot3=>Path.Combine(Folder,"Backup-3.0");
+    string Snapshot2=>Path.Combine(Folder,"Backup-2.1");
+    // Never mix projects or drafts from two profiles. A partial snapshot fixes the source
+    // across a restart, even if the user installed another version in the meantime.
+    bool UseV3=>Directory.Exists(Snapshot3)||(!Directory.Exists(Snapshot2)&&Sources.Any(n=>File.Exists(Path.Combine(v3,n))));
     public string Folder {get;}
     public string FilePath => Path.Combine(Folder,"projects.json");
     public string DraftPath => Path.Combine(Folder,"unsaved.json");
-    public string SnapshotFolder => Path.Combine(Folder,"Backup-2.1");
+    public string SnapshotFolder => UseV3?Snapshot3:Snapshot2;
     string Marker => Path.Combine(Folder,".initialized");
     public string Notice {get;private set;}="";
     public LibraryStore(string songwriter){
-        legacy=Path.Combine(songwriter,"Sufler");
-        Folder=Path.Combine(songwriter,"Sufler3");
+        v2=Path.Combine(songwriter,"Sufler");
+        v3=Path.Combine(songwriter,"Sufler3");
+        Folder=Path.Combine(songwriter,"Sufler4");
     }
     void Report(string note){
         if(!Notice.Contains(note))Notice+=(Notice.Length==0?"":"\n")+note;
@@ -171,28 +179,28 @@ internal sealed class LibraryStore {
     }
     static bool Exists(string path)=>File.Exists(path)||File.Exists(path+".bak");
     void Migrate(){
-        // Snapshot first. Never move, rename or change attributes in the 2.1 directory.
-        // An interrupted first run reuses the same snapshot, even if 2.1 has since changed.
-        string[] names={"projects.json","projects.json.bak","unsaved.json","unsaved.json.bak"};
+        // Only data files are eligible. No automation permission is imported.
+        bool latest=UseV3;
+        string legacy=latest?v3:v2, folder=latest?Snapshot3:Snapshot2;
+        var names=latest?Sources:Sources[..4];
         foreach(var name in names){
-            string source=Path.Combine(legacy,name),snapshot=Path.Combine(SnapshotFolder,name);
-            if(!File.Exists(snapshot)&&File.Exists(source)){
-                Atomic(snapshot,File.ReadAllBytes(source));
+            string source=Path.Combine(legacy,name),snapshot=Path.Combine(folder,name);
+            if(!File.Exists(snapshot)&&File.Exists(source))Atomic(snapshot,File.ReadAllBytes(source));
+            if(File.Exists(snapshot)&&!File.GetAttributes(snapshot).HasFlag(FileAttributes.ReadOnly))
                 File.SetAttributes(snapshot,File.GetAttributes(snapshot)|FileAttributes.ReadOnly);
-            }
         }
-        if(!Directory.Exists(SnapshotFolder))return;
+        if(!Directory.Exists(folder))return;
         foreach(var name in names){
-            string snapshot=Path.Combine(SnapshotFolder,name);
+            string snapshot=Path.Combine(folder,name);
             string target=Path.Combine(Folder,name);
             if(File.Exists(snapshot)&&!File.Exists(target))Atomic(target,File.ReadAllBytes(snapshot));
         }
-        Report("Данные версии 2.1 скопированы. Оригиналы остались на месте.");
+        Report("Данные версии "+(latest?"3":"2.1")+" скопированы. Оригиналы остались на месте.");
     }
     public Library Load(){
         if(!File.Exists(Marker)){
-            if(Directory.Exists(SnapshotFolder)||(!Exists(FilePath)&&!Exists(DraftPath)))Migrate();
-            Atomic(Marker,Encoding.UTF8.GetBytes("Sufler3"));
+            if(Directory.Exists(SnapshotFolder)||(!Exists(FilePath)&&!Exists(DraftPath)&&!Exists(QuickPath)))Migrate();
+            Atomic(Marker,Encoding.UTF8.GetBytes("Sufler4"));
         }
         var db=Read<Library>(FilePath,"Список проектов");
         if(db!=null)return db;
@@ -223,21 +231,35 @@ public static class TextTools {
 
 Для камеры и голоса давай по одной короткой мысли на строку, обычно от пяти до двенадцати слов. Реплику должно быть удобно сказать на одном выдохе. Длинную фразу раздели по естественной паузе. Сохрани вместе имя и фамилию, предлог и следующее слово, число и единицу измерения. Перед отправкой проверь ритм, словно читаешь вслух. Числа, имена и сокращения пиши так, как их нужно произнести.
 
-Подсказки для съёмки и редкие пометки о паузе или вдохе ставь перед репликой на отдельной строке со знаком >. В саму реплику включай только слова ведущего. В разделе ЭКРАН пиши только действия, по одному на строку. Покажи функцию на конкретном примере от входа до результата. Не придумывай названия кнопок, акции и даты. Не включай личные данные.";
+Подсказки для съёмки и редкие пометки о паузе или вдохе ставь перед репликой на отдельной строке со знаком >. В саму реплику включай только слова ведущего. В разделе ЭКРАН пиши только действия, по одному на строку. Покажи функцию на конкретном примере от входа до результата. Не придумывай названия кнопок, акции и даты. Не включай личные данные.
+
+Только если я прошу автоматизировать показ раздела «Песни» в Chrome, добавь служебные метки. Сразу после нужной реплики отдельной строкой поставь одну метку без пояснений. Поставь @ПЕСНИ после фразы о переходе в раздел, @ТРЕК после выбора композиции и @ПОДЕЛИТЬСЯ после фразы об открытии меню. Для наведения без нажатия можно поставить @НАВЕСТИ после отдельной реплики о кнопке «Поделиться песней» или пункте «Песня в подарок». Не добавляй параметры или название трека в метку. Не ставь метки в разделе ЭКРАН. Не придумывай новые команды. Остальные действия опиши в подсказках со знаком >.";
     public static string Strip(string input){
         var a=Regex.Match(input,@"(?ms)^\s*\x60{3}[^\n]*\n(.*?)^\s*\x60{3}\s*$");
         return (a.Success?a.Groups[1].Value:input).Replace("\r","").Replace("**","").Replace("\u200b","").Trim();
     }
     public static string Title(string script){
-        var t=Strip(script).Split('\n').FirstOrDefault(x=>x.StartsWith("# "))?.TrimStart('#',' ')??Strip(script).Split('\n').FirstOrDefault(x=>!x.StartsWith(">")&&!x.StartsWith("#")&&x.Trim().Length>0)?.Trim()??"";
+        var t=Strip(script).Split('\n').FirstOrDefault(x=>x.StartsWith("# "))?.TrimStart('#',' ')??Strip(script).Split('\n').FirstOrDefault(x=>!x.TrimStart().StartsWith(">")&&!x.TrimStart().StartsWith("#")&&!x.TrimStart().StartsWith("@")&&x.Trim().Length>0)?.Trim()??"";
         return t.Length>65?t.Substring(0,62)+"…":t;
     }
     public static List<Cue> Parse(string script){
         List<Cue> result=new();
         string section="Начало",hint="";bool screen=false;int block=0;
+        Cue previousSpoken=null;
         foreach(var raw in Strip(script).Split('\n')){
             string line=raw.Trim();
-            if(line==""||line.StartsWith("# ")||line.StartsWith("\x60\x60\x60"))continue;
+            if(line=="")continue;
+            // Metadata belongs only to the preceding spoken line, never to screen actions,
+            // notes or other metadata. An invalid or repeated directive consumes its slot.
+            var target=previousSpoken;
+            previousSpoken=null;
+            if(line.StartsWith('@')){
+                string action=line.ToUpperInvariant();
+                if(target!=null&&action is "@ПЕСНИ" or "@ТРЕК" or "@ПОДЕЛИТЬСЯ" or "@НАВЕСТИ")
+                    target.Action=action;
+                continue;
+            }
+            if(line.StartsWith("# ")||line.StartsWith("\x60\x60\x60"))continue;
             if(line.StartsWith("##")){
                 section=line.TrimStart('#',' ');screen=section.StartsWith("ЭКРАН",StringComparison.OrdinalIgnoreCase);
                 hint="";block++;continue;
@@ -249,6 +271,7 @@ public static class TextTools {
                 result.Add(new Cue{Section=section,Hint=hint,Text=string.Join(" ",span),Screen=screen,Block=block});
                 hint="";
             }
+            if(!screen)previousSpoken=result[^1];
         }
         return result;
     }

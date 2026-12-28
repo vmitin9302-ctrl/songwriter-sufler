@@ -42,9 +42,11 @@ sealed partial class AppWindow:Window {
         return new TextBlock{Text=s,FontSize=size,Foreground=brush??Paper,FontWeight=bold?FontWeights.Bold:FontWeights.Normal,TextWrapping=TextWrapping.Wrap,VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(4,5,6,5)};
     }
     static Button B(string title,Action act,bool primary=false,string hint=null){
-        var b=new Button{Content=title,HorizontalContentAlignment=HorizontalAlignment.Center,Padding=new Thickness(16,10,16,10),Margin=new Thickness(4),MinHeight=40,Background=primary?Gold:Soft,Foreground=primary?Ink:Paper,BorderThickness=new Thickness(0),FontWeight=FontWeights.Bold,Cursor=Cursors.Hand,FontSize=15,ToolTip=hint};
+        var b=new Button{Content=title,HorizontalContentAlignment=HorizontalAlignment.Center,Padding=new Thickness(16,10,16,10),Margin=new Thickness(4),MinHeight=40,Background=primary?ActionSurface:ButtonSurface,Foreground=primary?Ink:Paper,BorderThickness=new Thickness(0),FontWeight=FontWeights.Bold,Cursor=Cursors.Hand,FontSize=15,ToolTip=hint};
         var bd=new FrameworkElementFactory(typeof(Border));
-        bd.SetValue(Border.CornerRadiusProperty,new CornerRadius(10));
+        bd.SetValue(Border.CornerRadiusProperty,new CornerRadius(15));
+        bd.SetValue(Border.BorderBrushProperty,Rim);
+        bd.SetValue(Border.BorderThicknessProperty,new Thickness(1));
         bd.SetValue(Border.BackgroundProperty,new TemplateBindingExtension(Control.BackgroundProperty));
         bd.SetValue(Border.PaddingProperty,new TemplateBindingExtension(Control.PaddingProperty));
         var ct=new FrameworkElementFactory(typeof(ContentPresenter));
@@ -52,7 +54,7 @@ sealed partial class AppWindow:Window {
         ct.SetValue(FrameworkElement.HorizontalAlignmentProperty,new TemplateBindingExtension(Control.HorizontalContentAlignmentProperty));
         bd.AppendChild(ct);
         b.Template=new ControlTemplate(typeof(Button)){VisualTree=bd};
-        b.MouseEnter+=(_,_)=>b.Opacity=.8;b.MouseLeave+=(_,_)=>b.Opacity=1;
+        ButtonMotion(b,primary);
         b.Click+=(_,_)=>act();
         return b;
     }
@@ -61,7 +63,7 @@ sealed partial class AppWindow:Window {
     }
     static StackPanel Stack(params UIElement[] items){var p=new StackPanel();foreach(var c in items)p.Children.Add(c);return p;}
     static WrapPanel Row(params UIElement[] items){var p=new WrapPanel();foreach(var c in items)p.Children.Add(c);return p;}
-    static Border Card(UIElement e,double padding=18)=>new Border{Background=Panel,CornerRadius=new CornerRadius(17),Padding=new Thickness(padding),Child=e,Margin=new Thickness(5)};
+    static Border Card(UIElement e,double padding=18)=>new Border{BorderThickness=new Thickness(1),BorderBrush=Rim,Background=Frost,CornerRadius=new CornerRadius(24),Padding=new Thickness(padding),Child=e,Margin=new Thickness(5)};
     static void Put(DockPanel p,UIElement el,Dock dock=Dock.Top){DockPanel.SetDock(el,dock);p.Children.Add(el);}
     static DockPanel Bar(string title,params UIElement[] children){
         var bar=new DockPanel{Margin=new Thickness(0,0,0,16)};
@@ -71,7 +73,7 @@ sealed partial class AppWindow:Window {
     void Note(string s)=>MessageBox.Show(this,s,"Суфлёр",MessageBoxButton.OK,MessageBoxImage.Information);
     bool Ask(string s)=>MessageBox.Show(this,s,"Суфлёр",MessageBoxButton.YesNo,MessageBoxImage.Question)==MessageBoxResult.Yes;
     AppWindow(Library data,bool test=false){
-        db=data;smoke=test;Title="Суфлёр   /   Сонграйтер     ·     3.0";Width=1220;Height=845;
+        db=data;smoke=test;Title="Суфлёр   /   Сонграйтер     ·     4.0";Width=1220;Height=845;
         MinWidth=850;MinHeight=570;Background=Ink;Foreground=Paper;FontFamily=StudioFont;UseLayoutRounding=true;
         WindowStartupLocation=WindowStartupLocation.CenterScreen;
         if(SystemParameters.WorkArea.Height<Height||SystemParameters.WorkArea.Width<Width)WindowState=WindowState.Maximized;
@@ -79,7 +81,7 @@ sealed partial class AppWindow:Window {
         if(!smoke)quickText=Library.LoadQuick();
         draftDelay.Tick+=(_,_)=>Draft();
         saveDelay.Tick+=(_,_)=>{saveDelay.Stop();Save();};
-        Closing+=(_,e)=>{Stop();if((!Draft()||!Save())&&!Ask("Закрыть без сохранения последних изменений?"))e.Cancel=true;};
+        Closing+=(_,e)=>{Disarm();Stop();if((!Draft()||!Save())&&!Ask("Закрыть без сохранения последних изменений?"))e.Cancel=true;};
         PreviewKeyDown+=KeyDownApp;
         Home();
     }
@@ -117,11 +119,11 @@ sealed partial class AppWindow:Window {
         }catch(Exception e){Note("Не удалось сохранить черновик.\n"+e.Message);return false;}
     }
     void Home(){
-        Stop();if(full)ToggleFocus();
+        Disarm();Stop();if(full)ToggleFocus();Background=Twilight;
         if(project!=null)Save();
         project=null;editing=false;
         root=new DockPanel{Margin=new Thickness(30,22,30,19)};
-        var brand=Stack(T("СОНГРАЙТЕР   /   СУФЛЁР",18,Gold,true),T("СТУДИЯ     3.0",11,Muted,true));
+        var brand=Stack(T("СОНГРАЙТЕР   /   СУФЛЁР",18,Gold,true),T("СТУДИЯ     4.0",11,Muted,true));
         var top=new DockPanel{Margin=new Thickness(3,0,3,16)};
         Put(top,Row(B("＋ Новый проект",()=>Edit(null),true),B("Микрофон",()=>Settings(true)),B("Настройки",()=>Settings(false))),Dock.Right);
         Put(top,brand);Put(root,top);
@@ -142,7 +144,7 @@ sealed partial class AppWindow:Window {
         Put(left,box);
         var right=new DockPanel();var content=new StackPanel();
         var head=new DockPanel();Put(head,T(db.Projects.Count.ToString("00"),18,Gold,true),Dock.Right);
-        Put(head,T("Мои проекты",26,Paper,true));Put(right,head);
+        Put(head,T("Мои проекты",26,Paper,true));Put(right,head);Put(right,TryPanel());
         query=Input("");query.ToolTip="Поиск по названию";
         if(db.Projects.Count>=4){Put(right,T("Поиск по названию",13,Muted));Put(right,query);}
         Put(right,Row(B("Скачать архив",Backup),B("Импорт JSON",Restore)),Dock.Bottom);
@@ -165,7 +167,7 @@ sealed partial class AppWindow:Window {
         }
         query.TextChanged+=(_,_)=>Refresh();Refresh();
         center.Children.Add(Card(left));var rightCard=Card(right);Grid.SetColumn(rightCard,1);center.Children.Add(rightCard);
-        Put(root,T(string.IsNullOrEmpty(Library.Notice)?"Распознавание работает на компьютере. Запись видео и звука веди отдельно.":Library.Notice,13,Muted),Dock.Bottom);
+        Put(root,T(string.IsNullOrEmpty(Library.Notice)?"Микрофон работает локально    ·    Запись видео запускай в FocuSee":Library.Notice,13,Muted),Dock.Bottom);
         Put(root,center);Content=root;
     }
     void ShowPrompt(){
@@ -218,7 +220,7 @@ sealed partial class AppWindow:Window {
     }
     void Edit(Project p,string script="",string title="",bool recovered=false){
         if(!Draft())return;fromDraft=recovered;
-        Stop();if(full)ToggleFocus();
+        Disarm();Stop();if(full)ToggleFocus();Background=Twilight;
         editing=true;
         var layout=new DockPanel{Margin=new Thickness(38,28,38,28)};
         nameField=Input(p?.Title??title);
@@ -257,10 +259,14 @@ sealed partial class AppWindow:Window {
         if(read)Read(p);else Home();
     }
     void Read(Project p){
-        if(!Draft())return;Stop();project=p;editing=false;cues=Parse(p.Script);p.Changed=DateTime.Now;
+        if(!Draft())return;Disarm();Stop();Background=Twilight;project=p;editing=false;cues=Parse(p.Script);p.Changed=DateTime.Now;
         if(cues.Count==0){Edit(p);return;}
         root=new DockPanel{Margin=new Thickness(25,16,25,18)};
-        nav=Bar(p.Title,B("← Проекты",Home),B("Микрофон",()=>Settings(true)),B("Настройки",()=>Settings(false)),B("На весь экран  F",ToggleFocus));
+        director=B("Показ в Chrome",Demonstration,true);
+        manual=B("Выполнить шаг",()=>RunStep(false));
+        stateLabel=T("",14,Green,true);
+        stateLabel.HorizontalAlignment=HorizontalAlignment.Center;
+        nav=Bar(p.Title,B("← Проекты",Home),director,B("Микрофон",()=>Settings(true)),B("Настройки",()=>Settings(false)),B("Экран  F",ToggleFocus));
         Put(root,nav);
         list=new ListBox{Background=Panel,BorderThickness=new Thickness(0),Foreground=Paper,Padding=new Thickness(6),Width=218,FontSize=14};
         ScrollViewer.SetHorizontalScrollBarVisibility(list,ScrollBarVisibility.Disabled);
@@ -277,7 +283,7 @@ sealed partial class AppWindow:Window {
             if(!p.Done.Remove(n))p.Done.Add(n);
             Save();Labels();
         });
-        var bar=new DockPanel();Put(bar,done,Dock.Right);Put(bar,header);scriptHead=bar;
+        var bar=new DockPanel();Put(bar,done,Dock.Right);Put(bar,manual,Dock.Right);Put(bar,header);scriptHead=bar;
         Put(body,scriptHead);
         status=T("",15,Green,true);index=T("",14,Muted);
         meter=new ProgressBar{Width=85,Height=6,Minimum=0,Maximum=1,Background=Soft,Foreground=Green,BorderThickness=new Thickness(0),Margin=new Thickness(8)};
@@ -291,7 +297,7 @@ sealed partial class AppWindow:Window {
         stageStatus=T("",14,Gold);stageStatus.HorizontalAlignment=HorizontalAlignment.Center;
         stageStatus.Visibility=Visibility.Collapsed;
         feedback.TextTrimming=TextTrimming.CharacterEllipsis;feedback.TextWrapping=TextWrapping.NoWrap;
-        Put(body,Stack(tip,controls,feedback,stageStatus),Dock.Bottom);
+        Put(body,Stack(stateLabel,tip,controls,feedback,stageStatus),Dock.Bottom);
         var view=Card(CreateViewport(),16);view.Background=Ink;
         Put(body,view);Put(root,body);Content=root;
         Jump(Math.Clamp(p.At,0,cues.Count-1),p.Word);Save();
@@ -311,7 +317,7 @@ sealed partial class AppWindow:Window {
         }
         tip.Text=db.Tips?c.Hint:"";tip.MaxHeight=68;tip.TextTrimming=TextTrimming.CharacterEllipsis;tip.ToolTip=c.Hint;
         tip.Visibility=tip.Text==""?Visibility.Collapsed:Visibility.Visible;
-        go.IsEnabled=!c.Screen;
+        go.IsEnabled=!c.Screen;PaintPlan();
     }
     const string TestPhrase="Друзья, всем привет!";
     static string Transcript(string raw){
@@ -339,6 +345,7 @@ sealed partial class AppWindow:Window {
         if(line!=relative+first)Draw(relative+first,true);else PaintWords();
         if(final&&confirmed>wasConfirmed){retries=0;Remember(line,Math.Clamp(confirmed-basis,0,words.Count-1));}
         if(final&&confirmed==tokens.Length){
+            if(voice!=null&&EndOfCommand(final)){RunStep(true);return;}
             if(voice!=null&&limit<cues.Count){
                 int next=limit;
                 Jump(next);
@@ -367,11 +374,14 @@ sealed partial class AppWindow:Window {
         Remember(line,Math.Clamp(pending-basis,0,words.Count-1));
     }
     void Stop(){
+        bool interrupted=move!=null;
+        CancelMovement();
         session++;retrying=false;
         bool testing=probe;
         var old=voice;voice=null;ready=false;probe=false;
         old?.Dispose();
         if(go!=null){
+            if(interrupted&&project!=null&&!editing){PaintPlan();feedback.Text="Действие остановлено.";stageStatus.Text="Пауза";}
             go.Content="По голосу";meter.Value=0;status.Text="Микрофон выключен";
             if(!testing&&project!=null&&old!=null&&words.Count>0){
                 RestoreConfirmed();
@@ -388,6 +398,7 @@ sealed partial class AppWindow:Window {
     int session,retries;
     bool retrying;
     void ToggleMic(){
+        if(move!=null){Panic();return;}
         if(project==null||cues[line].Screen)return;
         if(voice!=null||retrying){Stop();stageStatus.Text="Пауза    ·    пробел, чтобы продолжить";feedback.Text="Остановились на выделенном слове.";return;}
         retries=0;
@@ -405,6 +416,7 @@ sealed partial class AppWindow:Window {
         var section=new List<string>();var endOffsets=new List<int>();
         while(limit<cues.Count&&!cues[limit].Screen&&section.Count<2000){
             section.AddRange(MatchRu.Words(cues[limit++].Text));endOffsets.Add(section.Count);
+            if(plan!=null&&cues[limit-1].Action!="")break;
         }
         ends=endOffsets.ToArray();tokens=section.ToArray();
         basis=0;stable=confirmed=pending=offset;
@@ -458,7 +470,7 @@ sealed partial class AppWindow:Window {
         if(project==null||editing||e.IsRepeat||Keyboard.Modifiers!=ModifierKeys.None)return;
         switch(e.Key){
             case Key.F: ToggleFocus();break;
-            case Key.Escape: if(full)ToggleFocus();break;
+            case Key.Escape: Panic();if(full)ToggleFocus();break;
             case Key.Left: Jump(line-1);break;
             case Key.Right: Jump(line+1);break;
             case Key.R: Jump(line);break;
@@ -545,7 +557,7 @@ sealed partial class AppWindow:Window {
             if(!ok)throw new Exception("FAILED "+what);
             File.AppendAllText(path,"OK  "+what+Environment.NewLine);
         }
-        SpeechChecks.Run(Check);StorageChecks.Run(Check);Voice.CheckAudio(Check);
+        ChromeDemo.Check(Check);SpeechChecks.Run(Check);StorageChecks.Run(Check);Voice.CheckAudio(Check);
         var parsed=Parse(Example);
         Check(parsed.Count==6&&parsed.Count(c=>c.Screen)==2&&parsed.First().Hint.StartsWith("Посмотри"),"split GPT script / hint / screen");
         var tokens=MatchRu.Words("Сегодня мы проверяем звук");
@@ -639,17 +651,25 @@ sealed partial class AppWindow:Window {
             screen.Jump(endCue);
         }
         Check(steps==450&&screen.line==449&&screen.complete,"2700 words through bounded UI and recognizer windows");
+        screen.CheckDirector(Check);
         screen.Home();screen.Edit(p);screen.UpdateLayout();screen.Close();
         Check(true,"desktop UI and fullscreen");
     }
     [STAThread]
     public static int Main(string[] args){
-        bool test=args.Contains("--smoke-test");
+        bool browser=args.Contains("--test-chrome");
+        bool test=args.Contains("--smoke-test")||browser;
         try{
+            if(browser){
+                using var limit=new CancellationTokenSource(TimeSpan.FromSeconds(70));
+                string result=ChromeDemo.TestBrowserAsync(MiniSkydive.Page,limit.Token).GetAwaiter().GetResult();
+                File.WriteAllText("smoke.txt",result);
+                return 0;
+            }
             var app=new Application{ShutdownMode=ShutdownMode.OnMainWindowClose};
             if(test){CheckBuild();return 0;}
-            using var instance=new System.Threading.Mutex(true,@"Local\Songwriter.Sufler3",out bool isFirst);
-            if(!isFirst){MessageBox.Show("Суфлёр 3 уже открыт. Перейди к нему через панель задач.","Суфлёр 3");return 0;}
+            using var instance=new System.Threading.Mutex(true,@"Local\Songwriter.Sufler4",out bool isFirst);
+            if(!isFirst){MessageBox.Show("Суфлёр 4 уже открыт. Перейди к нему через панель задач.","Суфлёр 4");return 0;}
             app.DispatcherUnhandledException+=(_,e)=>{
                 MessageBox.Show(e.Exception.Message,"Суфлёр",MessageBoxButton.OK,MessageBoxImage.Warning);e.Handled=true;
             };

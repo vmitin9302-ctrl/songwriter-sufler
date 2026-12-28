@@ -26,3 +26,11 @@ GCC Runtime Library Exception 3.1 https://www.gnu.org/licenses/gcc-exception-3.1
 Toolchain sources and licenses https://gcc.gnu.org/ and https://www.mingw-w64.org/
 
 Manrope — Copyright 2018 The Manrope Project Authors. SIL Open Font License 1.1, see Fonts/Manrope-OFL.txt. Static instances generated from the variable font.
+
+MiniSkydive Windows pointer, modified (Apache 2.0). See MiniSkydive/NOTICE.txt,
+MiniSkydive/LICENSE-MiniSkydive.txt and Python runtime MiniSkydive/LICENSE.txt.
+https://github.com/MiG-NJU/MiniSkydive
+
+Liquid Glass UI, GlassCard (MIT), https://github.com/bilalgursen/liquid-glass.
+React, React DOM and Scheduler (MIT), Manrope WOFF2 subset (OFL).
+See bundled licenses in Rehearsal/licenses and the offline HTML.

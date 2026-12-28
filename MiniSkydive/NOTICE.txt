@@ -1,0 +1,49 @@
+MiniSkydive pointer component for Sufler
+=========================================
+
+This distribution contains code adapted from MiG-NJU/MiniSkydive.
+Authors credited upstream include Chang Nie, Xiaoyu Liu, Yuhao Ji,
+Shaoqi Dong, Yuxuan Du and Chaoyou Fu. MiniSkydive is licensed under
+Apache License 2.0. The full license is in LICENSE-MiniSkydive.txt.
+
+Upstream revision
+https://github.com/MiG-NJU/MiniSkydive/tree/ea8252910bd03098c0fe0563aabea74e0f2f65fd
+
+Source paths and original SHA-256 checksums
+src/skydive_agent/actions/windows_executor.py
+e2aa0d8725b34aa2b8379c1e55862d64f0a36ce84049188053b1685796acd576
+windows/miniskydive_win.py
+d97bee7be3a1f9e1c6783296299e653dbc747e03c5fd9ba0fd15cd692b33df62
+
+Changes made for Sufler
+-----------------------
+pointer.py retains the mouse-event constants and synthetic input tag,
+mouse INPUT and POINT structures, DPI awareness, virtual desktop bounds,
+cursor position, normalize_to_win32_absolute, WindowsExecutor._mouse_input
+and WindowsExecutor._move_abs. Only the mouse member of the union remains.
+The reduced _send_inputs accepts a single absolute move with zero data.
+Bounds and position use real screen metrics without simulation overrides.
+
+The virtual pointer interpolation in _render_virtual_cursor_step inspired
+the 0.45 delta rule, now applied to physical cursor movement over 450 ms
+with a smooth start and finish. A foreground window change, held mouse
+button, Escape, a changed desktop or unexpected cursor position cancels
+the movement. The helper takes one target in physical desktop pixels.
+No screenshot, keyboard injection, click, admin request, child process,
+command execution or network access is part of pointer.py.
+
+Runtime and verification
+------------------------
+The Windows build bundles the required subset of the official CPython
+3.13.13 amd64 embeddable archive. The CPython and included dependency
+licenses are reproduced unmodified in LICENSE.txt alongside python.exe.
+https://www.python.org/downloads/release/python-31313/
+SHA-256 of python-3.13.13-embed-amd64.zip
+8766a8775746235e23cf5aee5027ab1060bb981d93110577adcf3508aa0cbd55
+
+python.exe -I -B pointer.py --check
+Runs a simulated movement and cancellation test without moving the mouse.
+python.exe -I -B pointer.py X Y
+Requests one guarded move to a physical desktop pixel. Negative values are
+valid on displays to the left of or above the primary display. Exit code 0
+means success, 2 invalid arguments or target, 3 cancelled, 4 unavailable.

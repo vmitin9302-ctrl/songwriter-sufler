@@ -1,10 +1,10 @@
 ﻿[Setup]
-AppId=Songwriter.Sufler.Desktop3
-AppName=Суфлёр 3
-AppVersion=3.0.0
+AppId=Songwriter.Sufler.Desktop4
+AppName=Суфлёр 4
+AppVersion=4.0.0
 AppPublisher=Songwriter Sufler
-DefaultDirName={localappdata}\Programs\Songwriter Sufler 3
-DefaultGroupName=Суфлёр 3
+DefaultDirName={localappdata}\Programs\Songwriter Sufler 4
+DefaultGroupName=Суфлёр 4
 DisableProgramGroupPage=yes
 DisableDirPage=no
 PrivilegesRequired=lowest
@@ -23,10 +23,10 @@ Name: "ru"; MessagesFile: "compiler:Languages\Russian.isl"
 [Files]
 Source: "work\publish\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 [Icons]
-Name: "{userdesktop}\Суфлёр 3"; Filename: "{app}\Sufler.exe"; WorkingDir: "{app}"
-Name: "{userprograms}\Суфлёр 3"; Filename: "{app}\Sufler.exe"; WorkingDir: "{app}"
+Name: "{userdesktop}\Суфлёр 4"; Filename: "{app}\Sufler.exe"; WorkingDir: "{app}"
+Name: "{userprograms}\Суфлёр 4"; Filename: "{app}\Sufler.exe"; WorkingDir: "{app}"
 [Run]
-Filename: "{app}\Sufler.exe"; Description: "Открыть Суфлёр 3"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\Sufler.exe"; Description: "Открыть Суфлёр 4"; Flags: nowait postinstall skipifsilent
 
 
 [Code]
@@ -37,9 +37,19 @@ begin
   Result := True;
   if CurPageID = wpSelectDir then begin
     Target := AddBackslash(WizardDirValue);
-    if FileExists(Target + 'Sufler.exe') and not FileExists(Target + 'sufler3.marker') then begin
-      MsgBox('В этой папке уже установлен другой Суфлёр. Выбери отдельную папку для версии 3.', mbError, MB_OK);
+    if FileExists(Target + 'Sufler.exe') and not FileExists(Target + 'sufler4.marker') then begin
+      MsgBox('В этой папке уже установлен другой Суфлёр. Выбери отдельную папку для версии 4.', mbError, MB_OK);
       Result := False;
     end;
   end;
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  Target: String;
+begin
+  Target := AddBackslash(WizardDirValue);
+  Result := '';
+  if FileExists(Target + 'Sufler.exe') and not FileExists(Target + 'sufler4.marker') then
+    Result := 'Для Суфлёра 4 нужна отдельная папка.';
 end;

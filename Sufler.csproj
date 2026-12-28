@@ -12,11 +12,13 @@
     <Nullable>disable</Nullable>
     <SelfContained>true</SelfContained>
     <PublishSingleFile>false</PublishSingleFile>
-    <Product>Суфлёр 3</Product>
-    <Version>3.0.0</Version>
+    <Product>Суфлёр 4</Product>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <Version>4.0.0</Version>
     <ApplicationIcon Condition="Exists('Sufler.ico')">Sufler.ico</ApplicationIcon>
   </PropertyGroup>
   <ItemGroup>
+    <None Update="Rehearsal/**/*" CopyToOutputDirectory="PreserveNewest" />
     <Resource Include="Fonts/*.ttf" />
     <None Update="Fonts/Manrope-OFL.txt" CopyToOutputDirectory="PreserveNewest" />
     <PackageReference Include="NAudio.WinMM" Version="2.2.1" />
