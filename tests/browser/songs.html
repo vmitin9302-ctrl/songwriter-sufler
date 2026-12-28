@@ -12,6 +12,21 @@ body,button{font:18px sans-serif}body{margin:24px}a,button{margin:5px;padding:10
 </style>
 <nav><a data-nav="home" href="home.html">Главная</a><a data-nav="songs" href="songs.html">Песни</a></nav>
 <h1>Мои песни</h1>
+<div class="create-fab-wrap" id="createFabWrap">
+ <button class="create-fab" id="createFab" type="button" aria-haspopup="true" aria-expanded="false" aria-label="Создать">+</button>
+ <div class="create-menu" id="createMenu" role="menu" hidden>
+  <button class="create-menu-row" type="button" role="menuitem" data-create="song"><span>Создать песню</span></button>
+  <button class="create-menu-row" type="button" role="menuitem" data-create="cover"><span>Создать кавер</span></button>
+  <button class="create-menu-row" type="button" role="menuitem" data-create="instrumental"><span>Создать инструментал</span></button>
+ </div>
+</div>
+<script>
+document.getElementById('createFab').onclick=event=>{
+ const menu=document.getElementById('createMenu');
+ menu.hidden=!menu.hidden;
+ event.currentTarget.setAttribute('aria-expanded',String(!menu.hidden));
+};
+</script>
 <button class="top-tile" id="tileArtist" onclick="location.href='artist.html'">Моя артист-страница<small>Публичная страница ваших треков</small></button>
 <div id="songsList" class="songs-list">
  <div class="song-card" data-id="123">

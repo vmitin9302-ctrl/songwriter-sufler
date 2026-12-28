@@ -140,6 +140,11 @@ static partial class ChromeDemo {
         if(r.Kind!="any"&&item.Current.AutomationId is ("edSave" or "edPreview" or "edDelete" or "stCreate" or "apPubSwitch"
             or "apCreateBtn" or "apAddTrack" or "stDeleteLink" or "stRetryLink" or "stCopyLink" or "lmCopyBtn"
             or "stSaveGallery" or "stDownloadFile" or "stOpenLink"))return false;
+        if(r.Kind=="compactBack"){
+            if(!CompactScreens.Contains(Route(page.Url))||item.Current.AutomationId!="backBtn"||raw!="Назад"||!Css(item,"iconbtn"))return false;
+            if(type==ControlType.Hyperlink)return Allowed(Value(item),out var destination)&&Route(destination) is "home" or "video-hub";
+            return type==ControlType.Button||type==ControlType.Group||type==ControlType.Custom;
+        }
         if(type==ControlType.Hyperlink){
             if(!Allowed(Value(item),out var uri)||!NavLinkMatches(raw,uri))return false;
             if(raw=="Песни"&&!SongsPage(uri.AbsolutePath)||raw=="Главная"&&uri.AbsolutePath.TrimEnd('/')!="/webapp")return false;
@@ -273,6 +278,10 @@ static partial class ChromeDemo {
             // A single visible link wins only when all destinations agree.
             var shown=choices.Where(Visible).ToList();
             if(shown.Count==1&&choices.All(e=>Value(e)==Value(shown[0])))return shown[0];
+            // A desktop breadcrumb and navbar can be visible at the same time.
+            // Only when both links point at the identical validated destination.
+            if(shown.Count>1&&choices.All(e=>Value(e)==Value(shown[0]))&&shown.Count(e=>Css(e,"back-crumb"))==shown.Count-1)
+                return shown.Single(e=>!Css(e,"back-crumb"));
         }
         Unique(choices.Count);
         return choices.SingleOrDefault();

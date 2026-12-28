@@ -91,8 +91,8 @@ sealed partial class AppWindow {
                 if(project==loaded)Demonstration();
             }catch(Exception e){Note(e.Message);}
         }
-        var panel=Card(Stack(T("Настоящий Сонграйтер в Chrome",17,Gold,true),
-            Row(B(p==null?"Загрузить обзор":"Новогодний обзор",Load,true),B("Карта приложения",ShowSiteMap))),11);
+        var panel=Card(Stack(T("Сонграйтер в Chrome",17,Gold,true),
+            Row(B("Карта приложения",ShowSiteMap,true),B(p==null?"Загрузить обзор":"Новогодний обзор",Load))),11);
         panel.Background=Blend(.55,"#6834777A","#50265766","#472C3652");return panel;
     }
     static void OpenSite(){
@@ -192,6 +192,7 @@ sealed partial class AppWindow {
             Put(row,label);group.Children.Add(row);
         }
         Add(Card(Stack(T("После реплик   ·   "+marked.Count+" действий",16,Green,true),
+            T("Для знакомых инструментов суфлёр сам откроет главное меню и «Все функции». В редакторе он может выбрать вкладку перед настройкой.",13,Muted),
             new ScrollViewer{Content=group,MaxHeight=90,VerticalScrollBarVisibility=ScrollBarVisibility.Auto},fromStart,jumpToFirst),12));
         Add(T("Суфлёр нажимает кнопки навигации и меняет макет без сохранения. При выходе из редактора несохранённый пример пропадёт. Скрой личные данные заранее. Не двигай мышь во время переходов. F8 — стоп.",14,Muted));
         Put(layout,new ScrollViewer{Content=area,VerticalScrollBarVisibility=ScrollBarVisibility.Auto});
@@ -209,7 +210,7 @@ sealed partial class AppWindow {
         var cue=cues[current];
         var sessionPlan=plan;
         Stop();
-        using var cts=new CancellationTokenSource(TimeSpan.FromSeconds(18));
+        using var cts=new CancellationTokenSource(TimeSpan.FromSeconds(48));
         move=cts;PaintPlan();
         go.Content="Остановить";
         status.Text=stageStatus.Text="MiniSkydive   ·   "+Description(cue.Action);

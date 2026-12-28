@@ -96,7 +96,7 @@ static partial class ChromeDemo {
         AddRoutes(all);
         var more=string.Join(' ',all.Values.Where(x=>x.Result.StartsWith("goto:")).Select(x=>x.Result.Split('/').Last().Split('?')[0]).Distinct());
         foreach(var key in new[]{"@ГЛАВНАЯ","@ПЕСНИ","@МЕДИА","@ЧАРТЫ","@ТАРИФЫ","@ЗАРАБОТАТЬ"})
-            all[key]=all[key] with {Routes=all[key].Routes+" "+more+" songs artist voice-clone"};
+            all[key]=all[key] with {Routes=all[key].Routes+" "+more+" songs artist voice-clone photo-styles video-hub"};
         return all;
     }
 }

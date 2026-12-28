@@ -41,7 +41,7 @@ static partial class ChromeDemo {
         if(!ReadAllowed(value,out uri)||uri.Fragment!="")return false;
         if(KnownRoute(uri))return true;
         return uri.AbsolutePath.TrimEnd('/') switch{
-            "/webapp" or "/webapp/songs" or "/webapp/artist" or "/webapp/voice-clone"=>uri.Query=="",
+            "/webapp" or "/webapp/songs" or "/webapp/artist" or "/webapp/voice-clone" or "/webapp/photo-styles" or "/webapp/video-hub"=>uri.Query=="",
             "/webapp/photo"=>uri.Query=="?contest=1",
             "/webapp/share-editor"=>Regex.IsMatch(uri.Query,@"^\?song_id=[1-9][0-9]{0,18}&mode=(gift|simple)$"),
             "/webapp/story-editor"=>Regex.IsMatch(uri.Query,@"^\?song_id=[1-9][0-9]{0,18}$"),
@@ -227,7 +227,7 @@ static partial class ChromeDemo {
             "track"=>Has(page,TrackCaption),
             "dismiss"=>!Has(page,TrackCaption),
             "formats"=>Has(page,"Как поделиться песней?")||Has(page,"Выберите формат"),
-            "tools"=>Has(page,"Клонировать голос Свой голос для песен")||Has(page,"Клонировать голосСвой голос для песен"),
+            "tools"=>ToolsExpanded(page),
             "tab" or "editor"=>EditorUrl(page.Url),
             _=>false
         };
@@ -249,8 +249,35 @@ static partial class ChromeDemo {
         if(step.Result=="dismiss"&&!MatchesTrack(page,track,token))throw new IOException("Меню не принадлежит выбранной песне.");
     }
     public static async Task<string> RunAsync(string action,string track,Binding b,CancellationToken token){
+        if(!TextTools.HoverTag(action)&&!Steps.ContainsKey(action))throw new IOException("Неизвестная метка.");
+        var prerequisites=await Inspect(()=>{
+            var current=Current(b,true);
+            if(current==null||!FocusOk(b.H))throw new IOException("Проверь окно Сонграйтера в Chrome.");
+            var path=Plan(current.Url,action);
+            // Already in the requested tool panel. Clicking the tab a second time
+            // can toggle a preview or reset a selection. Never click in that case.
+            if(path.Length==1&&EditorUrl(current.Url)&&Steps.TryGetValue(action,out var option)&&
+               OneTarget(current,option.Match,track,token)!=null)return Array.Empty<string>();
+            return path;
+        },token).ConfigureAwait(false);
+        foreach(var next in prerequisites){
+            token.ThrowIfCancellationRequested();
+            await RunOne(next,track,b,token).ConfigureAwait(false);
+            await Task.Delay(240,token).ConfigureAwait(false);
+        }
+        return await RunOne(action,track,b,token).ConfigureAwait(false);
+    }
+    static async Task<string> RunOne(string action,string track,Binding b,CancellationToken token){
         if(TextTools.HoverTag(action))return await HoverFromScript(action,b,token).ConfigureAwait(false);
         if(!Steps.TryGetValue(action,out var step))throw new IOException("Неизвестная метка.");
+        if(action=="@ГЛАВНАЯ"&&compactSource is { } previous&&previous.H==b.H){
+            var now=await Inspect(()=>Current(b),token).ConfigureAwait(false);
+            compactSource=null;
+            if(SamePage(now,previous)){
+                await ReturnFromCompact(b,now.Url.AbsolutePath,token);
+                return "Готово · Главная";
+            }
+        }
         if(!await Busy.WaitAsync(0,token).ConfigureAwait(false))throw new IOException("Дождись предыдущего движения.");
         try{
             Target target=null;
@@ -297,7 +324,10 @@ static partial class ChromeDemo {
             do{
                 await Task.Delay(210,token).ConfigureAwait(false);
                 try{
-                    if(await Inspect(()=>IsExpected(Current(b),step),token).ConfigureAwait(false)){
+                    var resultPage=await Inspect(()=>Current(b),token).ConfigureAwait(false);
+                    if(await Inspect(()=>IsExpected(resultPage,step),token).ConfigureAwait(false)){
+                        if(Route(target.Page.Url)=="home"&&CompactScreens.Contains(Route(resultPage.Url)))compactSource=resultPage;
+                        else if(!SamePage(resultPage,target.Page))compactSource=null;
                         token.ThrowIfCancellationRequested();
                         if(step.Result=="track")activeTrack=target;
                         else if(step.Result is "home" or "songs" or "formats" or "dismiss")activeTrack=null;
@@ -310,7 +340,7 @@ static partial class ChromeDemo {
         finally{Busy.Release();}
     }
     public static void Check(Action<bool,string> check){
-        CheckFind(check);
+        CheckFind(check);CheckWalk(check);CheckPlans(check);CheckGuide(check);LearnedMap.Check(check);
         check(Marshal.SizeOf<Packet>()==40,"x64 SendInput packet");
         check(Allowed("https://easysong.ru/webapp/songs",out _),"songs navigation");
         check(Allowed("https://easysong.ru/webapp/photo?contest=1",out _)&&

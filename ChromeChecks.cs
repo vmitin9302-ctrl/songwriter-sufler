@@ -44,6 +44,40 @@ static partial class ChromeDemo {
             Log("Chrome map hover OK");
             await RunAsync("@ПОКАЗАТЬ /webapp/ | Песни","",b,token);
             Log("Chrome voice map marker OK");
+            foreach(var (tag,dest) in new[]{("@УБРАТЬ_ВОКАЛ","/webapp/split?tool=vocal"),
+                ("@СОЗДАТЬ_ПЕСНЮ","/webapp/create"),("@ГЛАВНАЯ","/webapp/")}){
+                Log("AUTO "+tag);
+                await RunAsync(tag,"",b,token);
+                await Task.Delay(220,token);
+                await Inspect(()=>MustStay(b,dest),token);
+            }
+            var stops=WalkStops().Where(v=>new[]{"@ПЕСНИ","@СОЗДАТЬ_ПЕСНЮ","@УБРАТЬ_ВОКАЛ","@СТЕМЫ"}.Contains(v.Tag)).ToList();
+            var reports=new List<Discovery>();
+            using(var canceled=new CancellationTokenSource()){
+                canceled.Cancel();
+                try{
+                    await Explore(b,"",stops,reports.Add,canceled.Token);
+                    throw new IOException("Walk ignored prior cancellation.");
+                }catch(OperationCanceledException) when(canceled.IsCancellationRequested){}
+                if(reports.Count!=0)throw new IOException("Canceled walk reported progress.");
+            }
+            await Inspect(()=>MustStay(b,"/webapp/"),token);
+            var result=await Explore(b,"",stops,d=>{
+                reports.Add(d);
+                Log($"WALK {d.Index}/{d.Total} {d.Title} {d.Status}");
+            },token);
+            if(result.Opened!=4||result.Total!=5||!result.Missed.SequenceEqual([Steps["@СТЕМЫ"].Label]))
+                throw new IOException("Walk must read home and three destinations, skipping missing stems.");
+            if(!reports.Select(d=>d.Index).Distinct().SequenceEqual(Enumerable.Range(1,5))||
+                !reports.Select(d=>d.Index).SequenceEqual(reports.Select(d=>d.Index).Order())||reports.Any(d=>d.Total!=5))
+                throw new IOException("Walk progress incomplete or out of order.");
+            var rows=reports.Where(d=>d.Controls!=null).SelectMany(d=>d.Controls).ToList();
+            if(!new[]{"/webapp/","/webapp/songs","/webapp/create","/webapp/split"}.All(p=>rows.Any(e=>e.Path==p))
+                ||!rows.Any(e=>e.Path=="/webapp/split"&&e.State==Steps["@УБРАТЬ_ВОКАЛ"].Label)
+                ||!rows.Any(e=>e.Path=="/webapp/songs"&&e.Label=="Создать инструментал"))
+                throw new IOException("Walk missed a screen, preset or song creation menu.");
+            await Inspect(()=>MustStay(b,"/webapp/"),token);
+            Log("Chrome automatic navigation, walk progress, menus, missing stop and cancellation OK");
             string[] sequence=("ФОТО_AI ФОТОКОНКУРС МОИ_РАБОТЫ ПРАВИЛА ДАТЫ ПРОГРЕСС ПОДТВЕРЖДЕНИЕ ЧЕСТНОСТЬ РЕЙТИНГ КОНКУРС_НАЗАД СОЗДАТЬ_КАРТИНКУ "+
                 "КВАДРАТ МОДЕЛЬ ШАБЛОНЫ ОПИСАНИЕ ГЛАВНАЯ ФОТОКОНКУРС ЗАКРЫТЬ_КОНКУРС БЫСТРЫЙ_ДОСТУП АРТИСТ ПРОФИЛЬ ТРЕКИ_АРТИСТА ОТКРЫТЬ_СТРАНИЦУ "+
                 "ПЕСНИ ТРЕК СКАЧАТЬ_НАВЕСТИ ЗАКРЫТЬ_МЕНЮ ТРЕК ПОДЕЛИТЬСЯ НАВЕСТИ_ПОДАРОК НАВЕСТИ_СТОРИС НАВЕСТИ_СТРАНИЦА ПОДАРОК "+
