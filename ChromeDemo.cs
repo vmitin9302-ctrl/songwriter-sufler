@@ -293,6 +293,7 @@ static partial class ChromeDemo {
         if(TextTools.HoverTag(action))return await HoverFromScript(action,b,token).ConfigureAwait(false);
         if(!Steps.TryGetValue(action,out var step))throw new IOException("Неизвестная метка.");
         if(pointOnly)step=step with{Click=false};
+        if(step.Click)RehearsalSight.RequireSelection(action,track);
         if(!pointOnly&&action=="@ГЛАВНАЯ"&&compactSource is { } previous&&previous.H==b.H){
             var now=await Inspect(()=>Current(b),token).ConfigureAwait(false);
             compactSource=null;
@@ -356,6 +357,7 @@ static partial class ChromeDemo {
                         if(Route(target.Page.Url)=="home"&&CompactScreens.Contains(Route(resultPage.Url))){compactSource=resultPage;compactViaHub=false;}
                         else if(!SamePage(resultPage,target.Page))compactSource=null;
                         token.ThrowIfCancellationRequested();
+                        RehearsalSight.Confirmed(action,track);
                         if(step.Result=="track")activeTrack=target;
                         else if(step.Result is "home" or "songs" or "formats" or "dismiss")activeTrack=null;
                         if(finish){

@@ -14,6 +14,23 @@ internal sealed class RehearsalSight:IDisposable {
     public int Points=>Volatile.Read(ref points);
     public int Clicks=>Volatile.Read(ref clicks);
     public static bool Active=>scope.Value!=null;
+    // A new run or a pause invalidates anonymous track menus. Chrome
+    // doesn't always expose the selected song's title in the dialog.
+    string song,format;
+    internal static bool NeedsSelection(string tag)=>tag is "@ПОДЕЛИТЬСЯ" or "@ЗАКРЫТЬ_МЕНЮ" or "@ПОДАРОК" or "@СТОРИС" or "@СТРАНИЦА_ПЕСНИ";
+    internal static void RequireSelection(string tag,string track){
+        if(scope.Value is not {} s||!NeedsSelection(tag))return;
+        var value=tag is "@ПОДЕЛИТЬСЯ" or "@ЗАКРЫТЬ_МЕНЮ"?s.song:s.format;
+        if(string.IsNullOrEmpty(value)||value!=track)
+            throw new IOException("Не могу подтвердить выбранную песню. Закрой меню в Chrome и начни с выбора трека.");
+    }
+    internal static void Confirmed(string tag,string track){
+        if(scope.Value is not {} s)return;
+        if(tag=="@ТРЕК"){s.song=track;s.format=null;}
+        else if(tag=="@ПОДЕЛИТЬСЯ"){s.format=s.song;s.song=null;}
+        else if(tag is "@ЗАКРЫТЬ_МЕНЮ" or "@ПОДАРОК" or "@СТОРИС" or "@СТРАНИЦА_ПЕСНИ" or "@ПЕСНИ" or "@ГЛАВНАЯ")
+            s.format=s.song=null;
+    }
     public static RehearsalSight Begin(int dwellMs)=>scope.Value=new RehearsalSight(dwellMs);
     RehearsalSight(int ms){
         previous=scope.Value;
@@ -145,6 +162,15 @@ internal sealed class RehearsalSight:IDisposable {
     internal static void Check(Action<bool,string> check){
         check(!Active,"speech starts without a rehearsal indicator");
         using(var s=Begin(800)){
+            Confirmed("@ТРЕК","one");
+            RequireSelection("@ПОДЕЛИТЬСЯ","one");
+            Confirmed("@ПОДЕЛИТЬСЯ","one");
+            RequireSelection("@СТОРИС","one");
+            bool refused=false;
+            using(var resumed=Begin(400)){
+                try{RequireSelection("@СТОРИС","one");}catch(IOException){refused=true;}
+            }
+            check(refused,"resuming after F8 cannot reuse a previous track selection");
             Before(-1700,51);
             using(var nested=Begin(500)){Before(600,400);}
             Before(-1701,50);

@@ -11,6 +11,15 @@ namespace Studio;
 static partial class ChromeDemo {
     static string testRoot;
     public static async Task<string> TestBrowserAsync(CancellationToken token){
+        // A cold Chrome profile may not expose the accessibility tree on
+        // first launch. Retry startup only, never a click or a failed test.
+        try{return await TestProfileAsync(token,false);}
+        catch(TimeoutException e)when(e.Message=="Chrome test window not found"){
+            File.AppendAllText("smoke.txt","Retrying Chrome startup with a fresh profile.\n");
+            return await TestProfileAsync(token,true);
+        }
+    }
+    static async Task<string> TestProfileAsync(CancellationToken token,bool tab){
         testRoot=Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,"fixtures"));
         var path=Path.Combine(testRoot,"home.html");
         if(!File.Exists(path))throw new FileNotFoundException("Missing browser fixtures");
@@ -19,7 +28,7 @@ static partial class ChromeDemo {
         var profile=Directory.CreateTempSubdirectory("SuflerTest-");
         var start=new ProcessStartInfo(exe){UseShellExecute=false};
         foreach(var a in new[]{"--user-data-dir="+profile.FullName,"--no-first-run","--no-default-browser-check","--disable-background-networking",
-            "--disable-sync","--disable-component-update","--force-renderer-accessibility","--disable-webgl","--start-maximized","--app="+new Uri(path).AbsoluteUri})
+            "--disable-sync","--disable-component-update","--force-renderer-accessibility","--disable-webgl","--start-maximized",(tab?"":"--app=")+new Uri(path).AbsoluteUri})
             start.ArgumentList.Add(a);
         using var process=Process.Start(start)??throw new IOException("Cannot launch Chrome");
         void Log(string line)=>File.AppendAllText("smoke.txt",line+Environment.NewLine);
@@ -27,7 +36,7 @@ static partial class ChromeDemo {
         try{
             using var pointer=MiniSkydive.Prepare();
             var watch=Stopwatch.StartNew();
-            while(b==null&&watch.ElapsedMilliseconds<12000&&!process.HasExited){
+            while(b==null&&watch.ElapsedMilliseconds<30000&&!process.HasExited){
                 await Task.Delay(260,token).ConfigureAwait(false);
                 try{
                     b=await Inspect(()=>{
@@ -36,7 +45,10 @@ static partial class ChromeDemo {
                     },token).ConfigureAwait(false);
                 }catch(ElementNotAvailableException){}
             }
-            if(b==null)throw new IOException("Chrome test window not found");
+            if(b==null){
+                Log($"Chrome startup timed out, elapsed={watch.ElapsedMilliseconds} ms, exited={process.HasExited}, windows={Windows(0,process.Id).Count}");
+                throw new TimeoutException("Chrome test window not found");
+            }
             await Task.Delay(600,token);
             var scan=await ScanBoundAsync(b,token);
             Log("Chrome control map: "+scan.Count);

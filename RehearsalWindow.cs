@@ -202,7 +202,9 @@ sealed partial class AppWindow {
                     stopped=attempting;
                     if(attempting)queue.Problem(issue);
                     log.AppendText("Пауза    ·    "+issue+"\r\n");log.ScrollToEnd();
-                    if(attempting)issue+=" Проверь Chrome. Если клик уже прошёл, пропусти шаг.";
+                    if(RehearsalSight.NeedsSelection(queue.Current.Action)){
+                        issue+=" Закрой меню в Chrome и запусти с выбора трека. Для этого выбери реплику в окне чтения.";
+                    }else if(attempting)issue+=" Проверь Chrome. Если клик уже прошёл, пропусти шаг.";
                 }
                 info.Text=issue;
             }finally{
