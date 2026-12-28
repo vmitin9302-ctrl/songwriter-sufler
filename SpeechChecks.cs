@@ -67,6 +67,7 @@ static class SpeechChecks {
         var amount=MatchRu.Words("Бонус 22%");
         check(split.Align(amount,0,"бонус двадцать два",true,false)==1&&
               split.Align(amount,1,"процента",true,false)==2,"pause before unit");
+        CheckLive(check);
         string[] tokens=MatchRu.Words(greeting);
         bool strict=true;
         for(int i=0;i<tokens.Length;i++){
@@ -90,5 +91,60 @@ static class SpeechChecks {
                   MatchRu.Align(new[]{word},0,original)==0,"refresh personal pronunciation");
         }finally{MatchRu.Configure("");}
         check(MatchRu.Say("GPT")=="джи пи ти","reset personal pronunciation");
+    }
+    static void CheckLive(Action<bool,string> check){
+        void Read(string label,string script,int expected,params string[] utterances){
+            var t=MatchRu.Words(script);
+            var engine=new MatchRu.Stream();
+            int at=0;
+            foreach(string raw in utterances){
+                int preview=engine.Align(t,at,raw,false,false);
+                if(preview<at||preview>t.Length)throw new Exception("invalid preview");
+                at=engine.Align(t,at,raw,true,false);
+            }
+            check(at==(expected<0?t.Length:expected),label+" at "+at);
+        }
+        const string example="Давайте вместе посмотрим как работает новая студия";
+        Read("short paraphrase",example,-1,"давайте мы с вами посмотрим как работает новая студия");
+        Read("return over a pause",example,-1,"давайте","посмотрим","как работает новая студия");
+        Read("restart on a syllable",example,-1,"давайте вместе пос пос посмотрим как работает новая студия");
+        Read("long aside and replay",example,-1,"давайте вместе у меня здесь ещё есть отступление на минутку","давайте вместе посмотрим как работает новая студия");
+        Read("missing first word","Открою раздел с песнями",-1,"раздел с песнями");
+        Read("after three skipped words",example,-1,"давайте работает новая студия");
+        Read("skip a modifier before the final word","Давайте проверим наш микрофон",-1,"давайте проверим микрофон");
+        Read("keep a missing negative","Я сегодня не согласен",2,"я сегодня согласен");
+        Read("play in Russian","Нажимаю Play",-1,"нажимаю плэй");
+        Read("a single future word cannot pull text",example,0,"работает");
+        Read("no unique return","Начнём сегодня мы открываем студию потом мы открываем студию звука",1,"начнём мы открываем студию");
+        Read("late unrelated pair",example,0,"новая студия");
+        Read("weak words alone","Сейчас у нас будет новый выпуск",0,"у нас");
+        Read("no advance in silence",example,1,"давайте","[unk]","","эм");
+        Read("no jump to repeated words","Очень очень хорошо",1,"очень хорошо");
+        var stream=new MatchRu.Stream();
+        var text=MatchRu.Words(example);
+        check(stream.Align(text,0,"давайте посмотрим как работает",false,false)==5&&
+            stream.Align(text,0,"давайте вместе",true,false)==2,"discard a revised speculative recovery");
+        stream.Reset();
+        stream.Align(text,0,"вместе",true,false);
+        stream.Reset();
+        check(stream.Align(text,0,"посмотрим",true,false)==0,"reset cannot bridge two takes");
+        const string cmd="открою раздел с песнями";
+        var command=MatchRu.Words(cmd);
+        foreach(var stop in new[]{"не","нет","отмена","стоп","стой","остановись","погоди","пауза","отбой","минутку","[unk]"}){
+            stream.Reset();
+            int first=stream.Align(command,0,"открою раздел",true,true);
+            int cancel=stream.Align(command,first,stop,true,true);
+            int tail=stream.Align(command,cancel,"с песнями",true,true);
+            check(first==2&&cancel==0&&tail==0&&stream.Align(command,tail,cmd,true,true)==4,
+                "cancel across final hypotheses: "+stop);
+        }
+        var mixed=MatchRu.Words("Сегодня быстро проверим микрофон "+cmd);
+        int Run(string phrase)=>new MatchRu.Stream().Align(mixed,0,phrase,true,true,4);
+        check(Run("сегодня проверим микрофон "+cmd)==mixed.Length,"free prologue then a complete action");
+        check(Run("сегодня быстро проверим "+cmd)==mixed.Length,"return on a verified command start");
+        check(Run("сегодня быстро проверим не проверим "+cmd)<mixed.Length,"replay cannot hide negation at a boundary");
+        check(Run("сегодня быстро проверим микрофон раздел с песнями")<mixed.Length,"command start cannot be inferred");
+        check(Run("сегодня быстро проверим микрофон открою с песнями")<mixed.Length,"command interior cannot be inferred");
+        check(Run("сегодня быстро проверим микрофон открою открою раздел с песнями")==mixed.Length,"stammer without dropping a command word");
     }
 }

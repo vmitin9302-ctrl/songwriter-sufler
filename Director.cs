@@ -259,6 +259,14 @@ sealed partial class AppWindow {
             if(i==0){
                 ApplySpeech(phrase+" ой нет",true);
                 check(!EndOfCommand(true)&&move==null,"rescinded command stays on the same line");
+                Jump(i,3);BeginWindow(pending);
+                ApplySpeech("песнями",true);
+                check(!EndOfCommand(true)&&confirmed==0,"manual word click cannot arm action suffix");
+                ApplySpeech("открою раздел",true);
+                check(confirmed==2,"pause inside an armed line");
+                ApplySpeech("стоп",true);
+                ApplySpeech("с песнями",true);
+                check(!EndOfCommand(true)&&confirmed==0&&project.Word==0,"cancel clears command progress and saved word");
                 Jump(i);BeginWindow(0);
             }
             ApplySpeech(phrase,true);
@@ -266,6 +274,16 @@ sealed partial class AppWindow {
         }
         Jump(3);check(move==null&&cues[line].Screen,"manual navigation never clicks");
         Panic();check(plan==null&&move==null,"emergency disarms");
+        Read(new Project{Script="Сегодня я коротко расскажу про новую студию.\nОткрою раздел с песнями.\n@ПЕСНИ",Title="Пересказ"});
+        plan=new ShowPlan(new MiniSkydive.Display(1,"2",-1920,0,1920,1080,false),new ChromeDemo.Binding(1,0,0),"Трек","");
+        BeginWindow(0);
+        ApplySpeech("сегодня расскажу про новую студию",true);
+        check(line==1&&confirmed==ends[0]&&!EndOfCommand(true),"return to the text just before a marked cue");
+        ApplySpeech("раздел с песнями",true);
+        check(!EndOfCommand(true),"no inferred first word inside an armed line");
+        ApplySpeech("открою открою раздел с песнями",true);
+        check(EndOfCommand(true),"complete command after hesitation");
+        Panic();
         check(MiniSkydive.Installed&&File.Exists(Path.Combine(AppContext.BaseDirectory,"SiteMap.tsv")),"installed pointer and website directory");
     }
 }

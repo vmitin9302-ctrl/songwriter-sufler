@@ -61,8 +61,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          tag="v4.2.1-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}"
-          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest --title "Суфлёр 4.2.1 для Windows x64 • $tag" --notes "Обновление стабильности. Суфлёр лучше учитывает паузы внутри слов и отмену в той же фразе, быстрее находит маршруты в больших картах и повторно проверяет вкладку перед нажатием. Исправлено сохранение черновиков и резервных копий. Закройте Суфлёр 4 и запустите Sufler-Setup.exe поверх текущей версии. Профиль сохраняется. Версия 3 остаётся отдельно. Установщик без цифровой подписи." dist/Sufler-Setup.exe dist/Sufler-Windows.zip dist/SHA256.txt dist/Start.txt
+          tag="v4.2.2-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}"
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest --title "Суфлёр 4.2.2 для Windows x64 • $tag" --notes "Чтение с запинками и небольшими отступлениями от сценария. Если пропустили или заменили слово, продолжайте говорить. Суфлёр находит место по нескольким следующим словам. Для управления Chrome произносите всю отмеченную реплику. F8 останавливает показ. Закройте Суфлёр 4 и запустите Sufler-Setup.exe поверх текущей версии. Профиль и проекты сохраняются, версия 3 остаётся отдельно. Установщик без цифровой подписи." dist/Sufler-Setup.exe dist/Sufler-Windows.zip dist/SHA256.txt dist/Start.txt
           mkdir verification
           gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern 'Sufler*' --dir verification
           (cd verification && sha256sum -c ../dist/SHA256.txt)

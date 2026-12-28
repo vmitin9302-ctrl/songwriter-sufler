@@ -13,7 +13,7 @@ public static class MatchRu {
         ["скачанного"]="скачан ного",["куар"]="ку ар",["флудилки"]="флуд ил ки",["нейросетей"]="нейро сетей",["релизам"]="релиз ам",
         ["визуализатор"]="визу али за тор",["фотошаблоны"]="фото шаблоны",
         ["вк"]="вэ ка",["wav"]="вейв",["pdf"]="пи ди эф",["api"]="эй пи ай",
-        ["live"]="лайв",["vst"]="ви эс ти",["fps"]="эф пи эс",["чатgpt"]="чат джи пи ти"
+        ["play"]="плей",["live"]="лайв",["vst"]="ви эс ти",["fps"]="эф пи эс",["чатgpt"]="чат джи пи ти"
     };
     // A recognizer may be building grammar on a worker thread when the dictionary changes.
     // Replace both the dictionary and its cache together. Releasing a script releases its keys.
@@ -86,6 +86,7 @@ public static class MatchRu {
             if(s.EndsWith("те ре")){yield return "сон рай тери";yield return "сонг рай тери";}
         }
         if(s=="телеграм")yield return "телеграмм";
+        if(s=="плей")yield return "плэй";
         if(s=="эм пэ три")yield return "эм пи три";
         if(s=="ютуб")yield return "ютюб";
         if(s=="кью ар"||s.StartsWith("кью ар "))yield return s.Replace("кью ар","ку ар");
@@ -143,8 +144,8 @@ public static class MatchRu {
     static bool Repair(string s)=>s is "ой" or "точнее" or "вернее" or "повторю" or "ошибся" or "простите" or "извините";
     static bool Filler(string s)=>s is "[unk]" or "э" or "ээ" or "эээ" or "эм" or "мм" or "ммм" or "хм" or "ну";
     // Consume a repeated end of the previous phrase without advancing the script.
-    static int Replay(Vocabulary dict,string[] t,int at,string[] heard,int p){
-        for(int i=Math.Max(0,at-52);i<at;i++){
+    static int Replay(Vocabulary dict,string[] t,int at,string[] heard,int p,int floor=0){
+        for(int i=Math.Max(floor,at-52);i<at;i++){
             int q=p,j=i;
             while(j<at&&q<heard.Length){
                 int n=Exact(dict.Get(t[j]),heard,q);
@@ -166,41 +167,214 @@ public static class MatchRu {
         }
         return 0;
     }
-    // The general reader tolerates digressions. A command may not be confirmed
+    // A command may not be confirmed
     // by a negated phrase or an abandoned take with other words after it.
     static bool Canceled(string s)=>s is "не" or "нет" or "стоп" or "подождите" or "подожди" or
-        "отмена" or "отменяю" or "отменить" or "сначала" or "ошибся" or "повторю";
+        "отмена" or "отменяю" or "отменить" or "стой" or "погоди" or "остановись" or "пауза" or "отбой" or "минутку" or "сначала" or "ошибся" or "повторю";
+    // Exact single-utterance matching is still used by microphone calibration.
+    // Live reading uses Stream below, with explicit boundaries for Chrome.
     public static int Align(string[] tokens,int committed,string raw)=>Align(tokens,committed,raw,false);
     public static int Align(string[] tokens,int committed,string raw,bool strictEnd)=>
         AlignCore(vocabulary,tokens,committed,Parts(Normalize(raw).Replace('ё','е')),strictEnd,out _);
 
-    // Vosk can emit two final results inside one display token ("сонг рай" /
-    // "тера"). Only a verified incomplete pronunciation may cross a boundary.
-    // Partial hypotheses are replaceable, never append them to earlier guesses.
+    // For live reading, align locally. Every jump ends on words the speaker
+    // actually said. A missing word by itself (or silence) is never evidence.
+    static bool Content(Word w){
+        var form=w.Speech[0];
+        return form.Length>=4&&form is not ("здесь" or "тоже" or "только" or "этот" or "этого" or "также" or "этом" or
+            "сейчас" or "давайте" or "просто" or "теперь" or "тогда" or "будет" or "очень" or "можно" or "потом" or "чтобы" or "когда" or "надо");
+    }
+    static bool Stutter(Word word,string piece){
+        if(piece.Length<2||piece.Length>7||piece=="[unk]")return false;
+        foreach(var form in word.Matches)
+            if(piece.Length<form[0].Length&&form[0].StartsWith(piece,StringComparison.Ordinal))return true;
+        return false;
+    }
+    static bool Hesitation(string piece)=>piece is "эм" or "мм" or "ммм" or "ээ" or "эээ" or "э" or "ну";
+    static bool Ambiguous(Vocabulary dict,string[] t,int cursor,int target,int count,int ceiling){
+        for(int k=Math.Max(0,cursor-10);k<=Math.Min(ceiling-count,cursor+10);k++){
+            if(k==target)continue;
+            int i=0;
+            while(i<count&&dict.Get(t[k+i]).Speech[0]==dict.Get(t[target+i]).Speech[0])i++;
+            if(i==count)return true;
+        }
+        return false;
+    }
+    // Return the start of the closest reliable sequence, not the furthest
+    // matching word. Repeated phrases require additional distinguishing words.
+    static int Anchor(Vocabulary dict,string[] t,int cursor,string[] h,int p,int boundary,bool final,bool guarded,bool cold=false){
+        for(int j=cursor+1;j<=Math.Min(cursor+9,boundary);j++){
+            bool command=j==boundary;
+            if(j>=t.Length)break;
+            if(command&&(!guarded||t.Length-j<2))break;
+            int gap=j-cursor, q=p, count=0, strong=0;
+            int need=gap<=2?2:gap<=5?3:4;
+            if(!final)need=Math.Max(need,3);
+            if(cold&&!command){
+                // Require more context when starting from unrelated speech.
+                if(gap>=3)need=Math.Max(need,4);
+                else if(p>0||gap>1)need=Math.Max(need,3);
+            }
+            if(command)need=Math.Max(2,Math.Min(need,t.Length-j));
+            int cap=command?t.Length:boundary;
+            for(int k=j;k<cap&&q<h.Length&&count<6;k++){
+                var w=dict.Get(t[k]);
+                int length=Exact(w,h,q);
+                if(length==0)break;
+                if(Content(w))strong++;
+                q+=length;count++;
+            }
+            if(count<need||strong==0&&count<5||gap>3&&strong<2)continue;
+            if(!command&&cold&&count<5){
+                // Reject a short familiar fragment in the middle of an
+                // otherwise unrelated sentence, especially across a long gap.
+                if(gap>3||gap>=2&&q<h.Length&&strong<3||
+                   p>0&&(strong<2||count<4&&!Filler(h[p-1])&&!Repair(h[p-1]))||
+                   q<h.Length&&count<=3&&p==0)continue;
+            }
+            if(count==2&&(dict.Get(t[j]).Speech[0]==dict.Get(t[j+1]).Speech[0]||strong<2&&gap>1))continue;
+            if(Ambiguous(dict,t,cursor,j,count,cap))return -1;
+            return j;
+        }
+        return -1;
+    }
+
+    // Vosk revises partial hypotheses. Only final results can seed the next
+    // utterance. Retain a short unresolved suffix to recognize a return to
+    // the script even if Vosk split the matching words across a pause.
     public sealed class Stream {
         Vocabulary source;
         string[] window;
-        int index;
+        int index,guard;
         string[] carry=[];
-        public void Reset(){source=null;window=null;index=0;carry=[];}
-        public int Align(string[] tokens,int committed,string raw,bool final,bool strictEnd){
+        bool compound;
+        public void Reset(){source=null;window=null;index=guard=0;carry=[];compound=false;}
+        public int Align(string[] tokens,int committed,string raw,bool final,bool strictEnd,int commandStart=0){
             var dict=vocabulary;
+            int limit=tokens.Length;
+            int boundary=strictEnd?Math.Clamp(commandStart,0,limit):limit;
+            int at=Math.Clamp(committed,0,limit);
+            if(window!=tokens||source!=dict||at!=index||guard!=boundary)Reset();
             var heard=Parts(Normalize(raw).Replace('ё','е'));
-            if(window!=tokens||source!=dict||committed!=index)Reset();
-            if(heard.Length==0)return committed;
+            if(heard.Length==0||at==limit)return at;
+            int p=0;
             if(carry.Length!=0){
-                var word=dict.Get(tokens[committed]);
                 string[] joined=[..carry,..heard];
-                if(Exact(word,joined,0)>0||Prefix(word,joined,0))heard=joined;
+                var next=dict.Get(tokens[at]);
+                if(compound?(Exact(next,joined,0)>0||Prefix(next,joined,0)):
+                    (Exact(next,heard,0)==0&&Anchor(dict,tokens,at,joined,0,boundary,final,false)>0))
+                    heard=joined;
             }
-            int at=AlignCore(dict,tokens,committed,heard,strictEnd,out int split);
+            int unresolved=0,split=-1;
+            while(p<heard.Length&&at<boundary){
+                var w=dict.Get(tokens[at]);
+                int n=Exact(w,heard,p);
+                if(n>0){
+                    // Repeating the last few words can begin with the same
+                    // word as the new sentence. Prefer a full replay when
+                    // the second word distinguishes it from the new sentence.
+                    if(p==0&&at>1&&p+n<heard.Length&&at+1<boundary&&Exact(dict.Get(tokens[at+1]),heard,p+n)==0){
+                        int replay=Replay(dict,tokens,at,heard,p);
+                        if(replay>n){p+=replay;continue;}
+                    }
+                    // A single expected word buried in an aside is weak
+                    // evidence. Wait for a neighbour or a clear restart.
+                    if(p>unresolved&&!Hesitation(heard[p-1])&&!Repair(heard[p-1])&&!Stutter(w,heard[p-1])){
+                        bool pair=p+n<heard.Length&&at+1<limit&&Exact(dict.Get(tokens[at+1]),heard,p+n)>0;
+                        if(!pair){p+=n;continue;}
+                    }
+                    at++;p+=n;unresolved=p;continue;
+                }
+                if(Prefix(w,heard,p)){split=p;break;}
+                n=Replay(dict,tokens,at,heard,p);
+                if(n>0){
+                    if(!Abort(heard,unresolved,p+n))unresolved=p+n;
+                    p+=n;continue;
+                }
+                // At the very end there may be no second anchor left.
+                // A clear run of two or more earlier matches is required.
+                if(!strictEnd&&final&&at==limit-2&&at>=committed+2&&p==unresolved&&
+                    !Canceled(w.Speech[0])&&!tokens[at].Any(char.IsDigit)){
+                    var last=dict.Get(tokens[^1]);
+                    if(Content(last)&&Exact(last,heard,p)==heard.Length-p&&
+                        !Ambiguous(dict,tokens,at,limit-1,1,limit)){
+                        at=limit;break;
+                    }
+                }
+                int target=Anchor(dict,tokens,at,heard,p,boundary,final,strictEnd,at==committed);
+                if(target>=0){
+                    // An inferred jump may reach the beginning of an action
+                    // cue, never its middle. The command parser owns every word.
+                    if(target==boundary){
+                        if(Abort(heard,unresolved,p))break;
+                        at=boundary;break;
+                    }
+                    at=target;unresolved=p;continue;
+                }
+                p++;
+            }
+            if(strictEnd&&at>=boundary&&p<heard.Length){
+                at=Command(dict,tokens,at,heard,p,boundary,final,out split);
+            }
             if(final){
                 Reset();
-                if(split>=0){
-                    window=tokens;source=dict;index=at;carry=heard[split..];
+                if(at<limit){
+                    if(split>=0){carry=heard[split..];compound=true;}
+                    else if(at<boundary&&unresolved<heard.Length){
+                        // A carry may only extend a fresh match, never act as
+                        // a new observation or authorize a command.
+                        int a=Math.Max(unresolved,heard.Length-5);
+                        for(;a<heard.Length;a++){
+                            int probe=Anchor(dict,tokens,at,heard,a,boundary,true,false);
+                            if(probe>0)continue;
+                            if(FirstCandidate(dict,tokens,at,heard,a,boundary)){carry=heard[a..];break;}
+                        }
+                    }
+                    if(carry.Length>0){window=tokens;source=dict;index=at;guard=boundary;}
                 }
             }
             return at;
+        }
+        static bool FirstCandidate(Vocabulary dict,string[] t,int at,string[] h,int p,int boundary){
+            for(int j=at+1;j<Math.Min(at+10,boundary);j++){
+                int q=p,k=j;
+                while(q<h.Length&&k<boundary){
+                    int n=Exact(dict.Get(t[k++]),h,q);
+                    if(n==0)break;
+                    q+=n;
+                }
+                if(q==h.Length)return true;
+            }
+            return false;
+        }
+        static int Command(Vocabulary dict,string[] t,int at,string[] h,int p,int boundary,bool final,out int split){
+            split=-1;
+            int start=at;
+            while(p<h.Length&&at<t.Length){
+                var w=dict.Get(t[at]);
+                int n=Exact(w,h,p);
+                if(n>0){at++;p+=n;continue;}
+                if(Prefix(w,h,p)){split=p;return at;}
+                if(Canceled(h[p]))return final?boundary:start;
+                if(Hesitation(h[p])||Stutter(w,h[p])||h[p] is "извините" or "простите" or "так"||
+                   at==boundary&&h[p] is "сейчас" or "я"){p++;continue;}
+                if(h[p]=="ой"&&p+1<h.Length&&(h[p+1]=="извините"||Replay(dict,t,at,h,p+1,boundary)>0)){p++;continue;}
+                // Limit restarts to the action cue. A repeated phrase may
+                // replay the command prefix, but cannot stand in for it.
+                n=Replay(dict,t,at,h,p,boundary);
+                if(n>0){p+=n;continue;}
+                n=Interrupted(w,h,p);
+                if(n>0&&!Abort(h,p,p+n)){p+=n;continue;}
+                // An isolated suffix of a name after a pause is not a new
+                // word. Never consume it without the verified first half.
+                if(p==0&&w.Matches.Any(f=>f.Length>h.Length&&f.AsSpan(f.Length-h.Length).SequenceEqual(h)))return start;
+                return final?boundary:start;
+            }
+            return p==h.Length?at:final?boundary:start;
+        }
+        static bool Abort(string[] h,int start,int end){
+            for(int i=start;i<end;i++)if(Canceled(h[i])||h[i]=="[unk]"||h[i]=="ой")return true;
+            return false;
         }
     }
     static bool Prefix(Word word,string[] heard,int p){

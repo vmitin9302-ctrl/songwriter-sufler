@@ -87,6 +87,13 @@ sealed class Voice : IDisposable {
         }
         if(spoken.Length>0)lines.Add(string.Join(" ",spoken,0,Math.Min(6,spoken.Length)));
         foreach(var variants in forms.Values)lines.AddRange(variants.Skip(1));
+        // Give hesitations and aborts their own paths in Vosk. Without these,
+        // "так, сейчас" can become "так, сначала" and a trailing "пауза"
+        // may be lost. Do not insert or remove any words from decoded text.
+        lines.AddRange(["ну вот","так сейчас","ой извините","э эм",
+            "стой остановись погоди","пауза минутку отбой","пока не с"]);
+        // Otherwise "стой" before the opening word may be decoded as "ой".
+        if(spoken.Length>0)lines.Add("стой "+spoken[0]);
         return JsonSerializer.Serialize(lines,GrammarJson);
     }
     public static Decoder Make(RussianModel model,string[] tokens)=>new(model,Grammar(tokens));
@@ -201,6 +208,10 @@ sealed class Voice : IDisposable {
         words[15]="добрый";words[16]="день";words[^1]="конец";
         var grammar=Grammar(words);
         check(grammar.Contains("стоп")&&grammar.Contains("отмена")&&grammar.Contains("нет не"),"cancellation words available in grammar");
+        check(grammar.Contains("так сейчас")&&grammar.Contains("ой извините"),"conversational starts and corrections");
+        check(grammar.Contains("стой")&&grammar.Contains("остановись")&&grammar.Contains("погоди")&&
+              grammar.Contains("пауза")&&grammar.Contains("минутку")&&grammar.Contains("отбой"),"spoken interruptions");
+        check(grammar.Contains("стой текст"),"abort before the first word");
         check(grammar.Contains("добрый день")&&grammar.Contains("конец"),"long grammar preserves boundaries and last word");
     }
     public void Dispose(){

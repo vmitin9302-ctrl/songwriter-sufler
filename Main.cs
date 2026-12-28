@@ -73,7 +73,7 @@ sealed partial class AppWindow:Window {
     void Note(string s)=>MessageBox.Show(this,s,"Суфлёр",MessageBoxButton.OK,MessageBoxImage.Information);
     bool Ask(string s)=>MessageBox.Show(this,s,"Суфлёр",MessageBoxButton.YesNo,MessageBoxImage.Question)==MessageBoxResult.Yes;
     AppWindow(Library data,bool test=false){
-        db=data;smoke=test;Title="Суфлёр   /   Сонграйтер     ·     4.2.1";Width=1220;Height=845;
+        db=data;smoke=test;Title="Суфлёр   /   Сонграйтер     ·     4.2.2";Width=1220;Height=845;
         MinWidth=850;MinHeight=570;Background=Ink;Foreground=Paper;FontFamily=StudioFont;UseLayoutRounding=true;
         WindowStartupLocation=WindowStartupLocation.CenterScreen;
         if(SystemParameters.WorkArea.Height<Height||SystemParameters.WorkArea.Width<Width)WindowState=WindowState.Maximized;
@@ -123,7 +123,7 @@ sealed partial class AppWindow:Window {
         if(project!=null)Save();
         project=null;editing=false;
         root=new DockPanel{Margin=new Thickness(30,22,30,19)};
-        var brand=Stack(T("СОНГРАЙТЕР   /   СУФЛЁР",18,Gold,true),T("СТУДИЯ     4.2.1",11,Muted,true));
+        var brand=Stack(T("СОНГРАЙТЕР   /   СУФЛЁР",18,Gold,true),T("СТУДИЯ     4.2.2",11,Muted,true));
         var top=new DockPanel{Margin=new Thickness(3,0,3,16)};
         Put(top,Row(B("＋ Новый проект",()=>Edit(null),true),B("Микрофон",()=>Settings(true)),B("Настройки",()=>Settings(false))),Dock.Right);
         Put(top,brand);Put(root,top);
@@ -367,10 +367,11 @@ sealed partial class AppWindow:Window {
     }
     readonly MatchRu.Stream aligner=new();
     void ApplySpeech(string raw,bool final){
-        if(string.IsNullOrWhiteSpace(raw)&&(!final||pending==confirmed))return;
+        if(string.IsNullOrWhiteSpace(raw)&&pending==confirmed)return;
         int previous=pending,wasConfirmed=confirmed;
         bool strictEnd=plan!=null&&limit>first&&cues[limit-1].Action!="";
-        pending=aligner.Align(tokens,confirmed,raw,final,strictEnd);
+        int commandStart=strictEnd&&ends.Length>1?ends[^2]:0;
+        pending=aligner.Align(tokens,confirmed,raw,final,strictEnd,commandStart);
         stable=final?pending:Math.Max(confirmed,Math.Min(pending,Math.Max(previous,pending-1)));
         if(!final&&pending>confirmed&&Array.BinarySearch(ends,pending)>=0)stable=Math.Min(stable,pending-1);
         if(final)confirmed=pending;
@@ -380,7 +381,10 @@ sealed partial class AppWindow:Window {
         relative=Math.Min(ends.Length-1,found<0?~found:found+1);
         basis=relative==0?0:ends[relative-1];
         if(line!=relative+first)Draw(relative+first,true);else PaintWords();
-        if(final&&confirmed>wasConfirmed){retries=0;Remember(line,Math.Clamp(confirmed-basis,0,words.Count-1));}
+        if(final&&confirmed!=wasConfirmed){
+            if(confirmed>wasConfirmed)retries=0;
+            Remember(line,Math.Clamp(confirmed-basis,0,words.Count-1));
+        }
         if(final&&confirmed==tokens.Length){
             if(voice!=null&&EndOfCommand(final)){RunStep(true);return;}
             if(voice!=null&&limit<cues.Count){
@@ -396,10 +400,12 @@ sealed partial class AppWindow:Window {
         }
         string heard=Transcript(raw);
         if(pending>=tokens.Length)feedback.Text="Проверяю окончание…";
+        else if(strictEnd&&pending>=commandStart&&final&&pending<=wasConfirmed)
+            feedback.Text="Chrome ждёт точную реплику. Читай с «"+tokens[pending]+"».";
         else if(raw.Replace("[unk]","").Trim().Length==0)
-            feedback.Text="Звук есть, слова не разобраны. Повтори с «"+tokens[pending]+"».";
+            feedback.Text="Продолжай читать в своём темпе.";
         else if(final&&pending==wasConfirmed)
-            feedback.Text="Распознано «"+heard+"». Жду «"+tokens[pending]+"». Можно нажать на нужное слово.";
+            feedback.Text="Распознано «"+heard+"». Продолжай читать, я найду место по следующим словам.";
         else feedback.Text="Распознано «"+heard+"»";
     }
     void RestoreConfirmed(){
@@ -638,6 +644,8 @@ sealed partial class AppWindow:Window {
         Check(screen.limit==4&&screen.ends.Length==4,"camera and voice continue up to silent screen step");
         screen.ApplySpeech("друзья всем",false);
         Check(screen.pending==2&&screen.stable>=1&&screen.line==0,"partial speech highlights without changing line");
+        screen.ApplySpeech("",false);
+        Check(screen.pending==0&&screen.stable==0&&screen.confirmed==0,"withdrawn partial restores the confirmed cursor");
         screen.ApplySpeech("друзья всем привет",true);
         Check(screen.line==1&&screen.confirmed==3&&screen.basis==3,"final greeting advances line");
         screen.ApplySpeech("",true);
@@ -651,6 +659,13 @@ sealed partial class AppWindow:Window {
         Check(p.At==2&&p.Word==0&&screen.line==2,"interruption rolls back speculative next line");
         screen.ApplySpeech("сначала я выбираю нужный микрофон затем произношу несколько слов и слушаю результат",true);
         Check(screen.complete&&screen.words.All(w=>w.Opacity==0),"end of voice passage hides spoken words");
+        screen.Jump(1);screen.BeginWindow(0);
+        screen.ApplySpeech("сегодня расскажу как я проверяю звук перед записью",false);
+        Check(p.At==1&&p.Word==0&&screen.confirmed==0&&screen.pending==8,"a speculative recovery is not saved");
+        screen.ApplySpeech("сегодня расскажу как я проверяю звук перед записью",true);
+        Check(p.At==2&&p.Word==0&&screen.line==2,"final paraphrase repositions reader at next cue");
+        screen.ApplySpeech("сначала я выбираю нужный микрофон несколько слов и слушаю результат",true);
+        Check(screen.complete&&screen.line==3&&screen.words.All(w=>w.Opacity==0),"omission recovery stops at a silent screen step");
         screen.Jump(4);Check(!screen.go.IsEnabled&&screen.cues[4].Screen,"manual screen actions do not capture speech");
         screen.Jump(1,2);screen.BeginWindow(2);
         screen.ApplySpeech("как я",true);
