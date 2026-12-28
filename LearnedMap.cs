@@ -6,11 +6,15 @@ using Seen=Studio.ChromeDemo.Seen;
 
 namespace Studio;
 
-// Explicitly invoked by the map UI only. The projects, backups and JSON export
+// Local to the map UI and route replay. Projects, backups and JSON export
 // have no reference to this file. ProtectedData ships in Microsoft.WindowsDesktop.App.
 internal sealed class LearnedMap(string folder) {
     const int MaxRows=25000,MaxBytes=20*1024*1024;
     readonly string file=Path.Combine(folder,"chrome-map.dat");
+    public static LearnedMap Current {get;}=new(Library.Folder);
+    readonly object gate=new();
+    sealed record Index(long Written,long Created,byte[] Cipher,Dictionary<string,Seen> Tags);
+    Index index;
     static readonly byte[] Purpose="Songwriter.Sufler.ChromeMap.1"u8.ToArray();
     static readonly Regex Route=new(@"\A/webapp(?:/[a-z][a-z0-9_-]{0,45}){0,4}/?\z",RegexOptions.CultureInvariant);
     static readonly Regex Identifier=new(@"\A[A-Za-z][A-Za-z0-9_-]{0,63}\z",RegexOptions.CultureInvariant);
@@ -47,37 +51,74 @@ internal sealed class LearnedMap(string folder) {
             string trail=ChromeDemo.ValidTrail(e.Trail)?e.Trail:null;
             if(trail==null&&rows.TryGetValue(key,out var old))trail=old.Trail;
             rows[key]=new Seen(e.Path,e.State,e.Kind,e.Label,id,false,e.Enabled){Trail=trail};
-            if(rows.Count>=MaxRows)break;
+            if(rows.Count>MaxRows)throw new IOException("Карта превышает 25 000 элементов. Предыдущий файл сохранён.");
         }
         return rows.Values.ToList();
     }
-    public List<Seen> Load(){
+    // Read the revision from the same handle as the data. Descriptions can use
+    // metadata, but before moving the mouse verify the actual ciphertext too.
+    FileStream Open(){
+        var stream=new FileStream(file,FileMode.Open,FileAccess.Read,FileShare.Read|FileShare.Delete);
+        if(stream.Length is >=1 and <=MaxBytes)return stream;
+        stream.Dispose();
+        throw new IOException("Файл карты пуст или слишком велик.");
+    }
+    static byte[] ReadBytes(FileStream stream){
+        var cipher=new byte[checked((int)stream.Length)];
+        stream.ReadExactly(cipher);
+        return cipher;
+    }
+    static List<Seen> Decode(byte[] cipher){
         try{
-            using var stream=new FileStream(file,FileMode.Open,FileAccess.Read,FileShare.Read|FileShare.Delete);
-            if(stream.Length is <1 or >MaxBytes)throw new InvalidDataException();
-            byte[] cipher=new byte[(int)stream.Length];
-            stream.ReadExactly(cipher);
             byte[] data=ProtectedData.Unprotect(cipher,Purpose,DataProtectionScope.CurrentUser);
             try{
                 var rows=JsonSerializer.Deserialize<List<Seen>>(data);
                 if(rows==null||rows.Count>MaxRows)throw new InvalidDataException();
                 return Filter(rows);
             }finally{CryptographicOperations.ZeroMemory(data);}
-        }catch(FileNotFoundException){return new();}
-        catch(DirectoryNotFoundException){return new();}
-        catch(Exception e)when(e is CryptographicException or JsonException or InvalidDataException){
+        }catch(Exception e)when(e is CryptographicException or JsonException or InvalidDataException){
             throw new IOException("Сохранённую карту не удалось открыть. Файл повреждён или зашифрован для другой учётной записи Windows.",e);
-        }catch(Exception e)when(e is IOException or UnauthorizedAccessException){
-            throw new IOException("Не удалось прочитать карту. Проверь доступ к папке Суфлёра.",e);
         }
     }
-    public void Save(IEnumerable<Seen> items){
+    public List<Seen> Load(){
+        try{
+            using var stream=Open();
+            return Decode(ReadBytes(stream));
+        }catch(Exception e)when(e is FileNotFoundException or DirectoryNotFoundException){return new();}
+        catch(UnauthorizedAccessException e){throw new IOException("Не удалось прочитать карту. Проверь доступ к папке Суфлёра.",e);}
+    }
+    public Seen Lookup(string tag,bool verify){
+        lock(gate){
+            try{
+                using var stream=Open();
+                long written=File.GetLastWriteTimeUtc(stream.SafeFileHandle).Ticks;
+                long created=File.GetCreationTimeUtc(stream.SafeFileHandle).Ticks;
+                bool same=index!=null&&index.Written==written&&index.Created==created&&index.Cipher.Length==stream.Length;
+                if(same&&!verify)return index.Tags.GetValueOrDefault(tag);
+                var cipher=ReadBytes(stream);
+                if(!same||!cipher.AsSpan().SequenceEqual(index.Cipher)){
+                    index=null;
+                    var tags=new Dictionary<string,Seen>(StringComparer.Ordinal);
+                    foreach(var row in Decode(cipher)){
+                        var key=ChromeDemo.TrailTag(row);
+                        if(key!=""&&!tags.TryAdd(key,row))tags[key]=null;
+                    }
+                    index=new(written,created,cipher,tags);
+                }
+                return index.Tags.GetValueOrDefault(tag);
+            }catch(Exception e)when(e is FileNotFoundException or DirectoryNotFoundException){index=null;return null;}
+            catch(UnauthorizedAccessException e){index=null;throw new IOException("Нет доступа к файлу карты.",e);}
+            catch(IOException){index=null;throw;}
+        }
+    }
+    public List<Seen> Save(IEnumerable<Seen> items,CancellationToken token=default){
         ArgumentNullException.ThrowIfNull(items);
         var rows=Filter(items);
-        if(rows.Count==0){Clear();return;}
+        if(rows.Count==0){lock(gate){token.ThrowIfCancellationRequested();Clear();}return rows;}
         byte[] data=JsonSerializer.SerializeToUtf8Bytes(rows);
         byte[] cipher;
         try{
+            if(data.Length>MaxBytes)throw new IOException("Карта слишком велика для сохранения.");
             cipher=ProtectedData.Protect(data,Purpose,DataProtectionScope.CurrentUser);
         }catch(CryptographicException e){
             throw new IOException("Windows не смогла зашифровать карту. Прежний файл остался без изменений.",e);
@@ -91,14 +132,16 @@ internal sealed class LearnedMap(string folder) {
             using(var stream=new FileStream(temp,FileMode.CreateNew,FileAccess.Write,FileShare.None)){
                 stream.Write(cipher);stream.Flush(true);
             }
-            File.Move(temp,file,true);
+            lock(gate){token.ThrowIfCancellationRequested();File.Move(temp,file,true);index=null;}
+            return rows;
         }catch(Exception e)when(e is IOException or UnauthorizedAccessException){
-            try{File.Delete(temp);}catch(Exception cleanup)when(cleanup is IOException or UnauthorizedAccessException){}
             throw new IOException("Не удалось сохранить карту. Проверь доступ к папке Суфлёра и свободное место на диске.",e);
+        }finally{
+            try{File.Delete(temp);}catch(Exception cleanup)when(cleanup is IOException or UnauthorizedAccessException){}
         }
     }
     public void Clear(){
-        try{File.Delete(file);}
+        try{lock(gate){index=null;File.Delete(file);}}
         catch(DirectoryNotFoundException){}
         catch(Exception e)when(e is IOException or UnauthorizedAccessException){
             throw new IOException("Не удалось удалить сохранённую карту. Проверь права на файл chrome-map.dat.",e);
@@ -119,6 +162,43 @@ internal sealed class LearnedMap(string folder) {
             var loaded=map.Load();
             check(loaded.Count==2&&loaded.Contains(songs with{Shown=false})&&loaded.Contains(menu with{Shown=false,Id=""}),
                 "current-user map round trip, validation, hidden controls and deduplication");
+            var entries=Enumerable.Range(0,1000).Select(i=>songs with{Label="Раздел "+i,Trail=""}).ToList();
+            map.Save(entries);
+            var tag=ChromeDemo.TrailTag(entries[^1]);
+            var clock=System.Diagnostics.Stopwatch.StartNew();
+            for(int n=0;n<30;n++)
+                if(map.Load().SingleOrDefault(e=>ChromeDemo.TrailTag(e)==tag)?.Label!=entries[^1].Label)
+                    throw new Exception("route scan");
+            long scan=clock.ElapsedMilliseconds;
+            clock.Restart();
+            var match=map.Lookup(tag,false);
+            var initial=map.index;
+            for(int n=1;n<30;n++)
+                if(map.Lookup(tag,false)!=match)throw new Exception("route index");
+            long indexed=clock.ElapsedMilliseconds;
+            check(match?.Label==entries[^1].Label&&map.Lookup(tag,true)==match&&ReferenceEquals(initial,map.index),
+                $"route index 1000 rows x 30 lookups, old {scan} ms, indexed {indexed} ms with first load");
+            var changed=songs with{Trail=""};
+            var changedTag=ChromeDemo.TrailTag(changed);
+            new LearnedMap(dir.FullName).Save([changed]);
+            check(map.Lookup(tag,false)==null&&map.Lookup(changedTag,true)?.Label==songs.Label,"external map replacement");
+            try{map.Save(entries,new CancellationToken(true));}catch(OperationCanceledException){}
+            check(map.Lookup(changedTag,true)!=null&&Directory.GetFiles(dir.FullName).Length==1,"cancelled save keeps the previous map");
+            map.Save(entries);
+            check(map.Lookup(changedTag,false)==null&&map.Lookup(tag,true)!=null,"save invalidates index");
+            var written=File.GetLastWriteTimeUtc(map.file);
+            var tampered=File.ReadAllBytes(map.file);
+            tampered[0]^=1;
+            File.WriteAllBytes(map.file,tampered);
+            File.SetLastWriteTimeUtc(map.file,written);
+            bool refused=false;
+            try{map.Lookup(tag,true);}catch(IOException){refused=true;}
+            check(refused&&map.index==null,"replay refuses changed ciphertext even with identical timestamp and size");
+            map.Save([changed]);
+            map.Lookup(changedTag,false);
+            map.Clear();
+            check(map.Lookup(changedTag,false)==null&&map.index==null,"clear removes route index");
+            map.Save([songs,menu]);
             var bytes=File.ReadAllBytes(map.file);
             check(bytes.AsSpan().IndexOf("navSongs"u8)<0&&Directory.GetFiles(dir.FullName).Length==1,
                 "no plain map labels, temporary file or backup");

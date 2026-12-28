@@ -37,6 +37,7 @@ public static class StorageChecks {
             check(store.SnapshotFolder==Path.Combine(store.Folder,"Backup-2.1"),"legacy profile has its own snapshot");
             CheckTags(check);
             CheckUpgrade(root,check);
+            CheckAutosaves(root,check);
             p.Word=3;store.Save(db);
             var copy=store.Load().Projects.Single();
             check(copy.At==1&&copy.Word==3&&Library.Import(JsonSerializer.Serialize(db)).Single().Word==3,"word offset in saved and exported projects");
@@ -84,6 +85,51 @@ public static class StorageChecks {
             foreach(string f in Directory.EnumerateFiles(root,"*",SearchOption.AllDirectories))File.SetAttributes(f,FileAttributes.Normal);
             Directory.Delete(root,true);
         }
+    }
+
+    static void CheckAutosaves(string root,Action<bool,string> check){
+        var store=new LibraryStore(Path.Combine(root,"autosaves"));
+        var library=store.Load();
+        var project=new Project{Title="Один",Script="Первый текст"};
+        library.Projects.Add(project);store.Save(library);
+        project.Script="Второй текст";store.Save(library);
+        var previous=File.ReadAllBytes(store.FilePath+".bak");
+        store.Save(library);
+        check(File.ReadAllBytes(store.FilePath+".bak").SequenceEqual(previous),
+            "closing without changes keeps the previous distinct project revision");
+
+        store.SaveQuick("Первая строка");store.SaveQuick("Вторая строка");
+        string quick=Path.Combine(store.Folder,"quick.json");
+        var first=File.ReadAllBytes(quick+".bak");
+        store.SaveQuick("Вторая строка");
+        check(File.ReadAllBytes(quick+".bak").SequenceEqual(first),
+            "identical quick text keeps its previous revision");
+
+        foreach(bool bom in new[]{false,true}){
+            store.SaveDraft(new Project{Script="Резерв"});
+            store.SaveDraft(new Project{Script="Живой черновик"});
+            byte[] broken=[..(bom?Encoding.UTF8.GetPreamble():Array.Empty<byte>()),
+                ..Encoding.UTF8.GetBytes("{\"Script\":\""),0xff,..Encoding.UTF8.GetBytes("\"}")];
+            File.WriteAllBytes(store.DraftPath,broken);
+            check(store.LoadDraft()?.Script=="Резерв"&&Directory.GetFiles(store.Folder,"unsaved.json.damaged-*")
+                .Any(p=>File.ReadAllBytes(p).SequenceEqual(broken)),"invalid UTF-8 in script recovers intact draft, BOM "+bom);
+        }
+        File.WriteAllText(quick,"{");
+        File.WriteAllText(quick+".bak","{}");
+        var empty=store.LoadQuick();
+        store.SaveQuick("Новая строка");
+        store.SaveQuick("");
+        var retained=Directory.GetFiles(store.Folder,"quick.json*.damaged-*").Select(s=>File.ReadAllText(s)).ToArray();
+        check(empty==""&&store.Notice.Contains("Быстрый старт")&&retained.Length==2&&retained.Contains("{")&&retained.Contains("{}"),
+            "invalid quick draft and backup survive subsequent autosave and clearing");
+        foreach(var enc in new Encoding[]{Encoding.Unicode,Encoding.BigEndianUnicode,Encoding.UTF32,new UTF32Encoding(true,true)}){
+            File.WriteAllText(quick,JsonSerializer.Serialize(new Project{Script="Текст 🎤"},Library.Json),enc);
+            check(store.LoadQuick()=="Текст 🎤","legacy BOM detection "+enc.WebName);
+        }
+        project.Script=new string('я',10000)+"А";store.Save(library);
+        project.Script=new string('я',10000)+"Б";store.Save(library);
+        check(store.Load().Projects.Single().Script==project.Script,
+            "changed suffix saved after identical leading chunks");
     }
 
     static void CheckTags(Action<bool,string> check){

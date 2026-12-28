@@ -73,15 +73,21 @@ static partial class ChromeDemo {
         var p=Capability(item);
         return p!=null&&p.Group==group&&(p.Key==key||closing&&p.Group=="toggle"&&item.Id is "moreChip" or "genreAllToggle"&&key.Split('|')[1]==item.Id);
     }
+    static bool ActiveTab(List<Seen> rows,string group,string expected){
+        var active=rows.Select(Capability).Where(p=>p is {Open:true}&&p.Group==group).Take(2).ToArray();
+        return active.Length==1&&active[0].Key==expected;
+    }
     // Resolve twice using independent snapshots. A DOM replacement, duplicate
     // caption, different Chrome window, changed URL or moved cursor cancels input.
-    static async Task<bool> ClickPanel(Binding b,string path,string key,string group,bool closing,CancellationToken token){
+    static async Task<bool> ClickPanel(Binding b,string path,string key,string group,bool closing,CancellationToken token,string expectedTab=null){
         if(!await Busy.WaitAsync(0,token).ConfigureAwait(false))throw new IOException("Указатель занят.");
         try{
             (Target target,Panel panel) Locate(bool scroll){
                 var page=MustStay(b,path);
                 var rows=Scan(page,token);
                 GuardDialogs(rows);
+                if(expectedTab!=null&&!ActiveTab(rows,group,expectedTab))
+                    throw new IOException("Активная вкладка сменилась во время обхода.");
                 var row=FindPanel(rows,key,closing);
                 if(!SameEdge(row,key,group,closing))return (null,null);
                 var t=FindSeen(page,row,b.Monitor,scroll,token);

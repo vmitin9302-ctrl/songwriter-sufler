@@ -120,15 +120,31 @@ internal sealed class LibraryStore {
     }
     static void Write<T>(string path,T data) where T:class {
         ArgumentNullException.ThrowIfNull(data);
-        Atomic(path,JsonSerializer.SerializeToUtf8Bytes(data,Library.Json));
+        var bytes=JsonSerializer.SerializeToUtf8Bytes(data,Library.Json);
+        // Closing the reader and the window can both flush the same revision.
+        // Replacing it twice would destroy the last distinct .bak file.
+        if(File.Exists(path)){
+            using var current=File.OpenRead(path);
+            if(current.Length==bytes.Length){
+                Span<byte> chunk=stackalloc byte[4096];
+                int offset=0;
+                while(offset<bytes.Length){
+                    int n=current.Read(chunk[..Math.Min(chunk.Length,bytes.Length-offset)]);
+                    if(n==0||!chunk[..n].SequenceEqual(bytes.AsSpan(offset,n)))break;
+                    offset+=n;
+                }
+                if(offset==bytes.Length)return;
+            }
+        }
+        Atomic(path,bytes);
     }
     public void Save(Library data)=>Write(FilePath,data);
     public void SaveDraft(Project draft)=>Write(DraftPath,draft);
     string QuickPath=>Path.Combine(Folder,"quick.json");
-    public string LoadQuick()=>Read<Project>(QuickPath,"Быстрый старт")?.Script??"";
+    public string LoadQuick()=>ReadDraft(QuickPath,"Быстрый старт")?.Script??"";
     public void SaveQuick(string text){
         if(text.Length==0){File.Delete(QuickPath+".bak");File.Delete(QuickPath);}
-        else Write(QuickPath,new Project{Script=text});
+        else if(text!=LoadQuick())Write(QuickPath,new Project{Script=text});
     }
     public void ClearDraft(){
         File.Delete(DraftPath+".bak");
@@ -142,11 +158,25 @@ internal sealed class LibraryStore {
         p.Word=Math.Max(0,p.Word);
         return true;
     }
+    // Keep the original BOM-based formats. UTF-32 LE begins with the same
+    // two bytes as UTF-16 LE, so inspect the longer preambles first.
+    static readonly Encoding[] LegacyUnicode={
+        new UTF32Encoding(false,true,true),new UTF32Encoding(true,true,true),
+        new UnicodeEncoding(false,true,true),new UnicodeEncoding(true,true,true)
+    };
+    static T Decode<T>(ReadOnlySpan<byte> bytes){
+        foreach(var enc in LegacyUnicode)
+            if(bytes.StartsWith(enc.Preamble))
+                return JsonSerializer.Deserialize<T>(enc.GetString(bytes[enc.Preamble.Length..]),Library.Json);
+        if(bytes.StartsWith(Encoding.UTF8.Preamble))bytes=bytes[Encoding.UTF8.Preamble.Length..];
+        // Invalid data must trigger backup recovery, even in an ignored property.
+        if(!System.Text.Unicode.Utf8.IsValid(bytes))throw new JsonException();
+        return JsonSerializer.Deserialize<T>(bytes,Library.Json);
+    }
     static T TryRead<T>(string path) where T:class {
         if(!File.Exists(path))return null;
         try{
-            // ReadAllText handles the UTF-8 BOM written by 2.1.
-            var data=JsonSerializer.Deserialize<T>(File.ReadAllText(path),Library.Json);
+            var data=Decode<T>(File.ReadAllBytes(path));
             if(data is Project p&&!Valid(p))return null;
             if(data is Library db){
                 if(db.Projects==null||!db.Projects.All(Valid))return null;
@@ -156,6 +186,7 @@ internal sealed class LibraryStore {
             }
             return data;
         }catch(JsonException){return null;}
+        catch(DecoderFallbackException){return null;}
     }
     T Read<T>(string path,string label) where T:class {
         var current=TryRead<T>(path);
@@ -167,13 +198,14 @@ internal sealed class LibraryStore {
         }
         return backup;
     }
-    public Project LoadDraft(){
-        var draft=Read<Project>(DraftPath,"Черновик");
-        if(draft==null&&Exists(DraftPath)){
+    public Project LoadDraft()=>ReadDraft(DraftPath,"Черновик");
+    Project ReadDraft(string path,string label){
+        var draft=Read<Project>(path,label);
+        if(draft==null&&Exists(path)){
             // Do not overwrite damaged drafts on the next autosave.
-            foreach(string f in new[]{DraftPath,DraftPath+".bak"})
+            foreach(string f in new[]{path,path+".bak"})
                 if(File.Exists(f))File.Move(f,f+".damaged-"+Guid.NewGuid());
-            Report("Не удалось прочитать черновик. Исходные файлы сохранены в "+Folder);
+            Report("Не удалось прочитать «"+label+"». Исходные файлы сохранены в "+Folder);
         }
         return draft;
     }

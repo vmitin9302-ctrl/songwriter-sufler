@@ -63,6 +63,17 @@ static partial class ChromeDemo {
                 if(reports.Count!=0)throw new IOException("Canceled walk reported progress.");
             }
             await Inspect(()=>MustStay(b,"/webapp/"),token);
+            using(var stopAtHome=CancellationTokenSource.CreateLinkedTokenSource(token)){
+                try{
+                    await Explore(b,"",stops,d=>{if(d.Controls!=null)stopAtHome.Cancel();},stopAtHome.Token);
+                    throw new IOException("Walk ignored cancellation after the first snapshot.");
+                }catch(OperationCanceledException) when(stopAtHome.IsCancellationRequested){token.ThrowIfCancellationRequested();}
+                if(await Inspect(()=>ToolsExpanded(MustStay(b,"/webapp/")),token))
+                    throw new IOException("A canceled walk opened the tool grid.");
+            }
+            // Start with the user's grid already expanded. The stored route
+            // must still work from a fresh home page with the grid collapsed.
+            await RunAsync("@ВСЕ_ФУНКЦИИ","",b,token);
             var result=await Explore(b,"",stops,d=>{
                 reports.Add(d);
                 Log($"WALK {d.Index}/{d.Total} {d.Title} {d.Status}");
@@ -75,6 +86,10 @@ static partial class ChromeDemo {
                 reports.Any(d=>d.Index>d.Total||d.Total<1)||reports[^1].Index!=reports[^1].Total)
                 throw new IOException("Walk progress incomplete or out of order.");
             var rows=reports.Where(d=>d.Controls!=null).SelectMany(d=>d.Controls).ToList();
+            var vocal=rows.Where(e=>e.Path=="/webapp/"&&OnScreen(e,Steps["@УБРАТЬ_ВОКАЛ"].Match)).ToArray();
+            if(vocal.Length!=1||vocal[0].Trail!="@ВСЕ_ФУНКЦИИ"||
+                !rows.Any(e=>e.Path=="/webapp/split"&&e.Trail=="@ВСЕ_ФУНКЦИИ>@УБРАТЬ_ВОКАЛ"))
+                throw new IOException("An already expanded grid lost its reveal step.");
             if(!new[]{"/webapp/","/webapp/songs","/webapp/create","/webapp/split"}.All(p=>rows.Any(e=>e.Path==p))
                 ||!rows.Any(e=>e.Path=="/webapp/split"&&e.State==Steps["@УБРАТЬ_ВОКАЛ"].Label)
                 ||!rows.Any(e=>e.Path=="/webapp/songs"&&e.Label=="Создать инструментал"))
@@ -143,6 +158,9 @@ static partial class ChromeDemo {
         int details=states.FindIndex(s=>HasButton(s,"checkExample",label));
         if(tabs<1||hints<=tabs||details<=hints||!states[details].Any(e=>e.Id=="manualLink"&&e.Label=="Справка"&&e.Kind=="Ссылка"))
             throw new IOException("Missing nested tab or disclosure state on create page.");
+        if(states.Skip(1).Any(snapshot=>snapshot.Any(e=>e.Id=="sectionsButton"))||
+            states.Skip(tabs+1).Any(snapshot=>snapshot.Any(e=>e.Id=="hintsTab")))
+            throw new IOException("A nested menu incorrectly adopted its parent's controls.");
         var item=states[details].Single(e=>e.Id=="checkExample"&&MainRoute(e));
         var title=TrailTitle(item);
         var tag=TrailTag(item);
@@ -169,8 +187,15 @@ static partial class ChromeDemo {
                 throw new IOException("Saved map lost a nested control, its route or stable tag.");
         }finally{dir.Delete(true);}
         var menu=rows.First(r=>r.Label=="Создать инструментал"&&r.Trail!=null);
-        if(TrailTitle(menu)!="Главная → Песни → Создать"||!PublicTrail(menu))
+        if(TrailTitle(menu)!="Главная → Песни → Создать"||!PublicTrail(menu)||
+            menu.Id!=""||menu.State!="Создать"||menu.Trail!="@ПЕСНИ>D|createFab|Создать")
             throw new IOException("Unexpected path to the song menu.");
+        var shared=menu with{Trail=null,State=""};
+        var inside=shared with{State=TrackCaption};
+        var dialog=MapExposure([shared,inside],"@ПЕСНИ>@ТРЕК",TrackCaption,null,token,out _);
+        var duplicate=MapExposure([shared,shared],menu.Trail,menu.State,null,token,out _);
+        if(dialog.Count!=1||dialog[0].State!=TrackCaption||duplicate.Count!=2||duplicate.Any(e=>e.Trail!=null))
+            throw new IOException("Occluded or ambiguous controls must not receive routes.");
         await ReplayBoundAsync(b,menu,"",token);
         if(!await Inspect(()=>{
             var p=MustStay(b,"/webapp/songs");

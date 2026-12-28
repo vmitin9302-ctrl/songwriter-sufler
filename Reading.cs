@@ -101,7 +101,7 @@ sealed partial class AppWindow {
     }
     void Jump(int n,int pos=0){
         if(n<0||n>=cues.Count)return;
-        Stop();complete=false;basis=0;
+        Stop();aligner.Reset();complete=false;basis=0;
         pending=stable=confirmed=Math.Clamp(pos,0,Math.Max(0,MatchRu.Words(cues[n].Text).Length-1));
         Draw(n);go.Content="По голосу";
         Remember(n,pending);

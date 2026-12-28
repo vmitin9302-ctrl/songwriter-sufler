@@ -112,13 +112,13 @@ sealed partial class AppWindow {
         }catch(Exception e)when(e is IOException or UnauthorizedAccessException){
             warning="Справочник недоступен. Можно считать открытое окно Chrome.";
         }
-        var learned=new LearnedMap(Library.Folder);
+        var learned=LearnedMap.Current;
         var disk=new Dictionary<MapKey,Seen>();
         bool mapError=false;
         try{
             foreach(var row in learned.Load())MergeMap(disk,row);
             foreach(var (key,item) in disk)
-                if(!siteMemory.TryGetValue(key,out var current)||current.Trail==null)MergeMap(siteMemory,item);
+                if(item.Trail!=null||!siteMemory.ContainsKey(key))siteMemory[key]=item;
         }catch(IOException e){mapError=true;warning=e.Message;}
         string Section(Seen item)=>item.State!=""?item.State:
             pages.GetValueOrDefault(item.Path.TrimEnd('/'),item.Path);
@@ -273,7 +273,8 @@ sealed partial class AppWindow {
                     }
                     string state="Справочник";
                     if(mode!=2){
-                        state=disk.ContainsKey(key)?item.Trail!=null?"Есть путь":"Сохранено":"В памяти";
+                        state=disk.TryGetValue(key,out var stored)?
+                            stored.Trail!=null&&stored.Trail==item.Trail?"Есть путь":"Сохранено":"В памяти";
                         if(live.TryGetValue(key,out var latest))
                             state=mode==1&&multiplicity[key]>1?$"В окне · {multiplicity[key]}":!latest.Enabled?"Недоступно":latest.Shown?"На экране":"Вне экрана";
                     }
@@ -375,19 +376,20 @@ sealed partial class AppWindow {
             }
             catch(System.Runtime.InteropServices.ExternalException){Info("Буфер обмена занят. Попробуй ещё раз.",Gold);}
         }
-        void Persist(IEnumerable<Seen> items){
-            if(mapError)throw new IOException("Сначала проверь прежний файл карты.");
-            var union=new Dictionary<MapKey,Seen>(disk);
+        // Treat the published dictionary as immutable. A walk builds its next
+        // snapshot on a worker so filtering and DPAPI never block F8.
+        Dictionary<MapKey,Seen> Persist(Dictionary<MapKey,Seen> previous,IEnumerable<Seen> items,CancellationToken token=default){
+            var union=new Dictionary<MapKey,Seen>(previous);
             foreach(var item in items)MergeMap(union,item);
-            learned.Save(union.Values);
-            var saved=learned.Load();
-            disk.Clear();
-            foreach(var item in saved)MergeMap(disk,item);
-            Saved();
+            var saved=learned.Save(union.Values,token);
+            var result=new Dictionary<MapKey,Seen>(saved.Count);
+            foreach(var item in saved)MergeMap(result,item);
+            return result;
         }
         void SaveNow(){
             try{
-                Persist(siteMemory.Values);Refresh();
+                if(mapError)throw new IOException("Сначала проверь прежний файл карты.");
+                disk=Persist(disk,siteMemory.Values);Saved();Refresh();
                 Info($"Сохранено на этом ПК — {disk.Count}. Поля ввода и чувствительные подписи отфильтрованы.",Green);
             }catch(Exception e){Info(e.Message,Gold);}
         }
@@ -477,38 +479,37 @@ sealed partial class AppWindow {
                 Refresh(true);Info("F8 — остановить   ·   Подключаюсь к главной странице…",Green);
                 var visited=new Dictionary<MapKey,int>();
                 string last="Подключение";
+                var snapshot=disk;
                 void Show(ChromeDemo.Discovery d){
-                    void Apply(){
-                        if(closed||token.IsCancellationRequested)return;
+                    token.ThrowIfCancellationRequested();
+                    var updates=new List<Seen>();
+                    if(d.Controls is {Count:>0}){
+                        // Prefer the first fresh route, then the shortest one.
+                        foreach(var item in d.Controls){
+                            var key=MapId(item);
+                            int depth=MapDepth(item.Trail);
+                            if(visited.TryGetValue(key,out int prior)&&prior<=depth)continue;
+                            visited[key]=depth;
+                            updates.Add(item);
+                        }
+                        if(updates.Count>0)snapshot=Persist(snapshot,updates,token);
+                    }
+                    window.Dispatcher.Invoke(()=>{
+                        if(closed)return;
+                        if(updates.Count>0){
+                            disk=snapshot;RememberMap(updates);Saved();Refresh(true);
+                        }
+                        if(token.IsCancellationRequested)return;
                         last=d.Title;
                         progress.IsIndeterminate=d.Total<=0;
                         progress.Maximum=Math.Max(1,Math.Max(d.Total,d.Index));
                         progress.Value=Math.Max(0,d.Index);
-                        if(d.Controls is {Count:>0}){
-                            // Prefer the first fresh route over an old one. If
-                            // the same state is reached again, keep the shortest.
-                            var updates=new List<Seen>();
-                            foreach(var item in d.Controls){
-                                var key=MapId(item);
-                                int depth=MapDepth(item.Trail);
-                                if(visited.TryGetValue(key,out int prior)&&prior<=depth)continue;
-                                visited[key]=depth;
-                                updates.Add(item);
-                            }
-                            if(updates.Count>0){
-                                RememberMap(updates);
-                                Persist(updates);
-                                Refresh(true);
-                            }
-                        }
                         Info($"F8 — стоп   ·   Экран {d.Index} из {d.Total} известных   ·   {last}   ·   {d.Status}",Gold);
-                    }
-                    if(window.Dispatcher.CheckAccess())Apply();
-                    else window.Dispatcher.Invoke(Apply);
+                    },DispatcherPriority.Background);
                 }
                 try{
                     var binding=await ChromeDemo.ConnectAsync(chosen.Handle,true,token);
-                    var done=await ChromeDemo.ExploreAsync(binding,track,Show,token,includeStudio);
+                    var done=await Task.Run(()=>ChromeDemo.ExploreAsync(binding,track,Show,token,includeStudio),token);
                     token.ThrowIfCancellationRequested();
                     summary=done;
                 }catch(OperationCanceledException){throw;}

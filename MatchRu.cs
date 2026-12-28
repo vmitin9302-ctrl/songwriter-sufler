@@ -94,6 +94,9 @@ public static class MatchRu {
     static Word Prepare(string display,Dictionary<string,string> personal){
         string s=Thousands.Replace(Normalize(display),"");
         var parts=Parts(s);
+        // A hyphenated form is one display token too. Keep custom entries first.
+        if(parts.Length==2&&parts[0]=="сонг"&&s.IndexOfAny(['-','\u2010','\u2011'])>=0&&Names.ContainsKey("сонг"+parts[1])
+            &&!parts.Any(personal.ContainsKey))parts=["сонг"+parts[1]];
         if(parts.Length==0||parts.Contains("[unk]"))return new Word(new[]{"[unk]"},Array.Empty<string[]>());
         bool custom=parts.Any(personal.ContainsKey);
         string primary=string.Join(" ",parts.Select(p=>Pronounce(p,personal)));
@@ -163,15 +166,60 @@ public static class MatchRu {
         }
         return 0;
     }
-    public static int Align(string[] tokens,int committed,string raw){
-        var dict=vocabulary;
-        var heard=Parts(Normalize(raw).Replace('ё','е'));
-        int at=Math.Clamp(committed,0,tokens.Length),p=0;
+    // The general reader tolerates digressions. A command may not be confirmed
+    // by a negated phrase or an abandoned take with other words after it.
+    static bool Canceled(string s)=>s is "не" or "нет" or "стоп" or "подождите" or "подожди" or
+        "отмена" or "отменяю" or "отменить" or "сначала" or "ошибся" or "повторю";
+    public static int Align(string[] tokens,int committed,string raw)=>Align(tokens,committed,raw,false);
+    public static int Align(string[] tokens,int committed,string raw,bool strictEnd)=>
+        AlignCore(vocabulary,tokens,committed,Parts(Normalize(raw).Replace('ё','е')),strictEnd,out _);
+
+    // Vosk can emit two final results inside one display token ("сонг рай" /
+    // "тера"). Only a verified incomplete pronunciation may cross a boundary.
+    // Partial hypotheses are replaceable, never append them to earlier guesses.
+    public sealed class Stream {
+        Vocabulary source;
+        string[] window;
+        int index;
+        string[] carry=[];
+        public void Reset(){source=null;window=null;index=0;carry=[];}
+        public int Align(string[] tokens,int committed,string raw,bool final,bool strictEnd){
+            var dict=vocabulary;
+            var heard=Parts(Normalize(raw).Replace('ё','е'));
+            if(window!=tokens||source!=dict||committed!=index)Reset();
+            if(heard.Length==0)return committed;
+            if(carry.Length!=0){
+                var word=dict.Get(tokens[committed]);
+                string[] joined=[..carry,..heard];
+                if(Exact(word,joined,0)>0||Prefix(word,joined,0))heard=joined;
+            }
+            int at=AlignCore(dict,tokens,committed,heard,strictEnd,out int split);
+            if(final){
+                Reset();
+                if(split>=0){
+                    window=tokens;source=dict;index=at;carry=heard[split..];
+                }
+            }
+            return at;
+        }
+    }
+    static bool Prefix(Word word,string[] heard,int p){
+        int count=heard.Length-p;
+        if(count is <=0 or >64)return false;
+        foreach(var f in word.Matches)
+            if(f.Length>count&&heard.AsSpan(p).SequenceEqual(f.AsSpan(0,count)))return true;
+        return false;
+    }
+    static int AlignCore(Vocabulary dict,string[] tokens,int committed,string[] heard,bool strictEnd,out int split){
+        int start=Math.Clamp(committed,0,tokens.Length),at=start,p=0;
+        split=-1;
         while(p<heard.Length&&at<tokens.Length){
             var word=dict.Get(tokens[at]);
             int n=Exact(word,heard,p);
             // The only increment of the script cursor. Every required word must match.
             if(n>0){at++;p+=n;continue;}
+            if(Prefix(word,heard,p)){split=p;break;}
+            if(strictEnd&&Canceled(heard[p]))return start;
             if(Filler(heard[p])||Repair(heard[p])){p++;continue;}
             n=Interrupted(word,heard,p);
             if(n>0){p+=n;continue;}
@@ -181,6 +229,7 @@ public static class MatchRu {
             // expected words. Noise followed by a lone ending cannot complete the line.
             int resume=-1;
             for(int q=p+1;q<heard.Length&&q<=p+16;q++){
+                if(strictEnd&&Canceled(heard[q]))return start;
                 if(Repair(heard[q])){resume=q+1;break;}
                 n=Replay(dict,tokens,at,heard,q);
                 if(n>0){resume=q+n;break;}
@@ -192,6 +241,7 @@ public static class MatchRu {
             if(resume<0)break;
             p=resume;
         }
+        if(strictEnd&&at==tokens.Length&&p<heard.Length)return start;
         return at;
     }
 }

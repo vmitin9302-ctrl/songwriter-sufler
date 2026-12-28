@@ -256,6 +256,11 @@ sealed partial class AppWindow {
             string phrase=string.Join(' ',tokens.Select(MatchRu.Say));
             ApplySpeech(phrase,false);
             check(!EndOfCommand(false)&&confirmed==0&&move==null,"partial cannot fire command "+i);
+            if(i==0){
+                ApplySpeech(phrase+" ой нет",true);
+                check(!EndOfCommand(true)&&move==null,"rescinded command stays on the same line");
+                Jump(i);BeginWindow(0);
+            }
             ApplySpeech(phrase,true);
             check(EndOfCommand(true)&&move==null,"complete match at boundary "+i);
         }

@@ -67,7 +67,7 @@ static partial class ChromeDemo {
                 var page=MustStay(b,path);
                 var t=Find(page,rule,"",b.Monitor,false,token);
                 if(t==null||!SamePage(page,target.Page)||!Same(t.Item,target.Item)||target.Name!=t.Name||
-                    !t.Item.Current.IsEnabled||!AtPoint(t,true))throw new IOException("Элемент изменился. Останавливаю изучение.");
+                    !t.Item.Current.IsEnabled||!AtPoint(t,true)||!ReadCurrent(page))throw new IOException("Элемент изменился. Останавливаю изучение.");
                 Click(t,token);return true;
             },token).ConfigureAwait(false);
             if(destination==""){await Task.Delay(240,token).ConfigureAwait(false);return;}
@@ -91,6 +91,30 @@ static partial class ChromeDemo {
         Explore(b,song,WalkStops(),update,token,true,studio);
 
     sealed record WorkItem(string Trail,string Destination,string Title);
+    readonly record struct WalkKey(string Kind,string Id,string Label,string State);
+    static WalkKey Identity(Seen row)=>new(row.Kind,row.Id,row.Label,row.State);
+    static HashSet<WalkKey> Baseline(List<Seen> rows)=>rows.Where(e=>e.Enabled).Select(Identity).ToHashSet();
+    // A nested snapshot includes the ancestor page too. Never issue another
+    // route for an unchanged control, or a route to the page behind a dialog.
+    static List<Seen> MapExposure(List<Seen> rows,string trail,string context,HashSet<WalkKey> parent,
+        CancellationToken token,out Dictionary<WalkKey,int> counts){
+        counts=new(rows.Count);
+        foreach(var e in rows){
+            token.ThrowIfCancellationRequested();
+            var key=Identity(e);
+            counts[key]=counts.GetValueOrDefault(key)+1;
+        }
+        var mapped=new List<Seen>();
+        bool modal=HasModal(rows);
+        foreach(var e in rows){
+            token.ThrowIfCancellationRequested();
+            var key=Identity(e);
+            if(parent?.Contains(key)==true||modal&&e.State=="")continue;
+            bool unique=counts[key]==1&&!e.Label.EndsWith('…')&&e.Enabled;
+            mapped.Add(e with{State=e.State!=""?e.State:context,Trail=unique?trail:null});
+        }
+        return mapped;
+    }
     static async Task<WalkSummary> Explore(Binding b,string song,List<Visit> stops,Action<Discovery> update,CancellationToken token,bool full=false,bool studio=false){
         int pos=0,opened=0,expected=1;
         var missed=new List<string>();
@@ -102,6 +126,7 @@ static partial class ChromeDemo {
         void Progress(string status,List<Seen> controls=null){
             token.ThrowIfCancellationRequested();
             update(new Discovery(Math.Max(1,pos),Math.Max(1,expected),title,status,controls));
+            token.ThrowIfCancellationRequested();
         }
         void Skip(string label){
             title=label;missed.Add(label);pos++;expected++;
@@ -135,34 +160,24 @@ static partial class ChromeDemo {
                 }
             }
         }
-        static string Identity(Seen row)=>string.Join("\t",row.Kind,row.Id,row.Label,row.State);
-        async Task Examine(string path,string trail,List<Seen> rows,string caption,bool extra,string context="",HashSet<string> parent=null,int depth=0){
+        async Task Examine(string path,string trail,List<Seen> rows,string caption,bool extra,string context="",HashSet<WalkKey> parent=null,int depth=0){
             token.ThrowIfCancellationRequested();
             GuardDialogs(rows,trail.EndsWith("@ТРЕК",StringComparison.Ordinal),trail.EndsWith("@ПОДЕЛИТЬСЯ",StringComparison.Ordinal));
-            string fingerprint=Signature(rows);
-            // Screen state, including selected tabs, matters even when the URL is unchanged.
-            if(!states.Add((path,context+"\n"+fingerprint))){if(!extra)expected--;return;}
+            // Use the actual route, not a possibly truncated display caption.
+            // Keep only short keys instead of retaining one entire snapshot per state.
+            if(!states.Add((path,trail))){if(!extra)expected--;return;}
             title=caption;pos++;if(extra)expected++;
             if(rows.Count==0){missed.Add(caption);Progress("Нет доступных элементов");return;}
             opened++;
-            var counts=rows.GroupBy(Identity).ToDictionary(g=>g.Key,g=>g.Count());
-            bool modal=HasModal(rows);
-            var mapped=rows.Select(e=>{
-                bool shared=parent?.Contains(Identity(e))==true;
-                string state=e.State!=""?e.State:shared?"":context;
-                // Keep visible duplicates in reports, but do not assign a
-                // route which would land on an ambiguous or occluded control.
-                bool unique=counts[Identity(e)]==1&&!e.Label.EndsWith('…')&&e.Enabled;
-                if(modal&&e.State=="")unique=false;
-                return e with{State=state,Trail=unique?trail:null};
-            }).ToList();
+            var mapped=MapExposure(rows,trail,context,parent,token,out var counts);
             Progress("Найдено элементов — "+rows.Count,mapped);
             if(depth>=24||Parts(trail).Length>=30){missed.Add(caption+" · очень глубокая вложенность");return;}
             DiscoverLinks(path,rows,trail);
             if(HasModal(rows)||EditorUrl(new Uri("https://easysong.ru"+path))||trail.Contains("@СТУДИЯ_ВОКАЛ"))return;
-            var baseline=rows.Select(Identity).ToHashSet();
+            var baseline=Baseline(rows);
             var controls=rows.Where(r=>parent?.Contains(Identity(r))!=true&&Capability(r) is {Open:false,Destination:""}&&
                 counts[Identity(r)]==1).ToArray();
+            string fingerprint=controls.Length==0?"":Signature(rows);
             foreach(var candidate in controls){
                 token.ThrowIfCancellationRequested();
                 var action=Capability(candidate);
@@ -178,7 +193,7 @@ static partial class ChromeDemo {
                 if(!ValidTrail(nextTrail))continue;
                 title=caption+" → "+candidate.Label;
                 Progress("Открываю вложенное меню");
-                if(!await ClickPanel(b,path,action.Key,action.Group,false,token)){
+                if(!await ClickPanel(b,path,action.Key,action.Group,false,token,tab?restore:null)){
                     Skip(caption+" → "+candidate.Label);continue;
                 }
                 var next=await StableControls(b,path,token);
@@ -198,7 +213,7 @@ static partial class ChromeDemo {
                 if(tab&&Capability(FindPanel(check,restore))?.Open==true)continue;
                 if(tab&&active?.Open!=true)throw new IOException("Активная вкладка сменилась во время обхода.");
                 if(!tab&&active is {CanReadState:true,Open:false})continue;
-                if(!await ClickPanel(b,path,restore,action.Group,true,token))
+                if(!await ClickPanel(b,path,restore,action.Group,true,token,tab?action.Key:null))
                     throw new IOException("Не удалось вернуться из меню «"+candidate.Label+"». Проверь вкладку.");
                 var back=await StableControls(b,path,token);
                 if(tab&&Capability(FindPanel(back,restore))?.Open!=true||
@@ -213,16 +228,17 @@ static partial class ChromeDemo {
                 await VisitControl(b,path,HelpClose,"",token);
             }
         }
-        async Task ExploreTrack(string path,string trail){
+        async Task ExploreTrack(string path,string trail,List<Seen> songs){
             if(!SafeTitle(song))return;
             if(!await Inspect(()=>TrackItem(MustStay(b,path),song,"track",token)!=null,token)){
                 Skip("Не нашёл песню для редакторов");return;
             }
+            var background=Baseline(songs);
             if(studio){
                 const string open="@СТУДИЯ_ВОКАЛ";
                 if(await Available(b,path,Steps[open].Match,token,song)){
                     await RunOne(open,song,b,token);
-                    await Examine(path,Push(trail,open),await StableControls(b,path,token),"Студия звука",true,"Студия звука");
+                    await Examine(path,Push(trail,open),await StableControls(b,path,token),"Студия звука",true,"Студия звука",background);
                     await RunOne("@ЗАКРЫТЬ_СТУДИЮ",song,b,token);
                 }else Skip("Студия звука");
             }
@@ -232,13 +248,13 @@ static partial class ChromeDemo {
                 title=Steps[format].Label;Progress("Проверяю оформление");
                 await RunOne("@ТРЕК",song,b,token);
                 var actions=await StableControls(b,path,token);
-                await Examine(path,menu,actions,"Действия с треком",true,TrackCaption);
+                await Examine(path,menu,actions,"Действия с треком",true,TrackCaption,background);
                 if(!await Available(b,path,Steps["@ПОДЕЛИТЬСЯ"].Match,token,song)){
                     await RunOne("@ЗАКРЫТЬ_МЕНЮ",song,b,token);Skip("Меню оформления");break;
                 }
                 await RunOne("@ПОДЕЛИТЬСЯ",song,b,token);
                 var choices=await StableControls(b,path,token);
-                await Examine(path,picker,choices,"Как поделиться песней",true,"Как поделиться песней");
+                await Examine(path,picker,choices,"Как поделиться песней",true,"Как поделиться песней",background);
                 if(!choices.Any(x=>x.Enabled&&x.Id==Steps[format].Match.Id)){
                     await VisitControl(b,path,new(["Отмена"],Id:"scCancel"),"",token);
                     Skip(Steps[format].Label);continue;
@@ -260,8 +276,11 @@ static partial class ChromeDemo {
         Progress("Изучаю главное меню");
         var initial=await StableControls(b,HomePath,token);
         if(!initial.Any(e=>e.Id is "toolsToggleBtn" or "createSongBtn"))throw new IOException("Открой главную страницу Сонграйтера после входа.");
-        var expanded=initial;
-        var homeKeys=initial.Select(Identity).ToHashSet();
+        bool tools=initial.Any(e=>e.Id=="toolsToggleBtn"&&e.Enabled);
+        // The grid may already be open when the walk begins. A fresh Chrome
+        // session still needs the reveal step, even for visible shortcuts.
+        var toolRules=Steps.Where(p=>UnderTools(p.Key)).Select(p=>p.Value.Match).ToArray();
+        var home=tools?initial.Where(e=>!toolRules.Any(r=>OnScreen(e,r))).ToList():initial;
         // Ask the live UI first. A known link absent from a user's account
         // is a missing edge, not permission to navigate by a fabricated URL.
         void Seed(List<Seen> rows,bool tools){
@@ -273,13 +292,13 @@ static partial class ChromeDemo {
                 Schedule(tools?"@ВСЕ_ФУНКЦИИ>"+stop.Tag:stop.Tag,stop.Destination,stop.Title);
             }
         }
-        Seed(initial,false);
-        await Examine(HomePath,"",initial,"Главная",false);
-        if(initial.Any(e=>e.Id=="toolsToggleBtn"&&e.Enabled)){
+        Seed(home,false);
+        await Examine(HomePath,"",home,"Главная",false);
+        if(tools){
             await RunOne("@ВСЕ_ФУНКЦИИ","",b,token);
-            expanded=await StableControls(b,HomePath,token);
+            var expanded=await StableControls(b,HomePath,token);
             Seed(expanded,true);
-            await Examine(HomePath,"@ВСЕ_ФУНКЦИИ",expanded,"Все функции",true,"Все функции",homeKeys);
+            await Examine(HomePath,"@ВСЕ_ФУНКЦИИ",expanded,"Все функции",true,"Все функции",Baseline(home));
         }
         foreach(var stop in stops.Where(s=>!seenStops.Contains(s.Tag)&&!pending.ContainsKey(s.Destination.TrimEnd('/'))))
             Skip(stop.Title);
@@ -299,7 +318,7 @@ static partial class ChromeDemo {
                 var rows=await StableControls(b,path,token);
                 string preset=path.Contains('?')?job.Title:"";
                 await Examine(path,job.Trail,rows,job.Title,false,preset);
-                if(job.Destination=="/webapp/songs")await ExploreTrack(path,job.Trail);
+                if(job.Destination=="/webapp/songs")await ExploreTrack(path,job.Trail,rows);
                 title=job.Title;Progress("Возвращаюсь на главную");
                 await Inspect(()=>MustStay(b,path),token);
                 await BackHome(b,path,token);

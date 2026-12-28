@@ -69,7 +69,8 @@ sealed class Voice : IDisposable {
     }
     static readonly JsonSerializerOptions GrammarJson=new(){Encoder=JavaScriptEncoder.UnsafeRelaxedJsonEscaping};
     static string Grammar(string[] tokens){
-        var lines=new List<string>{"[unk]","проверка голоса ошибся подождите нет не так сначала повторю я говорю другие слова","ну ой эм вернее точнее простите"};
+        var lines=new List<string>{"[unk]","проверка голоса ошибся подождите нет не так сначала повторю я говорю другие слова","ну ой эм вернее точнее простите",
+            "стоп отмена нет не подожди отменить отменяю"};
         var forms=new Dictionary<string,string[]>(StringComparer.Ordinal);
         var spoken=new string[tokens.Length];
         for(int i=0;i<tokens.Length;i++){
@@ -199,6 +200,7 @@ sealed class Voice : IDisposable {
         var words=Enumerable.Repeat("текст",2000).ToArray();
         words[15]="добрый";words[16]="день";words[^1]="конец";
         var grammar=Grammar(words);
+        check(grammar.Contains("стоп")&&grammar.Contains("отмена")&&grammar.Contains("нет не"),"cancellation words available in grammar");
         check(grammar.Contains("добрый день")&&grammar.Contains("конец"),"long grammar preserves boundaries and last word");
     }
     public void Dispose(){

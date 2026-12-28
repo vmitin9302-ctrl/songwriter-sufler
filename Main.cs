@@ -73,7 +73,7 @@ sealed partial class AppWindow:Window {
     void Note(string s)=>MessageBox.Show(this,s,"Суфлёр",MessageBoxButton.OK,MessageBoxImage.Information);
     bool Ask(string s)=>MessageBox.Show(this,s,"Суфлёр",MessageBoxButton.YesNo,MessageBoxImage.Question)==MessageBoxResult.Yes;
     AppWindow(Library data,bool test=false){
-        db=data;smoke=test;Title="Суфлёр   /   Сонграйтер     ·     4.2.0";Width=1220;Height=845;
+        db=data;smoke=test;Title="Суфлёр   /   Сонграйтер     ·     4.2.1";Width=1220;Height=845;
         MinWidth=850;MinHeight=570;Background=Ink;Foreground=Paper;FontFamily=StudioFont;UseLayoutRounding=true;
         WindowStartupLocation=WindowStartupLocation.CenterScreen;
         if(SystemParameters.WorkArea.Height<Height||SystemParameters.WorkArea.Width<Width)WindowState=WindowState.Maximized;
@@ -123,7 +123,7 @@ sealed partial class AppWindow:Window {
         if(project!=null)Save();
         project=null;editing=false;
         root=new DockPanel{Margin=new Thickness(30,22,30,19)};
-        var brand=Stack(T("СОНГРАЙТЕР   /   СУФЛЁР",18,Gold,true),T("СТУДИЯ     4.2.0",11,Muted,true));
+        var brand=Stack(T("СОНГРАЙТЕР   /   СУФЛЁР",18,Gold,true),T("СТУДИЯ     4.2.1",11,Muted,true));
         var top=new DockPanel{Margin=new Thickness(3,0,3,16)};
         Put(top,Row(B("＋ Новый проект",()=>Edit(null),true),B("Микрофон",()=>Settings(true)),B("Настройки",()=>Settings(false))),Dock.Right);
         Put(top,brand);Put(root,top);
@@ -183,10 +183,38 @@ sealed partial class AppWindow:Window {
         var file=new OpenFileDialog{Filter="Текст сценария|*.txt;*.md"};
         if(file.ShowDialog()==true){
             if(box.Text.Length>0&&!Ask("Заменить текст в этом поле содержимым файла?"))return;
-            string s=File.ReadAllText(file.FileName);
+            string s;
+            try{
+                if(new FileInfo(file.FileName).Length>600_004){Note("Раздели текст на части до 150 000 знаков.");return;}
+                s=File.ReadAllText(file.FileName,new UTF8Encoding(false,true));
+            }catch(DecoderFallbackException){Note("Сохрани сценарий в кодировке UTF-8 и открой ещё раз.");return;}
+            catch(Exception e)when(e is IOException or UnauthorizedAccessException){Note("Не удалось открыть текст.\n"+e.Message);return;}
             if(s.Length>150000){Note("Раздели текст на части до 150 000 знаков.");return;}
             box.Text=s;box.ScrollToHome();
         }
+    }
+    void ExportFile(string path,string body){
+        string temp=Path.Combine(Path.GetDirectoryName(path),Guid.NewGuid()+".tmp");
+        try{
+            File.WriteAllText(temp,body,Encoding.UTF8);
+            File.Move(temp,path,true);
+        }catch(Exception e)when(e is IOException or UnauthorizedAccessException){
+            Note("Не удалось сохранить файл.\n"+e.Message);
+        }finally{
+            try{File.Delete(temp);}catch(Exception e)when(e is IOException or UnauthorizedAccessException){}
+        }
+    }
+    // Keep the old project objects (including the reader position and markers)
+    // available until the replacement list has actually reached disk.
+    static bool CommitProjects(Library data,Action change,Func<bool> save){
+        var previous=data.Projects;
+        data.Projects=new(previous);
+        bool committed=false;
+        try{
+            change();
+            committed=save();
+            return committed;
+        }finally{if(!committed)data.Projects=previous;}
     }
     void Manage(Project p){
         var d=Dialog("Мои проекты",560,440);
@@ -194,13 +222,13 @@ sealed partial class AppWindow:Window {
             Row(B("Править",()=>{d.Close();Edit(p);},true),B("Создать копию",()=>{d.Close();Edit(null,p.Script,p.Title+" · копия");})),
             Row(B("Сохранить текст",()=>{
                 var file=new SaveFileDialog{Filter="Текст|*.txt",FileName="Сценарий.txt"};
-                if(file.ShowDialog(d)==true)File.WriteAllText(file.FileName,p.Script,Encoding.UTF8);
-            }),B("Удалить",()=>{if(!Ask("Удалить из библиотеки «"+p.Title+"»?"))return;db.Projects.Remove(p);Save();d.Close();Home();})),B("Готово",d.Close)));
+                if(file.ShowDialog(d)==true)ExportFile(file.FileName,p.Script);
+            }),B("Удалить",()=>{if(!Ask("Удалить из библиотеки «"+p.Title+"»?"))return;if(!CommitProjects(db,()=>db.Projects.Remove(p),Save))return;d.Close();Home();})),B("Готово",d.Close)));
         d.ShowDialog();
     }
     void Backup(){
         var file=new SaveFileDialog{Filter="Проекты|*.json",FileName="Суфлёр "+DateTime.Now.ToString("yyyy-MM-dd")+".json"};
-        if(file.ShowDialog(this)==true)File.WriteAllText(file.FileName,JsonSerializer.Serialize(new{Projects=db.Projects},Library.Json),Encoding.UTF8);
+        if(file.ShowDialog(this)==true)ExportFile(file.FileName,JsonSerializer.Serialize(new{Projects=db.Projects},Library.Json));
     }
     void Restore(){
         var file=new OpenFileDialog{Filter="Проекты|*.json"};
@@ -209,8 +237,10 @@ sealed partial class AppWindow:Window {
             if(new FileInfo(file.FileName).Length>50_000_000)throw new InvalidDataException("Выбери файл размером до 50 МБ.");
             var ps=Library.Import(File.ReadAllText(file.FileName));
             if(!Ask("Добавить копии проектов? Количество — "+ps.Count))return;
-            foreach(var p in ps){p.Title=Unique(p.Title,null);db.Projects.Insert(0,p);}
-            Save();Home();
+            if(!CommitProjects(db,()=>{
+                foreach(var p in ps){p.Title=Unique(p.Title,null);db.Projects.Insert(0,p);}
+            },Save))return;
+            Home();
         }catch(Exception e){Note("Не удалось открыть архив.\n"+e.Message);}
     }
     string Unique(string title,Project current){
@@ -244,16 +274,21 @@ sealed partial class AppWindow:Window {
         if(string.IsNullOrWhiteSpace(title)){Note("Укажи название или вставь готовый сценарий.");return;}
         if(s.Length>150000){Note("Раздели сценарий на части до 150 000 знаков.");return;}
         if(read&&Parse(s).Count==0){Note("Нужна хотя бы одна реплика. Для черновика нажми «Сохранить в проекты».");return;}
-        var p=old??new Project();
-        p.Title=Unique(title,p);
-        if(p.Script!=s){p.Word=p.At=0;p.Done.Clear();}
-        p.Script=s;p.Changed=DateTime.Now;
-        if(old==null)db.Projects.Insert(0,p);
-        if(!Save()){if(old==null)db.Projects.Remove(p);QueueDraft();return;}
+        var p=new Project{Title=Unique(title,old),Script=s};
+        if(old!=null){
+            p.Id=old.Id;
+            if(old.Script==s){p.At=old.At;p.Word=old.Word;p.Done=new(old.Done);}
+        }
+        if(!CommitProjects(db,()=>{
+            if(old==null)db.Projects.Insert(0,p);
+            else db.Projects[db.Projects.IndexOf(old)]=p;
+        },Save)){QueueDraft();return;}
         draftDelay.Stop();dirtyDraft=false;
-        if(!smoke){
+        if(!smoke)try{
             if(editing&&fromDraft)Library.ClearDraft();
-            if(!editing){quickText="";Library.SaveQuick("");}
+            if(!editing){Library.SaveQuick("");quickText="";}
+        }catch(Exception e)when(e is IOException or UnauthorizedAccessException){
+            Note("Проект сохранён. Не удалось очистить черновик.\n"+e.Message);
         }
         editing=false;
         if(read)Read(p);else Home();
@@ -330,10 +365,12 @@ sealed partial class AppWindow:Window {
         if(!ready||voice==null||project==null)return;
         ApplySpeech(raw,final);
     }
+    readonly MatchRu.Stream aligner=new();
     void ApplySpeech(string raw,bool final){
         if(string.IsNullOrWhiteSpace(raw)&&(!final||pending==confirmed))return;
         int previous=pending,wasConfirmed=confirmed;
-        pending=MatchRu.Align(tokens,confirmed,raw);
+        bool strictEnd=plan!=null&&limit>first&&cues[limit-1].Action!="";
+        pending=aligner.Align(tokens,confirmed,raw,final,strictEnd);
         stable=final?pending:Math.Max(confirmed,Math.Min(pending,Math.Max(previous,pending-1)));
         if(!final&&pending>confirmed&&Array.BinarySearch(ends,pending)>=0)stable=Math.Min(stable,pending-1);
         if(final)confirmed=pending;
@@ -412,6 +449,7 @@ sealed partial class AppWindow:Window {
         if(tokens.Length>0)StartMic(tokens);
     }
     void BeginWindow(int offset){
+        aligner.Reset();
         first=limit=line;
         var section=new List<string>();var endOffsets=new List<int>();
         while(limit<cues.Count&&!cues[limit].Screen&&section.Count<2000){
@@ -579,6 +617,9 @@ sealed partial class AppWindow:Window {
         var p=new Project{Title="Проверка",Script=Example};
         var l=new Library();l.Projects.Add(p);
         Check(Library.Import(JsonSerializer.Serialize(l)).Single().Script==Example,"project archive");
+        Check(!CommitProjects(l,()=>l.Projects.Remove(p),()=>false)&&l.Projects.Single()==p,"failed delete rolls back");
+        Check(!CommitProjects(l,()=>l.Projects.Insert(0,new Project()),()=>false)&&l.Projects.Single()==p,"failed import rolls back");
+        Check(!CommitProjects(l,()=>l.Projects[0]=new Project(),()=>false)&&l.Projects.Single()==p,"failed edit rolls back");
         var screen=new AppWindow(l,true);
         screen.ShowInTaskbar=false;screen.Show();screen.UpdateLayout();screen.Read(p);screen.UpdateLayout();
         Check(Fonts.GetFontFamilies(new Uri("pack://application:,,,/"),"./Fonts/").Any(x=>x.FamilyNames.Values.Contains("Manrope")),"bundled Manrope font");

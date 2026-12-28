@@ -133,15 +133,13 @@ static partial class ChromeDemo {
             throw new IOException("Появилось неожиданное окно. Закрой его и проверь вкладку.");
     }
     static bool HasModal(List<Seen> rows)=>rows.Any(e=>e.State is "Диалог" or "Пополнение" or TrackCaption or "Как поделиться песней" or "Фотоконкурс");
-    static Seen ResolveTrail(string tag){
+    static Seen ResolveTrail(string tag,bool verify=true){
         if(!TextTools.RouteTag(tag))throw new IOException("Неверная метка маршрута.");
-        var matches=new LearnedMap(Library.Folder).Load().Where(e=>TrailTag(e)==tag).Take(2).ToArray();
-        if(matches.Length!=1)throw new IOException("Нет такого маршрута в локальной карте. Изучи сайт и скопируй метку заново.");
-        return matches[0];
+        return LearnedMap.Current.Lookup(tag,verify)??throw new IOException("Нет такого маршрута в локальной карте. Изучи сайт и скопируй метку заново.");
     }
     static string DescribeTrail(string tag){
         try{
-            var e=ResolveTrail(tag);
+            var e=ResolveTrail(tag,false);
             return (e.Trail.Contains("@СТУДИЯ_ВОКАЛ")?"Студия с подготовкой фрагмента":"Пройти путь")+" · "+e.Label;
         }catch(IOException){return "Маршрут не найден в карте";}
     }

@@ -35,6 +35,38 @@ static class SpeechChecks {
         Test("grouped number","В чате 10 000 анекдотов","в чате десять тысяч анекдотов",4);
         Test("unknown placeholder","[unk]","[unk]",0);
         Test("silence after pause",greeting,"",5,5);
+        Test("hyphenated name","Сонг-райтера","сонг рай тера",1);
+        Test("nonbreaking hyphen","Сонг‑райтере","сон рай те ре",1);
+        var command=MatchRu.Words("Открою раздел с песнями");
+        const string request="открою раздел с песнями";
+        check(MatchRu.Align(command,0,request,true)==4,"complete command");
+        check(MatchRu.Align(command,0,"нет не "+request,true)==0&&
+              MatchRu.Align(command,0,"ой нет "+request,true)==0,"unscripted negation prevents command");
+        check(MatchRu.Align(command,0,request+" ой нет",true)==0&&
+              MatchRu.Align(command,2,"с песнями стоп",true)==2&&
+              MatchRu.Align(command,0,request+" [unk]",true)==0,"uncertain command endings");
+        check(MatchRu.Align(command,0,request+" ой нет")==4,"ordinary reading permits trailing digression");
+        check(MatchRu.Align(MatchRu.Words("Я не спешу"),0,"я не спешу",true)==3,"scripted negation");
+        var split=new MatchRu.Stream();
+        var demo=MatchRu.Words("Открываю раздел Сонграйтера");
+        check(split.Align(demo,0,"открываю раздел сонг",true,true)==2&&
+              split.Align(demo,2,"рай",true,true)==2&&
+              split.Align(demo,2,"",true,true)==2&&
+              split.Align(demo,2,"тера",false,true)==3&&
+              split.Align(demo,2,"тера",true,true)==3,"one name across three final hypotheses");
+        check(split.Align(demo,2,"сонг рай",false,false)==2&&
+              split.Align(demo,2,"тера",true,false)==2,"partial guess never seeds a new utterance");
+        split.Align(demo,2,"сонг рай",true,true);
+        split.Align(demo,2,"[unk]",true,true);
+        check(split.Align(demo,2,"тера",true,true)==2,"uncertain sound discards incomplete name");
+        split.Align(demo,2,"сонг рай",true,true);
+        split.Reset();
+        check(split.Align(demo,2,"тера",true,true)==2,"explicit restart discards incomplete name");
+        split.Align(demo,2,"сонг рай",true,true);
+        check(split.Align(demo.ToArray(),2,"тера",true,true)==2,"no carry between script windows");
+        var amount=MatchRu.Words("Бонус 22%");
+        check(split.Align(amount,0,"бонус двадцать два",true,false)==1&&
+              split.Align(amount,1,"процента",true,false)==2,"pause before unit");
         string[] tokens=MatchRu.Words(greeting);
         bool strict=true;
         for(int i=0;i<tokens.Length;i++){
