@@ -24,3 +24,5 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 Vosk native runtime dependencies libstdc++-6, libgcc_s_seh-1 and libwinpthread-1 are distributed by the Vosk NuGet project.
 GCC Runtime Library Exception 3.1 https://www.gnu.org/licenses/gcc-exception-3.1.html
 Toolchain sources and licenses https://gcc.gnu.org/ and https://www.mingw-w64.org/
+
+Manrope — Copyright 2018 The Manrope Project Authors. SIL Open Font License 1.1, see Fonts/Manrope-OFL.txt. Static instances generated from the variable font.

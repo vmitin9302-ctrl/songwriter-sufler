@@ -88,6 +88,7 @@ function Run-SuflerTest([string]$folder,[string]$label){
     }
     if ($process.ExitCode -ne 0 -or !(Test-Path "$testDir\smoke.txt")) {throw "Test failed at $label with code $($process.ExitCode)"}
 }
+Set-Content -Path "$app\sufler3.marker" -Value "3"
 Run-SuflerTest $app 'published'
 if(Test-Path "$app\smoke.txt"){ throw 'Test log written to wrong directory' }
 $compiler='C:\Program Files (x86)\Inno Setup 6\ISCC.exe'
@@ -96,10 +97,21 @@ if (!(Test-Path $compiler)) {throw 'Install Inno Setup 6 with Russian language s
 if ($LASTEXITCODE) {throw 'Inno Setup failed'}
 $exe = Join-Path $dist 'Sufler-Setup.exe'
 if ($env:GITHUB_ACTIONS -eq 'true'){
+    # Install the verified previous release in an isolated CI user profile.
+    $previous=Join-Path $build 'previous.exe'
+    curl.exe -fsSL --retry 3 --max-time 180 'https://github.com/vmitin9302-ctrl/songwriter-sufler/releases/download/v2.1.7-1/Sufler-Setup.exe' -o $previous
+    if ($LASTEXITCODE -or (Get-FileHash $previous).Hash -ne '495528e8b87a2bddc8bc56b0bb4801e469a16140bc2aed619bf8f2be19004a0c'){throw 'Unexpected 2.1.7 installer'}
+    $priorFolder=Join-Path $env:RUNNER_TEMP 'Старая версия'
+    $oldInstall=Start-Process $previous -Wait -PassThru -ArgumentList ('/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR="'+$priorFolder+'"')
+    if ($oldInstall.ExitCode -ne 0){throw 'Previous installation failed'}
+    $legacy=Join-Path $priorFolder 'Sufler.exe'
+    $oldLink=Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) 'Суфлёр.lnk'
+    $hashV2=(Get-FileHash -LiteralPath $legacy).Hash
+    $linkV2=(Get-FileHash -LiteralPath $oldLink).Hash
     $checkDir=Join-Path $env:RUNNER_TEMP 'Проверка установки\Суфлёр'
     $install=Start-Process $exe -Wait -PassThru -ArgumentList ('/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR="'+$checkDir+'"')
     if ($install.ExitCode -ne 0) {throw "Installer exit code $($install.ExitCode)"}
-    $shortcut=Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) 'Суфлёр.lnk'
+    $shortcut=Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) 'Суфлёр 3.lnk'
     if (!(Test-Path $shortcut)) {throw 'Shortcut missing'}
     $expectedApp=Join-Path $checkDir 'Sufler.exe'
     Write-Host "Install target is $expectedApp"
@@ -114,6 +126,9 @@ if ($env:GITHUB_ACTIONS -eq 'true'){
     if (!(Test-Path -LiteralPath $linkPath -PathType Leaf)) {throw 'Shortcut target missing'}
     if ((Get-FileHash -LiteralPath $linkPath).Hash -ne (Get-FileHash -LiteralPath $expectedApp).Hash) {throw 'Shortcut does not open the installed EXE'}
     Write-Host 'Desktop shortcut OK'
+    if ((Get-FileHash -LiteralPath $legacy).Hash -ne $hashV2 -or (Get-FileHash -LiteralPath $oldLink).Hash -ne $linkV2){throw 'Unexpected modification of installation 2.1.7'}
+    Run-SuflerTest $priorFolder 'legacy'
+    Write-Host 'Side-by-side 2.1.7 and 3.0 OK' 
 }
 Copy-Item Start.txt $dist
 Compress-Archive -LiteralPath @($exe,"$dist\Start.txt","$app\GPT-Sufler.txt","$app\Primer.txt") -CompressionLevel NoCompression -DestinationPath "$dist\Sufler-Windows.zip" -Force

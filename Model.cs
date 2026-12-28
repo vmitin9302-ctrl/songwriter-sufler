@@ -1,6 +1,7 @@
 using System.IO;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using System.Text.Encodings.Web;
 using System.Text.Unicode;
@@ -15,14 +16,15 @@ public sealed class Cue {
 public sealed class Project {
     public Guid Id {get;set;} = Guid.NewGuid();
     public string Title {get;set;} = "";
-    public string Script {get;set;} = "";
+    [JsonRequired] public string Script {get;set;} = "";
     public int At {get;set;}
+    public int Word {get;set;} // Zero-based offset in cue At. A 2.1 archive starts at its first word.
     public DateTime Changed {get;set;} = DateTime.Now;
     public List<int> Done {get;set;} = new();
     public override string ToString() => Title;
 }
 public sealed class Library {
-    public List<Project> Projects {get;set;} = new();
+    [JsonRequired] public List<Project> Projects {get;set;} = new();
     public double Font {get;set;} = 48;
     public int Fade {get;set;} = 1;
     public int Mark {get;set;}
@@ -31,19 +33,20 @@ public sealed class Library {
     public bool Next {get;set;} = true;
     public bool Room {get;set;} = true;
     public string Pronunciation {get;set;} = "";
-    public static string Folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Songwriter","Sufler");
-    public static string FilePath => Path.Combine(Folder,"projects.json");
+    static readonly LibraryStore Store = new(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Songwriter"));
+    public static string Folder => Store.Folder;
+    public static string FilePath => Store.FilePath;
+    public static string DraftPath => Store.DraftPath;
+    public static string SnapshotFolder => Store.SnapshotFolder;
+    public static string Notice => Store.Notice;
     public static readonly JsonSerializerOptions Json = new(){WriteIndented=true,Encoder=JavaScriptEncoder.Create(UnicodeRanges.All),PropertyNameCaseInsensitive=true};
-    public void Save(){
-        Directory.CreateDirectory(Folder);
-        var tmp=Path.Combine(Folder,Guid.NewGuid()+".tmp");
-        File.WriteAllText(tmp,JsonSerializer.Serialize(this,Json),Encoding.UTF8);
-        if(File.Exists(FilePath)) File.Replace(tmp,FilePath,FilePath+".bak"); else File.Move(tmp,FilePath);
-    }
-    public static Library Load(){
-        if(!File.Exists(FilePath)) return new Library();
-        return JsonSerializer.Deserialize<Library>(File.ReadAllText(FilePath),Json)??throw new InvalidDataException();
-    }
+    public void Save() => Store.Save(this);
+    public static Library Load() => Store.Load();
+    public static Project LoadDraft() => Store.LoadDraft();
+    public static void SaveDraft(Project draft) => Store.SaveDraft(draft);
+    public static void ClearDraft() => Store.ClearDraft();
+    public static string LoadQuick()=>Store.LoadQuick();
+    public static void SaveQuick(string text)=>Store.SaveQuick(text);
     public static List<Project> Import(string raw){
         using var d=JsonDocument.Parse(raw);
         var root=d.RootElement;
@@ -76,6 +79,129 @@ public sealed class Library {
         return ps;
     }
 }
+// Separate store instances keep the smoke test away from the user's real profile.
+internal sealed class LibraryStore {
+    readonly string legacy;
+    public string Folder {get;}
+    public string FilePath => Path.Combine(Folder,"projects.json");
+    public string DraftPath => Path.Combine(Folder,"unsaved.json");
+    public string SnapshotFolder => Path.Combine(Folder,"Backup-2.1");
+    string Marker => Path.Combine(Folder,".initialized");
+    public string Notice {get;private set;}="";
+    public LibraryStore(string songwriter){
+        legacy=Path.Combine(songwriter,"Sufler");
+        Folder=Path.Combine(songwriter,"Sufler3");
+    }
+    void Report(string note){
+        if(!Notice.Contains(note))Notice+=(Notice.Length==0?"":"\n")+note;
+    }
+    // Flush the new file on the same volume before replacing the previous version.
+    // When repairing, preserve the good backup and archive the damaged file separately.
+    static void Atomic(string path,byte[] data,bool repair=false){
+        string dir=Path.GetDirectoryName(path);
+        Directory.CreateDirectory(dir);
+        string tmp=Path.Combine(dir,Guid.NewGuid()+".tmp");
+        try{
+            using(var stream=new FileStream(tmp,FileMode.CreateNew,FileAccess.Write,FileShare.None)){
+                stream.Write(data);
+                stream.Flush(true);
+            }
+            if(File.Exists(path)) File.Replace(tmp,path,repair?path+".damaged-"+Guid.NewGuid():path+".bak");
+            else File.Move(tmp,path);
+        }finally{File.Delete(tmp);}
+    }
+    static void Write<T>(string path,T data) where T:class {
+        ArgumentNullException.ThrowIfNull(data);
+        Atomic(path,JsonSerializer.SerializeToUtf8Bytes(data,Library.Json));
+    }
+    public void Save(Library data)=>Write(FilePath,data);
+    public void SaveDraft(Project draft)=>Write(DraftPath,draft);
+    string QuickPath=>Path.Combine(Folder,"quick.json");
+    public string LoadQuick()=>Read<Project>(QuickPath,"Быстрый старт")?.Script??"";
+    public void SaveQuick(string text){
+        if(text.Length==0){File.Delete(QuickPath+".bak");File.Delete(QuickPath);}
+        else Write(QuickPath,new Project{Script=text});
+    }
+    public void ClearDraft(){
+        File.Delete(DraftPath+".bak");
+        File.Delete(DraftPath);
+    }
+    static bool Valid(Project p){
+        if(p?.Script==null)return false;
+        p.Title??="";
+        p.Done??=new();
+        p.At=Math.Max(0,p.At);
+        p.Word=Math.Max(0,p.Word);
+        return true;
+    }
+    static T TryRead<T>(string path) where T:class {
+        if(!File.Exists(path))return null;
+        try{
+            // ReadAllText handles the UTF-8 BOM written by 2.1.
+            var data=JsonSerializer.Deserialize<T>(File.ReadAllText(path),Library.Json);
+            if(data is Project p&&!Valid(p))return null;
+            if(data is Library db){
+                if(db.Projects==null||!db.Projects.All(Valid))return null;
+                db.Device??="";db.Pronunciation??="";
+                db.Mark=Math.Clamp(db.Mark,0,2);db.Fade=Math.Clamp(db.Fade,0,2);
+                db.Font=Math.Clamp(db.Font,24,104);
+            }
+            return data;
+        }catch(JsonException){return null;}
+    }
+    T Read<T>(string path,string label) where T:class {
+        var current=TryRead<T>(path);
+        if(current!=null)return current;
+        var backup=TryRead<T>(path+".bak");
+        if(backup!=null){
+            Atomic(path,File.ReadAllBytes(path+".bak"),true);
+            Report(label+" восстановлен из резервной копии.");
+        }
+        return backup;
+    }
+    public Project LoadDraft(){
+        var draft=Read<Project>(DraftPath,"Черновик");
+        if(draft==null&&Exists(DraftPath)){
+            // Do not overwrite damaged drafts on the next autosave.
+            foreach(string f in new[]{DraftPath,DraftPath+".bak"})
+                if(File.Exists(f))File.Move(f,f+".damaged-"+Guid.NewGuid());
+            Report("Не удалось прочитать черновик. Исходные файлы сохранены в "+Folder);
+        }
+        return draft;
+    }
+    static bool Exists(string path)=>File.Exists(path)||File.Exists(path+".bak");
+    void Migrate(){
+        // Snapshot first. Never move, rename or change attributes in the 2.1 directory.
+        // An interrupted first run reuses the same snapshot, even if 2.1 has since changed.
+        string[] names={"projects.json","projects.json.bak","unsaved.json","unsaved.json.bak"};
+        foreach(var name in names){
+            string source=Path.Combine(legacy,name),snapshot=Path.Combine(SnapshotFolder,name);
+            if(!File.Exists(snapshot)&&File.Exists(source)){
+                Atomic(snapshot,File.ReadAllBytes(source));
+                File.SetAttributes(snapshot,File.GetAttributes(snapshot)|FileAttributes.ReadOnly);
+            }
+        }
+        if(!Directory.Exists(SnapshotFolder))return;
+        foreach(var name in names){
+            string snapshot=Path.Combine(SnapshotFolder,name);
+            string target=Path.Combine(Folder,name);
+            if(File.Exists(snapshot)&&!File.Exists(target))Atomic(target,File.ReadAllBytes(snapshot));
+        }
+        Report("Данные версии 2.1 скопированы. Оригиналы остались на месте.");
+    }
+    public Library Load(){
+        if(!File.Exists(Marker)){
+            if(Directory.Exists(SnapshotFolder)||(!Exists(FilePath)&&!Exists(DraftPath)))Migrate();
+            Atomic(Marker,Encoding.UTF8.GetBytes("Sufler3"));
+        }
+        var db=Read<Library>(FilePath,"Список проектов");
+        if(db!=null)return db;
+        if(Exists(FilePath))
+            throw new InvalidDataException("Не удалось прочитать проекты и резервную копию. Файлы оставлены без изменений.");
+        return new Library();
+    }
+}
+
 public static class TextTools {
     public const string Example=@"# Проверяем звук
 ## КАМЕРА | Приветствие
@@ -88,7 +214,16 @@ public static class TextTools {
 ## ЭКРАН | Демонстрация
 Открой настройки микрофона.
 Покажи индикатор громкости.";
-    public const string Prompt=@"Когда я прошу подготовить текст для суфлёра, используй мою базу знаний и подтверждённые обновления на дату выпуска. Пиши от первого лица на русском языке. Дай только готовый сценарий в одном блоке текста без вступления и таймкодов. Поставь # перед названием. Каждый раздел начинай строкой ## КАМЕРА | Название, ## ГОЛОС | Название или ## ЭКРАН | Название. Для камеры и голоса одна строка содержит одну законченную реплику из пяти — пятнадцати слов. Числа, имена и сокращения пиши так, как их надо произнести. Помести подсказку для съёмки перед репликой на отдельной строке со знаком >. В разделе ЭКРАН давай только действия без слов ведущего, по одному в строке. Не придумывай названия кнопок, акции и даты. Не включай личные данные. Покажи одну функцию на конкретном примере от входа до результата.";
+    public const string Prompt=@"Когда я прошу подготовить текст для суфлёра, используй мою базу знаний и подтверждённые обновления на дату выпуска. Пиши от первого лица по-русски, как для живого разговора. Верни только готовый сценарий одним текстовым блоком без предисловия и таймкодов.
+
+Начни с # Название. Каждый раздел открывай отдельной строкой в одном из форматов для камеры, закадрового голоса или показа без речи.
+## КАМЕРА | Название
+## ГОЛОС | Название
+## ЭКРАН | Название
+
+Для камеры и голоса давай по одной короткой мысли на строку, обычно от пяти до двенадцати слов. Реплику должно быть удобно сказать на одном выдохе. Длинную фразу раздели по естественной паузе. Сохрани вместе имя и фамилию, предлог и следующее слово, число и единицу измерения. Перед отправкой проверь ритм, словно читаешь вслух. Числа, имена и сокращения пиши так, как их нужно произнести.
+
+Подсказки для съёмки и редкие пометки о паузе или вдохе ставь перед репликой на отдельной строке со знаком >. В саму реплику включай только слова ведущего. В разделе ЭКРАН пиши только действия, по одному на строку. Покажи функцию на конкретном примере от входа до результата. Не придумывай названия кнопок, акции и даты. Не включай личные данные.";
     public static string Strip(string input){
         var a=Regex.Match(input,@"(?ms)^\s*\x60{3}[^\n]*\n(.*?)^\s*\x60{3}\s*$");
         return (a.Success?a.Groups[1].Value:input).Replace("\r","").Replace("**","").Replace("\u200b","").Trim();
