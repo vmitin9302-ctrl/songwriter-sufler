@@ -40,6 +40,8 @@ static partial class ChromeDemo {
         filters.Add(By(E.NameProperty,EditorCaption));
         filters.Add(By(E.AutomationIdProperty,"shareChoiceOverlay"));
         filters.Add(By(E.AutomationIdProperty,"nyDialog"));
+        filters.Add(By(E.AutomationIdProperty,"zeroCreditsModal"));
+        filters.Add(By(E.AutomationIdProperty,"zeroCreditsWithDemoModal"));
         filters.Add(By(E.AutomationIdProperty,"trackMenuModal"));
         var request=new CacheRequest { TreeScope=TreeScope.Subtree,TreeFilter=new OrCondition(filters.ToArray()) };
         foreach(var p in new[]{E.ControlTypeProperty,E.AutomationIdProperty,E.NameProperty,E.ClassNameProperty,
@@ -97,7 +99,8 @@ static partial class ChromeDemo {
                     continue;
                 }
                 if(frame)continue;
-                if(id=="nyDialog")state="Фотоконкурс";
+                if(id is "zeroCreditsModal" or "zeroCreditsWithDemoModal")state="Пополнение";
+                else if(id=="nyDialog")state="Фотоконкурс";
                 else if(id=="shareChoiceOverlay")state="Как поделиться песней";
                 else if(id=="trackMenuModal"||type==ControlType.Window&&name==TrackCaption)state=TrackCaption;
                 else if(type==ControlType.Window&&state=="")state="Диалог";

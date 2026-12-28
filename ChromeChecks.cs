@@ -66,7 +66,7 @@ static partial class ChromeDemo {
             var result=await Explore(b,"",stops,d=>{
                 reports.Add(d);
                 Log($"WALK {d.Index}/{d.Total} {d.Title} {d.Status}");
-            },token);
+            },token,true);
             if(result.Opened<4||result.Total<5||result.Opened>=result.Total||
                 !result.Missed.SequenceEqual([Steps["@СТЕМЫ"].Label]))
                 throw new IOException("Walk must read home and three destinations, skipping missing stems.");
@@ -81,6 +81,11 @@ static partial class ChromeDemo {
                 throw new IOException("Walk missed a screen, preset or song creation menu.");
             await Inspect(()=>MustStay(b,"/webapp/"),token);
             Log("Chrome automatic navigation, walk progress, menus, missing stop and cancellation OK");
+            if(!rows.Any(e=>e.Path=="/webapp/publish"&&e.Label=="На главную")||
+               !rows.Any(e=>e.Path=="/webapp/releases"&&e.Label=="На главную")||
+               !rows.Any(e=>e.Path=="/webapp/create"&&e.State=="Создать инструментал"&&e.Label=="Пример инструментала"))
+                throw new IOException("Missing nested instrumental preset or release wizard.");
+            Log("Chrome instrumental mode, publish, releases and confirmed return home OK");
             await CheckDeepWalk(b,reports,rows,token);
             Log("Chrome nested disclosures, tab, help link cycle, saved route, verified hover and no unsafe clicks OK");
             string[] sequence=("ФОТО_AI ФОТОКОНКУРС МОИ_РАБОТЫ ПРАВИЛА ДАТЫ ПРОГРЕСС ПОДТВЕРЖДЕНИЕ ЧЕСТНОСТЬ РЕЙТИНГ КОНКУРС_НАЗАД СОЗДАТЬ_КАРТИНКУ "+
@@ -163,6 +168,17 @@ static partial class ChromeDemo {
             if(saved==null||saved.Shown||TrailTag(saved)!=tag||TrailTitle(saved)!=title)
                 throw new IOException("Saved map lost a nested control, its route or stable tag.");
         }finally{dir.Delete(true);}
+        var menu=rows.First(r=>r.Label=="Создать инструментал"&&r.Trail!=null);
+        if(TrailTitle(menu)!="Главная → Песни → Создать"||!PublicTrail(menu))
+            throw new IOException("Unexpected path to the song menu.");
+        await ReplayBoundAsync(b,menu,"",token);
+        if(!await Inspect(()=>{
+            var p=MustStay(b,"/webapp/songs");
+            var option=Find(p,NewInstrument,"",b.Monitor,false,token);
+            return option!=null&&AtPoint(option,true);
+        },token))throw new IOException("The instrumental menu target did not receive the pointer.");
+        File.AppendAllText("smoke.txt","Chrome menu route Главная → Песни → Создать → Создать инструментал OK\n");
+        await RunAsync("@ГЛАВНАЯ","",b,token);
         await ReplayBoundAsync(b,saved,"",token);
         await Task.Delay(240,token);
         var hovering=await Inspect(()=>{

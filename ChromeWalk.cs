@@ -10,6 +10,7 @@ static partial class ChromeDemo {
     public sealed record WalkSummary(int Opened,int Total,List<string> Missed);
     sealed record Visit(string Tag,string Title,string Destination);
     static Page compactSource;
+    static bool compactViaHub;
     static readonly HashSet<string> CompactScreens=new(StringComparer.Ordinal){"pitch","subtitles","gif","voice","cartoon","greeting","neuroavatar"};
     // Seed navigation is derived from the existing reviewed step definitions.
     // An edge is used only when discovered on the actual page. Nested panels,
@@ -42,7 +43,7 @@ static partial class ChromeDemo {
                 last=rows;
             }catch(ElementNotAvailableException){last=null;}
         }
-        return last??new();
+        throw new IOException("Кнопки на экране продолжают меняться. Дождись загрузки и повтори изучение.");
     }
     static bool OnScreen(Seen row,Rule r)=>row.Enabled&&(r.Id==""||row.Id==r.Id)
         &&(r.Names.Length==0||r.Names.Any(n=>AcceptedCaption(n,row.Label,r.Prefix)));
@@ -80,7 +81,7 @@ static partial class ChromeDemo {
         var name=path.Split('/').Last();
         if(!CompactScreens.Contains(name))throw new IOException("Неизвестный раздел.");
         // Only after a verified transition from home by this instance.
-        if(name=="neuroavatar"){
+        if(name=="neuroavatar"||name=="subtitles"&&compactViaHub){
             await VisitControl(b,path,CompactBack(name),"/webapp/video-hub",token);
             await RunOne("@ГЛАВНАЯ","",b,token);
         }else await VisitControl(b,path,CompactBack(name),"/webapp/",token);
@@ -137,6 +138,7 @@ static partial class ChromeDemo {
         static string Identity(Seen row)=>string.Join("\t",row.Kind,row.Id,row.Label,row.State);
         async Task Examine(string path,string trail,List<Seen> rows,string caption,bool extra,string context="",HashSet<string> parent=null,int depth=0){
             token.ThrowIfCancellationRequested();
+            GuardDialogs(rows,trail.EndsWith("@ТРЕК",StringComparison.Ordinal),trail.EndsWith("@ПОДЕЛИТЬСЯ",StringComparison.Ordinal));
             string fingerprint=Signature(rows);
             // Screen state, including selected tabs, matters even when the URL is unchanged.
             if(!states.Add((path,context+"\n"+fingerprint))){if(!extra)expected--;return;}
@@ -190,7 +192,12 @@ static partial class ChromeDemo {
                 await Examine(path,nextTrail,next,candidate.Label,true,label,baseline,depth+1);
                 // Restore only a menu we opened, on the very same screen.
                 var check=await Inspect(()=>Scan(MustStay(b,path),token),token);
+                GuardDialogs(check);
                 if(Signature(check)==fingerprint)continue;
+                var active=Capability(FindPanel(check,action.Key,true));
+                if(tab&&Capability(FindPanel(check,restore))?.Open==true)continue;
+                if(tab&&active?.Open!=true)throw new IOException("Активная вкладка сменилась во время обхода.");
+                if(!tab&&active is {CanReadState:true,Open:false})continue;
                 if(!await ClickPanel(b,path,restore,action.Group,true,token))
                     throw new IOException("Не удалось вернуться из меню «"+candidate.Label+"». Проверь вкладку.");
                 var back=await StableControls(b,path,token);
@@ -278,14 +285,16 @@ static partial class ChromeDemo {
             Skip(stop.Title);
         while(pending.Count>0){
             token.ThrowIfCancellationRequested();
-            var (key,job)=pending.MinBy(e=>Parts(e.Value.Trail).Length);
+            var (key,job)=pending.MinBy(e=>(full&&e.Value.Trail is ("@СОЗДАТЬ_ПЕСНЮ" or "@СОЗДАТЬ_КАВЕР")?100:0)+Parts(e.Value.Trail).Length);
             pending.Remove(key);
             if(!completed.Add(key)){expected--;continue;}
             title=job.Title;
             Progress("Открываю раздел");
             await Inspect(()=>MustStay(b,HomePath),token);
+            bool entered=false;
             try{
                 string path=await Follow(b,job.Trail,song,token);
+                entered=true;
                 await Inspect(()=>MustStay(b,job.Destination),token);
                 var rows=await StableControls(b,path,token);
                 string preset=path.Contains('?')?job.Title:"";
@@ -294,10 +303,11 @@ static partial class ChromeDemo {
                 title=job.Title;Progress("Возвращаюсь на главную");
                 await Inspect(()=>MustStay(b,path),token);
                 await BackHome(b,path,token);
-            }catch(IOException e)when(!token.IsCancellationRequested&&e.Message.StartsWith("Не вижу «")){
+            }catch(IOException e)when(!entered&&!token.IsCancellationRequested&&e.Message.StartsWith("Не вижу «")){
                 // We can skip a vanished navigation option only when Chrome
                 // stayed at home. Never try to recover an unverified transition.
-                await Inspect(()=>MustStay(b,HomePath),token);
+                if(!await Inspect(()=>Current(b) is {} here&&FocusOk(b.H)&&ScreenMatch(here.Url,HomePath),token))throw;
+                GuardDialogs(await ScanBoundAsync(b,token));
                 missed.Add(job.Title+" · "+e.Message);pos++;Progress("Вход изменился");
             }
         }

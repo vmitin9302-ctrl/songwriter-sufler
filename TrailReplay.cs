@@ -8,7 +8,7 @@ static partial class ChromeDemo {
     const string HomePath="/webapp/";
     static readonly Rule HelpOpen=new(["Подсказка по описанию"],Id:"promptHelpBtn",Css:"label-help");
     static readonly Rule HelpClose=new(["Закрыть"],Id:"promptHelpClose",Css:"modal-close");
-    static readonly Rule ExitWizard=new(["Назад"],Css:"back");
+    static readonly Rule ExitWizard=new(["На главную"],Css:"home");
     static readonly Rule NewInstrument=new(["Создать инструментал"],"menuChoice",Css:"create-menu-row");
     static readonly Rule MediaPhoto=new(["Создать или изменить фото Генерация и редактирование","Создать или изменить фотоГенерация и редактирование","Создать или изменить фото"],Css:"act");
     sealed record Jump(string Edge,Rule Control,string Destination);
@@ -63,7 +63,13 @@ static partial class ChromeDemo {
         string path=HomePath;
         foreach(string key in parts){
             token.ThrowIfCancellationRequested();
-            await Inspect(()=>MustStay(b,path),token);
+            await Inspect(()=>{
+                var page=MustStay(b,path);
+                if(Search(page.Document,By(AutomationElement.IsPasswordProperty,true),token).Any(Visible))
+                    throw new IOException("На странице входа показ остановлен.");
+                GuardDialogs(Scan(page,token),key=="@ПОДЕЛИТЬСЯ",key is "@ПОДАРОК" or "@СТОРИС" or "@СТРАНИЦА_ПЕСНИ");
+                return true;
+            },token);
             if(StudyTag(key)){
                 await RunOne(key,song,b,token);
                 path=await Inspect(()=>MustStay(b,"").Url.PathAndQuery,token);
@@ -75,7 +81,10 @@ static partial class ChromeDemo {
                 if(edge==null)throw new IOException("Путь к разделу изменился.");
                 await VisitControl(b,path,edge.Control,edge.Destination,token);
                 path=edge.Destination;
-                if(CompactScreens.Contains(path.Split('/').Last()))compactSource=await Inspect(()=>MustStay(b,path),token);
+                if(CompactScreens.Contains(path.Split('/').Last())){
+                    compactSource=await Inspect(()=>MustStay(b,path),token);
+                    compactViaHub=key.StartsWith("V|",StringComparison.Ordinal);
+                }
             }else{
                 var rows=await StableControls(b,path,token);
                 var p=Capability(FindPanel(rows,key));
@@ -101,8 +110,10 @@ static partial class ChromeDemo {
     static async Task<string> ReplayBoundAsync(Binding b,Seen item,string track,CancellationToken token){
         if(TrailTag(item)=="")throw new IOException("Нет подтверждённого маршрута.");
         var current=await Inspect(()=>MustStay(b,""),token);
+        if(HasModal(await ScanBoundAsync(b,token)))
+            throw new IOException("Закрой открытое окно в Сонграйтере и вернись на главную.");
         if(Route(current.Url)!="home"){
-            if(EditorUrl(current.Url)||HasModal(await ScanBoundAsync(b,token))||Route(current.Url) is "publish" or "releases")
+            if(EditorUrl(current.Url)||Route(current.Url) is "publish" or "releases")
                 throw new IOException("Закрой редактор или диалог и открой главную для следующего маршрута.");
             await BackHome(b,current.Url.PathAndQuery,token);
         }
@@ -115,7 +126,13 @@ static partial class ChromeDemo {
         await PointAsync(b.Monitor,candidates[0],token);
         return "Указатель на «"+item.Label+"». Кнопка не нажата.";
     }
-    static bool HasModal(List<Seen> rows)=>rows.Any(e=>e.State is "Диалог" or TrackCaption or "Как поделиться песней" or "Фотоконкурс");
+    static void GuardDialogs(List<Seen> rows,bool track=false,bool choice=false){
+        if(rows.Any(e=>e.State=="Пополнение"))throw new IOException("Сайт предложил пополнить баланс. Закрой окно вручную. Оплата не запускалась.");
+        if(rows.Any(e=>e.State is "Диалог" or "Фотоконкурс"||!track&&e.State==TrackCaption||
+            !choice&&e.State=="Как поделиться песней"))
+            throw new IOException("Появилось неожиданное окно. Закрой его и проверь вкладку.");
+    }
+    static bool HasModal(List<Seen> rows)=>rows.Any(e=>e.State is "Диалог" or "Пополнение" or TrackCaption or "Как поделиться песней" or "Фотоконкурс");
     static Seen ResolveTrail(string tag){
         if(!TextTools.RouteTag(tag))throw new IOException("Неверная метка маршрута.");
         var matches=new LearnedMap(Library.Folder).Load().Where(e=>TrailTag(e)==tag).Take(2).ToArray();

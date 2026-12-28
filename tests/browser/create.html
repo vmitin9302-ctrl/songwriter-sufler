@@ -32,6 +32,13 @@ button,a{display:inline-block;margin:5px;padding:10px}
 </section>
 <script>
 const byId=id=>document.getElementById(id);
+if(location.search==='?mode=instrumental'){
+ byId('sectionsButton').hidden=true;
+ const sample=document.createElement('button');
+ sample.textContent='Пример инструментала';
+ sample.onclick=()=>location.href='test-error.html';
+ document.body.append(sample);
+}
 for(const id of ['sectionsButton','detailsButton']){
  const button=byId(id), panel=byId(button.getAttribute('aria-controls'));
  button.onclick=()=>{

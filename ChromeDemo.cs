@@ -28,7 +28,7 @@ static partial class ChromeDemo {
         if(testRoot!=null&&Uri.TryCreate(value,UriKind.Absolute,out var local)&&local.IsFile&&!local.IsUnc&&local.Host==""
             &&Path.GetDirectoryName(local.LocalPath)==testRoot&&Path.GetExtension(local.LocalPath)==".html"){
             var name=Path.GetFileNameWithoutExtension(local.LocalPath);
-            if(name is not ("home" or "artist" or "songs" or "photo" or "share-editor" or "story-editor" or "create" or "split" or "voice-clone" or "help"))return false;
+            if(name is not ("home" or "artist" or "songs" or "photo" or "share-editor" or "story-editor" or "create" or "split" or "voice-clone" or "help" or "publish" or "releases"))return false;
             value="https://easysong.ru/webapp/"+(name=="home"?"":name)+local.Query;
         }
 #endif
@@ -331,7 +331,7 @@ static partial class ChromeDemo {
                 try{
                     var resultPage=await Inspect(()=>Current(b),token).ConfigureAwait(false);
                     if(await Inspect(()=>IsExpected(resultPage,step),token).ConfigureAwait(false)){
-                        if(Route(target.Page.Url)=="home"&&CompactScreens.Contains(Route(resultPage.Url)))compactSource=resultPage;
+                        if(Route(target.Page.Url)=="home"&&CompactScreens.Contains(Route(resultPage.Url))){compactSource=resultPage;compactViaHub=false;}
                         else if(!SamePage(resultPage,target.Page))compactSource=null;
                         token.ThrowIfCancellationRequested();
                         if(step.Result=="track")activeTrack=target;
@@ -340,6 +340,7 @@ static partial class ChromeDemo {
                     }
                 }catch(ElementNotAvailableException){}
             }while(watch.ElapsedMilliseconds<5000);
+            if(action is "@СОЗДАТЬ_ПЕСНЮ" or "@СОЗДАТЬ_КАВЕР")GuardDialogs(await ScanBoundAsync(b,token));
             throw new IOException("Нажатие выполнено. Не вижу результата, проверь экран. Повтора не будет.");
         }catch(COMException){throw new IOException("Chrome обновляет страницу. Проверь результат на экране.");}
         finally{Busy.Release();}

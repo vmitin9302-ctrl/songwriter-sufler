@@ -7,7 +7,7 @@ namespace Studio;
 static partial class ChromeDemo {
     // These capabilities only live for the duration of one UIA snapshot.
     // The persisted route is just a hint. A new scan must grant each step.
-    sealed record Panel(string Key,string Group,bool Open,string Destination="");
+    sealed record Panel(string Key,string Group,bool Open,string Destination="",bool CanReadState=false);
     static readonly ConditionalWeakTable<Seen,Panel> Navigation=new();
 #if BROWSER_CHECK
     static readonly HashSet<string> TracePanels=new();
@@ -56,7 +56,7 @@ static partial class ChromeDemo {
         string key=(tab?"T":"D")+"|"+row.Id+"|"+label;
         if(!ValidEdge(key))return;
         bool open=tab?selected||ReviewedSelected(css):expanded||label is "Свернуть" or "Скрыть все жанры";
-        Navigation.Add(row,new(key,type,open));
+        Navigation.Add(row,new(key,type,open,CanReadState:tab||state is ExpandCollapseState.Collapsed or ExpandCollapseState.Expanded||row.Id is "genreAllToggle" or "moreChip"));
     }
     static bool SameExposure(List<Seen> a,List<Seen> b)=>a.SequenceEqual(b)&&
         a.Select(Capability).SequenceEqual(b.Select(Capability));
@@ -80,7 +80,9 @@ static partial class ChromeDemo {
         try{
             (Target target,Panel panel) Locate(bool scroll){
                 var page=MustStay(b,path);
-                var row=FindPanel(Scan(page,token),key,closing);
+                var rows=Scan(page,token);
+                GuardDialogs(rows);
+                var row=FindPanel(rows,key,closing);
                 if(!SameEdge(row,key,group,closing))return (null,null);
                 var t=FindSeen(page,row,b.Monitor,scroll,token);
                 if(t==null||!t.Item.Current.IsEnabled||!AtPoint(t,!scroll))return (null,null);
@@ -89,7 +91,8 @@ static partial class ChromeDemo {
             }
             var before=await Inspect(()=>Locate(true),token).ConfigureAwait(false);
             if(before.target==null)return false;
-            if(!closing&&before.panel.Open)return false;
+            if(before.panel.Open&&(!closing||group.StartsWith("tab:")))return false;
+            if(closing&&group=="toggle"&&before.panel.CanReadState&&!before.panel.Open)return false;
             await MiniSkydive.AimAsync(before.target.Pt.X,before.target.Pt.Y,token).ConfigureAwait(false);
             await Task.Delay(110,token).ConfigureAwait(false);
             await Inspect(()=>{
