@@ -125,6 +125,7 @@ sealed partial class AppWindow {
                 var press=screen.Examples(true);
                 names.Text=press.Length==0?"На этом экране доступно только наведение.":string.Join("   ·   ",press);
                 point.Text=string.Join("   ·   ",screen.Examples(false));
+                if(point.Text=="")point.Text="Нет доступных названий для наведения.";
                 var v=new Voice(DeviceIndex(),db.Room);voice=v;
                 v.Level+=x=>Dispatcher.InvokeAsync(()=>{if(v==voice)level.Value=x;});
                 v.Button+=(name,click,_)=>Dispatcher.InvokeAsync(()=>{

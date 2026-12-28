@@ -53,9 +53,25 @@ static partial class ChromeDemo {
                 await SpeakAsync(current,name,click,"","",token);
             }
             var original=await Listen();
-            await Command("песни",false);
+            // Speech and navigation in one test: the recognizer must use
+            // the same live controls and the actual offline model as the app.
+            async Task AudioCommand(string file,bool bare,string expected){
+                var current=await Listen();
+                var folder=Path.GetDirectoryName(Environment.GetEnvironmentVariable("SUFLER_SPEECH_TEST"));
+                var pcm=File.ReadAllBytes(Path.Combine(folder,file+".pcm"));
+                using var decoder=new ButtonListener(Voice.ModelInstance.Value,current.Names,bare);
+                var actions=new List<(string Name,bool Click)>();
+                Voice.Decode(null,pcm.Chunk(Voice.PacketBytes),true,()=>false,_=>{},(_,_)=>{},decoder,(n,c)=>actions.Add((n,c)));
+                var decision=string.Join(",",actions.Select(a=>(a.Click?"+":"-")+a.Name));
+                if(decision!=expected)throw new IOException("Unexpected audio result for "+file+" "+decision);
+                foreach(var action in actions)await SpeakAsync(current,action.Name,action.Click,"","",token);
+                Log("PCM to Chrome OK "+file+" "+decision);
+            }
+            await AudioCommand("no",false,"");
+            await AudioCommand("stop",false,"");
+            await AudioCommand("point",false,"-песни");
             await Inspect(()=>MustStay(b,"/webapp/"),token);
-            await Command("мои песни");
+            await AudioCommand("label",true,"+песни");
             await Inspect(()=>MustStay(b,"/webapp/songs"),token);
             bool blocked=false;
             try{await SpeakAsync(original,"главная",true,"","",token);}

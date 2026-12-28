@@ -56,14 +56,6 @@ function Run-SuflerTest([string]$folder,[string]$label,[string]$mode='--smoke-te
     }
     if ($process.ExitCode -ne 0 -or !(Test-Path "$testDir\smoke.txt")) {throw "Test failed at $label with code $($process.ExitCode)"}
 }
-if ($env:GITHUB_ACTIONS -eq 'true'){
-    $testApp=Join-Path $build 'test-publish'
-    dotnet publish Sufler.csproj -r win-x64 --self-contained true -p:BrowserTest=true -c Release -o $testApp
-    if ($LASTEXITCODE){throw 'Cannot compile browser tests'}
-    Copy-Item "$app\MiniSkydive" "$testApp\MiniSkydive" -Recurse -Force
-    Copy-Item ".\tests\browser" "$testApp\fixtures" -Recurse -Force
-    Run-SuflerTest $testApp 'chrome' '--test-chrome'
-}
 $modelFile = Join-Path $build 'model.zip'
 $expected = '961D5FF98A17F4AA6DE69864D0AA71FA5BAC682301D2B5D17A3F24C5C99A46D4'
 if (!(Test-Path $modelFile) -or ((Get-FileHash $modelFile).Hash -ne $expected)) {
@@ -97,6 +89,16 @@ if ($env:GITHUB_ACTIONS -eq 'true') {
     $env:SUFLER_SPEECH_TEST=Join-Path $build 'greeting.pcm'
     & $py tests/speech.py "$build\$name.onnx" $env:SUFLER_SPEECH_TEST
     if ($LASTEXITCODE) {throw 'Cannot create Russian speech fixture'}
+}
+
+if ($env:GITHUB_ACTIONS -eq 'true'){
+    $testApp=Join-Path $build 'test-publish'
+    dotnet publish Sufler.csproj -r win-x64 --self-contained true -p:BrowserTest=true -c Release -o $testApp
+    if ($LASTEXITCODE){throw 'Cannot compile browser tests'}
+    Copy-Item "$app\MiniSkydive" "$testApp\MiniSkydive" -Recurse -Force
+    Copy-Item ".\tests\browser" "$testApp\fixtures" -Recurse -Force
+    Copy-Item "$app\model" "$testApp\model" -Recurse -Force
+    Run-SuflerTest $testApp 'chrome' '--test-chrome'
 }
 
 Set-Content -Path "$app\sufler4.marker" -Value "4"

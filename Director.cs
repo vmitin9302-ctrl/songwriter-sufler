@@ -138,7 +138,7 @@ sealed partial class AppWindow {
         var spoken=new CheckBox{Content="Голосовые команды без меток",IsChecked=marked.Count==0,IsEnabled=marked.Count>0,Foreground=Green,FontSize=17,FontWeight=FontWeights.Bold,Margin=new Thickness(6)};
         var bare=new CheckBox{Content="Нажимать и по одному названию без «нажми»",IsChecked=false,Foreground=Paper,FontSize=15,Margin=new Thickness(6)};
         var options=Stack(T("Говори отдельной фразой. «Нажми Все функции», «Открой Песни» или «Наведи на Песни». После короткой паузы суфлёр выполнит одну команду.",14,Muted),
-            bare,T("С этой галочкой отдельное «Песни» тоже откроет раздел. Для обычного рассказа оставь её выключенной.",13,Muted));
+            bare,T("Отдельное «Песни» откроет раздел. Похожие слова могут вызвать переход. Для обычного рассказа оставь галочку выключенной.",13,Muted));
         var markedList=new StackPanel();
         void SwitchMode(){
             bool byName=spoken.IsChecked==true;
@@ -234,9 +234,9 @@ sealed partial class AppWindow {
         try{
             if(!MiniSkydive.Displays().Contains(sessionPlan.Display))
                 throw new IOException("Изменилось расположение мониторов. Открой «Показ в Chrome» ещё раз.");
-            using var pointer=MiniSkydive.Prepare();
             string selected=cue.Action is "@ИНСТРУМЕНТАЛ" or "@СТУДИЯ_МУЗЫКА"?sessionPlan.Instrument:sessionPlan.Track;
-            string result=await ChromeDemo.RunAsync(cue.Action,selected,sessionPlan.Window,cts.Token);
+            string result;
+            using(MiniSkydive.Prepare())result=await ChromeDemo.RunAsync(cue.Action,selected,sessionPlan.Window,cts.Token);
             if(move!=cts||plan!=sessionPlan)return;
             cts.Token.ThrowIfCancellationRequested();
             move=null;
@@ -294,6 +294,10 @@ sealed partial class AppWindow {
         ApplySpeech("открою раздел с песнями",true);
         check(limit==3&&line==1&&manual.Visibility==Visibility.Collapsed&&!EndOfCommand(true),"free speech never fires script directives");
         Panic();check(plan==null&&move==null,"emergency disarms");
+        Read(new Project{Script="Открываю Песни.\nЗдесь можно выбрать трек.",Title="Без меток"});
+        BeginWindow(0);
+        check(ReadCommand("открываю песни")==2&&ReadCommand("открываю")==1&&ReadCommand("нажми все функции")==0&&
+            confirmed==0,"spoken command advances only matching script words after success");
         Read(new Project{Script="Сегодня я коротко расскажу про новую студию.\nОткрою раздел с песнями.\n@ПЕСНИ",Title="Пересказ"});
         plan=new ShowPlan(new MiniSkydive.Display(1,"2",-1920,0,1920,1080,false),new ChromeDemo.Binding(1,0,0),"Трек","");
         BeginWindow(0);

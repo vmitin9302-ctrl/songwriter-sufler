@@ -12,7 +12,7 @@ internal sealed class ButtonListener : IDisposable {
     static extern void vosk_recognizer_set_words(Decoder decoder,int enabled);
 
     static readonly string[] Click=[
-        "открой","открываю","нажми","нажимаю"
+        "открой","открываю","нажми","нажимаю","перейди на"
     ];
     static readonly string[] Hover=["наведи на","наведи мышку на","наведи курсор на"];
     static readonly string[] Controls=["на кнопку","кнопку","на","раздел","вкладку"];
@@ -55,6 +55,7 @@ internal sealed class ButtonListener : IDisposable {
                 lines.Add("не "+name);
                 if(name is "песни" or "медиа" or "главную" or "чарты" or "тарифы" or "мои тексты" or "мои релизы" or "публикацию музыки" or "мою артист страницу"){
                     for(int i=0;i<25;i++)lines.Add("открой "+name);
+                    if(name=="песни")for(int i=0;i<20;i++)lines.Add("открой песни");
                     for(int i=0;i<4;i++){
                         lines.Add("кнопку "+name);
                         lines.Add("на "+name);
@@ -70,6 +71,10 @@ internal sealed class ButtonListener : IDisposable {
                     lines.Add("как "+verb);
                 }
             if(bare){
+                // Vosk estimates transition weights from repeated examples.
+                // Balance this single-word destination against the many longer
+                // phrases starting with it. This changes no confidence checks.
+                if(names.Contains("главная"))for(int i=0;i<125;i++)lines.Add("главная");
                 lines.AddRange(names);
                 foreach(var name in names){
                     if(name is "песни" or "все функции")lines.Add("кнопка "+name);
@@ -96,6 +101,7 @@ internal sealed class ButtonListener : IDisposable {
                 if(name=="все"&&rest==name&&names.Contains("все функции"))return default;
                 return name==null?default:new(name,click,false);
             }
+            if(bare&&text=="на главную"&&names.Contains("главную"))return new("главную",true,true);
             if(!bare||!names.Contains(text)||text.Length<5||text is "назад" or "закрыть" or "далее" or "наведи"
                 ||Click.Contains(text)||Hover.Contains(text)||Guards.Contains(text))return default;
             return new(text,true,true);
@@ -213,16 +219,17 @@ internal sealed class ButtonListener : IDisposable {
     public static void Check(Action<bool,string> check){
         var commands=new Commands(["песни","все функции","убрать вокал","фотоконкурс","мои релизы"],false);
         check(commands.Match("открой песни")==new Command("песни",true,false)
+            &&commands.Match("перейди на песни")==new Command("песни",true,false)
             &&commands.Match("нажми все функции").Click
             &&commands.Match("нажми на кнопку убрать вокал").Name=="убрать вокал"
             &&commands.Match("открываю фотоконкурс").Name=="фотоконкурс","complete voice commands");
         check(commands.Match("наведи на песни")==new Command("песни",false,false)
             &&commands.Match("наведи курсор на мои релизы")==new Command("мои релизы",false,false),"hover never clicks");
-        foreach(var phrase in new[]{"","песни","я нажми песни","не открой песни","открой не песни","стоп нажми песни",
+        foreach(var phrase in new[]{"","песни","перейди не на песни","перейди на песни стоп","не перейди на песни","я нажми песни","не открой песни","открой не песни","стоп нажми песни",
             "нажми песни стоп","нажми песни и","нажми все","открой песни [unk]","открой песни открой песни"})
             check(commands.Match(phrase)==default,"reject incomplete or unsafe command: "+phrase);
-        var bare=new Commands(["песни","песни эй ай","все","все функции","все функции раздела","медиа","медиа раздел","стоп","нет","кнопку песни"],true);
-        check(bare.Match("песни").Bare&&bare.Match("все функции").Bare&&bare.Match("все")==default
+        var bare=new Commands(["главную","песни","песни эй ай","все","все функции","все функции раздела","медиа","медиа раздел","стоп","нет","кнопку песни"],true);
+        check(bare.Match("на главную")==new Command("главную",true,true)&&bare.Match("песни").Bare&&bare.Match("все функции").Bare&&bare.Match("все")==default
             &&bare.Match("нажми все")==default&&bare.Match("медиа").Bare
             &&bare.Match("стоп")==default&&bare.Match("нажми кнопку песни")==default,"bare labels opt-in and ambiguity");
         using var sample=JsonDocument.Parse("""{"result":[{"word":"нажми","start":0.08,"end":0.49,"conf":1},{"word":"песни","start":0.51,"end":0.94,"conf":0.75}]}""");
