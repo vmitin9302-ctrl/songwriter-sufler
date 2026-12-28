@@ -20,7 +20,7 @@ try{
  }
  const bundle=buildSync({
   entryPoints:["main.jsx"],nodePaths:[modules],
-  alias:{"liquid-card":resolve(upstream,"src/components/liquid-glass/glass-card.tsx")},
+  alias:{react:join(modules,"react"),"liquid-card":resolve(upstream,"src/components/liquid-glass/glass-card.tsx")},
   define:{"process.env.NODE_ENV":'"production"'},jsx:"automatic",target:"chrome115",
   write:false,minify:true,charset:"utf8",bundle:true,legalComments:"none"
  }).outputFiles[0].text
