@@ -22,7 +22,7 @@ static partial class ChromeDemo {
         [ControlType.Thumb]="Бегунок", [ControlType.DataGrid]="Таблица", [ControlType.DataItem]="Строка таблицы",
         [ControlType.ToolBar]="Панель инструментов", [ControlType.HeaderItem]="Заголовок столбца"
     };
-    const int ScanLimit=500;
+    const int ScanLimit=3000;
     static bool ReadCurrent(Page page)=>page!=null&&ReadAllowed(Value(page.Document),out var uri)&&uri==page.Url;
 
     // One provider round trip for the filtered subtree. ValuePattern is never
@@ -70,12 +70,12 @@ static partial class ChromeDemo {
         string selected="";
         int inspected=0;
         void Visit(E parent,string section,int depth,bool editor,bool frame){
-            if(depth>48||found.Count>=ScanLimit||inspected>=5000)return;
+            if(depth>48||found.Count>=ScanLimit||inspected>=20000)return;
             var children=parent.CachedChildren;
             if(children==null)return;
             foreach(E e in children){
                 token.ThrowIfCancellationRequested();
-                if(found.Count>=ScanLimit||++inspected>5000)break;
+                if(found.Count>=ScanLimit||++inspected>20000)break;
                 if(e.Cached.IsPassword)continue;
                 var type=e.Cached.ControlType;
                 var id=e.Cached.AutomationId;

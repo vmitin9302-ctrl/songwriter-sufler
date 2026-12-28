@@ -74,10 +74,10 @@ static partial class ChromeDemo {
         Add("УЛУЧШИТЬ_ЗВУЧАНИЕ","Студия · песня",song,new([],"sound"));
         Add("ИНСТРУМЕНТАЛ","Студия · инструментал",song,new([],"sound"));
         Add("ВСЕ_ФУНКЦИИ","Все функции",home,new(["Все функции"],Id:"toolsToggleBtn",Prefix:true),true,"tools");
-        Add("КЛОНИРОВАТЬ_ГОЛОС","Клонировать голос",home,new(["Клонировать голос"],Scope:"toolsGrid",Prefix:true),true,"voice-clone");
+        Add("КЛОНИРОВАТЬ_ГОЛОС","Клонировать голос",home,new(["Клонировать голос"],Css:"act",Prefix:true),true,"voice-clone");
         Add("ПУБЛИКАЦИЯ","Публикация музыки",home,new(["Публикация музыки"],"heading"));
         Add("ЗАГРУЗИТЬ_НАВЕСТИ","Загрузить на площадки",home,new(["Загрузить на площадки"],Css:"pub-cta"));
-        Add("МОИ_РЕЛИЗЫ_НАВЕСТИ","Мои релизы",home,new(["Мои релизы"],Scope:"pubLast",Prefix:true));
+        Add("МОИ_РЕЛИЗЫ_НАВЕСТИ","Мои релизы",home,new(["Мои релизы"],Css:"pub-item",Prefix:true));
         return all;
     }
 }

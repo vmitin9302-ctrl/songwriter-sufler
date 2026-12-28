@@ -64,6 +64,7 @@ static partial class ChromeDemo {
                     var elements=page.Document.FindAll(TreeScope.Descendants,Condition.TrueCondition);
                     foreach(AutomationElement el in elements.Cast<AutomationElement>().Take(100)){
                         var c=el.Current;
+                        if(c.ControlType==ControlType.Document)Log("Document value "+Value(el));
                         Log($"UIA {c.ControlType.ProgrammaticName} #{c.AutomationId} .{c.ClassName} [{c.Name}] {c.BoundingRectangle} off={c.IsOffscreen} scroll={el.TryGetCurrentPattern(ScrollItemPattern.Pattern,out _)}");
                     }
                     return true;

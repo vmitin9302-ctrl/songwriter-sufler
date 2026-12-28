@@ -71,7 +71,8 @@ static partial class ChromeDemo {
                 }else if(frameOwner==null||!Same(frameOwner,node)||node.Current.AutomationId=="RootWebArea"
                     ||CleanLabel(node.Current.Name)!=EditorCaption)return false;
             }
-            if(depth>0&&!inScope&&ScopeIs(node,scope))inScope=true;
+            if(depth>0&&!inScope&&(ScopeIs(node,scope)||
+                scope is "trackMenuModal" or "trackMenuList"&&node.Current.Name==TrackCaption&&(type==ControlType.Window||type==ControlType.Group)))inScope=true;
         }
         return false;
     }
@@ -100,10 +101,8 @@ static partial class ChromeDemo {
     }
     static bool UniqueEditorBack(E button,E editor,CancellationToken token){
         if(editor==null||!Visible(button)||button.Current.Name!=""||!Css(button,"circ")||Css(button,"back"))return false;
-        var header=ParentOf(button);
-        if(header==null||Same(header,editor)||header.Current.ControlType==ControlType.Document)return false;
-        var siblings=Search(header,By(E.ControlTypeProperty,ControlType.Button),token).Where(Visible).ToList();
-        if(siblings.Count!=2||!Same(siblings[0],button)||siblings[1].Current.Name!="Избранное")return false;
+        var siblings=Search(editor,By(E.ControlTypeProperty,ControlType.Button),token).Take(2).ToList();
+        if(siblings.Count!=2||!Same(siblings[0],button)||siblings[1].Current.Name!="Избранное"||!Visible(siblings[1]))return false;
         var left=button.Current.BoundingRectangle;var right=siblings[1].Current.BoundingRectangle;
         return left.Right<right.Left&&Math.Abs(left.Top-right.Top)<Math.Max(left.Height,right.Height)
             &&!Search(editor,By(E.NameProperty,"К оформлению"),token).Any(Visible);
@@ -114,14 +113,22 @@ static partial class ChromeDemo {
         if(!item.Current.IsEnabled&&r.Kind is not ("any" or "heading" or "text"))return false;
         if(r.Id!=""&&item.Current.AutomationId!=r.Id.TrimStart('#'))return false;
         string raw=item.Current.Name??"";
-        if(!ContextOf(page,item,r.Scope,out var editor))return false;
+        if(!ContextOf(page,item,r.Scope=="tabs"?"":r.Scope,out var editor))return false;
         if(r.Css!=""&&!Css(item,r.Css)){
             // Chromium sometimes omits an HTML class. A stable ID can still
             // identify a node, but a conflicting class must not be ignored.
             if(!string.IsNullOrEmpty(item.Current.ClassName)||r.Id=="")return false;
         }
         if(r.Kind=="editorBack")return type==ControlType.Button&&UniqueEditorBack(item,editor,token);
-        if(EditorUrl(page.Url)&&r.Scope=="tabs"&&editor==null)return false;
+        if(r.Scope=="tabs"){
+            if(editor==null||type!=ControlType.Button)return false;
+            // Chrome flattens unnamed divs. Require the actual ordered tab strip
+            // in the named editor, independent of the surrounding CSS container.
+            var strip=Search(editor,By(E.ControlTypeProperty,ControlType.Button),token).Take(48).ToList();
+            string[] labels=[Route(page.Url)=="gift"?"Открытие":"Дизайн","Цвет","Фото","Текст","Эффекты","Форма","Шрифт","Визуализатор"];
+            int pos=strip.FindIndex(b=>Same(b,item))-Array.IndexOf(labels,raw);
+            if(pos<0||pos+labels.Length>strip.Count||!strip.Skip(pos).Take(labels.Length).Select(b=>b.Current.Name).SequenceEqual(labels))return false;
+        }
         if(r.Kind=="option"){
             bool thumb=Css(item,"thumb");
             return type==ControlType.Button&&editor!=null&&(thumb||Css(item,"chip"))
@@ -168,6 +175,36 @@ static partial class ChromeDemo {
     }
     static bool SoundLabel(string label)=>AcceptedCaption("✦ Улучшить звучание",label,true)
         ||AcceptedCaption("Улучшить звучание",label,true)||CleanLabel(label)=="Сравнить версии";
+    // Chrome may omit every non-semantic DIV including .song-card.
+    // In the accessibility order each row starts with play, then its unique
+    // title and menu. Never cross the next row or accept an unrelated button.
+    static E FlatTrack(Page page,string track,string kind,CancellationToken token){
+        var filter=new OrCondition(By(E.ControlTypeProperty,ControlType.Button),By(E.NameProperty,track));
+        var req=new CacheRequest();
+        req.Add(E.NameProperty);req.Add(E.ClassNameProperty);req.Add(E.ControlTypeProperty);
+        List<E> nodes;
+        using(req.Activate())nodes=Search(page.Document,filter,token).ToList();
+        bool Lead(E e)=>e.Cached.ControlType==ControlType.Button&&
+            (e.Cached.Name is "Слушать" or "Пауза"||e.Cached.Name=="Скачать"&&e.Cached.ClassName=="song-dl");
+        var titles=nodes.Where(x=>x.Cached.Name==track&&x.Cached.ControlType==ControlType.Text).ToList();
+        Unique(titles.Count);
+        if(titles.Count!=1||!ContextOf(page,titles[0],"",out _))return null;
+        int index=nodes.IndexOf(titles[0]);
+        if(index<1||!Lead(nodes[index-1]))return null;
+        var row=nodes.Skip(index+1).TakeWhile(e=>!Lead(e)).ToList();
+        var menus=row.Where(e=>e.Cached.Name=="Действия"&&e.Cached.ClassName.Split(' ').Contains("song-menu")).ToList();
+        if(menus.Count!=1)return null;
+        var menu=menus[0];
+        var play=nodes[index-1].Current.BoundingRectangle;
+        var title=titles[0].Current.BoundingRectangle;
+        var bounds=menu.Current.BoundingRectangle;
+        if(title.IsEmpty||bounds.IsEmpty||play.IsEmpty||title.Left<play.Left||title.Left>=bounds.Left||
+            title.Bottom<bounds.Top-12||title.Top>bounds.Bottom+12||play.Bottom<bounds.Top||play.Top>bounds.Bottom)return null;
+        if(kind=="title")return titles[0];
+        if(kind!="sound")return menu;
+        var sounds=row.Skip(row.IndexOf(menu)+1).Where(e=>SoundLabel(e.Cached.Name)&&e.Cached.ClassName.Split(' ').Contains("soundbtn")).ToList();
+        return sounds.Count==1?sounds[0]:null;
+    }
     static E TrackItem(Page page,string track,string kind,CancellationToken token){
         if(!SongsPage(page.Url.AbsolutePath)||!SafeTitle(track))return null;
         List<(E title,E item)> rows=new();
@@ -201,7 +238,7 @@ static partial class ChromeDemo {
                 rows.Add((title,item));Unique(rows.Count);break;
             }
         }
-        var result=rows.SingleOrDefault().item;
+        var result=rows.Count==0?FlatTrack(page,track,kind,token):rows.SingleOrDefault().item;
         return result!=null&&result.Current.IsEnabled&&ContextOf(page,result,"",out _)&&!Css(result,"is-disabled")?result:null;
     }
     static bool MatchesTrack(Page page,string track,CancellationToken token){
