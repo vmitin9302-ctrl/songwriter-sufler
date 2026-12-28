@@ -1,10 +1,10 @@
 ﻿[Setup]
-AppId=Songwriter.Sufler.Desktop4
-AppName=Суфлёр 4
-AppVersion=4.3.1
+AppId=Songwriter.Sufler.Desktop5
+AppName=Суфлёр 5
+AppVersion=5.0.0
 AppPublisher=Songwriter Sufler
-DefaultDirName={localappdata}\Programs\Songwriter Sufler 4
-DefaultGroupName=Суфлёр 4
+DefaultDirName={localappdata}\Programs\Songwriter Sufler 5
+DefaultGroupName=Суфлёр 5
 DisableProgramGroupPage=yes
 DisableDirPage=no
 PrivilegesRequired=lowest
@@ -22,18 +22,11 @@ CloseApplications=yes
 Name: "ru"; MessagesFile: "compiler:Languages\Russian.isl"
 [Files]
 Source: "work\publish\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
-[InstallDelete]
-Type: files; Name: "{app}\Rehearsal\Sufler-Rehearsal.html"
-Type: files; Name: "{app}\Rehearsal\licenses\Liquid-Glass.txt"
-Type: files; Name: "{app}\Rehearsal\licenses\React.txt"
-Type: files; Name: "{app}\Rehearsal\licenses\Manrope-OFL.txt"
-Type: dirifempty; Name: "{app}\Rehearsal\licenses"
-Type: dirifempty; Name: "{app}\Rehearsal"
 [Icons]
-Name: "{userdesktop}\Суфлёр 4"; Filename: "{app}\Sufler.exe"; WorkingDir: "{app}"
-Name: "{userprograms}\Суфлёр 4"; Filename: "{app}\Sufler.exe"; WorkingDir: "{app}"
+Name: "{userdesktop}\Суфлёр 5"; Filename: "{app}\Sufler.exe"; WorkingDir: "{app}"
+Name: "{userprograms}\Суфлёр 5"; Filename: "{app}\Sufler.exe"; WorkingDir: "{app}"
 [Run]
-Filename: "{app}\Sufler.exe"; Description: "Открыть Суфлёр 4"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\Sufler.exe"; Description: "Открыть Суфлёр 5"; Flags: nowait postinstall skipifsilent
 
 
 [Code]
@@ -44,8 +37,8 @@ begin
   Result := True;
   if CurPageID = wpSelectDir then begin
     Target := AddBackslash(WizardDirValue);
-    if FileExists(Target + 'Sufler.exe') and not FileExists(Target + 'sufler4.marker') then begin
-      MsgBox('В этой папке уже установлен другой Суфлёр. Выбери отдельную папку для версии 4.', mbError, MB_OK);
+    if FileExists(Target + 'Sufler.exe') and not FileExists(Target + 'sufler5.marker') then begin
+      MsgBox('В этой папке уже установлен другой Суфлёр. Выбери отдельную папку для версии 5.', mbError, MB_OK);
       Result := False;
     end;
   end;
@@ -57,6 +50,6 @@ var
 begin
   Target := AddBackslash(WizardDirValue);
   Result := '';
-  if FileExists(Target + 'Sufler.exe') and not FileExists(Target + 'sufler4.marker') then
-    Result := 'Для Суфлёра 4 нужна отдельная папка.';
+  if FileExists(Target + 'Sufler.exe') and not FileExists(Target + 'sufler5.marker') then
+    Result := 'Для Суфлёра 5 нужна отдельная папка.';
 end;

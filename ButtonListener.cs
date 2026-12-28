@@ -35,8 +35,11 @@ internal sealed class ButtonListener : IDisposable {
     sealed class Commands {
         readonly HashSet<string> names;
         readonly bool bare;
+        readonly IntentRu.Screen intents;
         public Commands(IEnumerable<string> keys,bool bare){
             names=new(keys.Where(s=>!string.IsNullOrWhiteSpace(s)&&!Cancel(s)),StringComparer.Ordinal);
+            intents=new IntentRu.Screen(names);
+            names.RemoveWhere(n=>n.StartsWith(IntentRu.Marker,StringComparison.Ordinal));
             this.bare=bare;
         }
         public string Grammar(){
@@ -82,10 +85,12 @@ internal sealed class ButtonListener : IDisposable {
                         for(int i=0;i<15;i++)lines.Add(name);
                 }
             }
+            lines.AddRange(intents.Grammar());
             return JsonSerializer.Serialize(lines,new JsonSerializerOptions{Encoder=JavaScriptEncoder.UnsafeRelaxedJsonEscaping});
         }
         public Command Match(string text){
             if(string.IsNullOrWhiteSpace(text)||Cancel(text))return default;
+            string destination=intents.Match(text);
             foreach(string verb in Hover.Concat(Click)){
                 if(!text.StartsWith(verb+" ",StringComparison.Ordinal))continue;
                 bool click=!verb.StartsWith("наведи",StringComparison.Ordinal);
@@ -99,8 +104,10 @@ internal sealed class ButtonListener : IDisposable {
                     name=shorter;
                 }
                 if(name=="все"&&rest==name&&names.Contains("все функции"))return default;
-                return name==null?default:new(name,click,false);
+                if(name!=null)return new(name,click,false);
+                return !click||destination==null?default:new(destination,true,false);
             }
+            if(destination!=null)return new(destination,true,false);
             if(bare&&text=="на главную"&&names.Contains("главную"))return new("главную",true,true);
             if(!bare||!names.Contains(text)||text.Length<5||text is "назад" or "закрыть" or "далее" or "наведи"
                 ||Click.Contains(text)||Hover.Contains(text)||Guards.Contains(text))return default;
@@ -124,7 +131,7 @@ internal sealed class ButtonListener : IDisposable {
     public string Phrase {get;private set;}="";
     public ButtonListener(RussianModel model,string[] names,bool bare=false){
         this.model=model;
-        commands=new(names.Where(n=>!string.IsNullOrWhiteSpace(n)&&n.Split(' ').All(model.Contains)),bare);
+        commands=new(names.Where(n=>!string.IsNullOrWhiteSpace(n)&&(n.StartsWith(IntentRu.Marker,StringComparison.Ordinal)||n.Split(' ').All(model.Contains))),bare);
         grammar=commands.Grammar();
         pause=bare?Rate*480/1000:EndSamples;
         Open();

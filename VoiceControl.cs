@@ -53,7 +53,7 @@ sealed partial class AppWindow {
     async void SpokenAction(ShowPlan live,ChromeDemo.ButtonScreen screen,string name,bool click,string phrase){
         if(project==null||move!=null||!live.Spoken||plan!=live||voice==null)return;
         int before=confirmed,end=ReadCommand(phrase),next=limit;
-        Stop();
+        var lease=PauseForChrome(true);
         int ticket=session;
         status.Text=stageStatus.Text=CommandTitle(name,click);
         feedback.Text="Отпусти мышь. F8 — стоп.";go.Content="Остановить";
@@ -67,16 +67,17 @@ sealed partial class AppWindow {
                         RestoreConfirmed();PaintWords(true);complete=true;Disarm();PaintPlan();
                         status.Text=stageStatus.Text="Сценарий прочитан";feedback.Text=result;go.Content="Ещё раз";return;
                     }
-                    Jump(next);
+                    Jump(next,keepCarry:lease!=null);
                     if(cues[next].Screen)return;
                 }else RestoreConfirmed();
             }
-            ToggleMic();
+            if(end>before){previousCue=Math.Max(0,line-1);lastEnd=DateTime.UtcNow;}
+            ResumeReading(lease);lease=null;
         }catch(Exception ex){
             if(plan!=live||ticket!=session)return;
             status.Text="Команда на паузе";feedback.ToolTip=feedback.Text=stageStatus.Text=StopReason(ex)+"   ·   Пробел — продолжить";
             go.Content="Продолжить";
-        }
+        }finally{DiscardCarry(lease);}
     }
 
     // Reuse the monitor binding, microphone, emergency hotkey and dispatcher
@@ -126,15 +127,19 @@ sealed partial class AppWindow {
                 names.Text=press.Length==0?"На этом экране доступно только наведение.":string.Join("   ·   ",press);
                 point.Text=string.Join("   ·   ",screen.Examples(false));
                 if(point.Text=="")point.Text="Нет доступных названий для наведения.";
-                var v=new Voice(DeviceIndex(),db.Room);voice=v;
+                var v=new Voice(DeviceIndex(),db.Room){ProtectPlayback=db.Protect};voice=v;
+                v.Playback+=active=>Dispatcher.InvokeAsync(()=>{
+                    if(v!=voice)return;
+                    blocked=active;signal.Text=active?"Звучит аудио   ·   жду тишины":"Слушаю";level.Value=0;
+                });
                 v.Level+=x=>Dispatcher.InvokeAsync(()=>{if(v==voice)level.Value=x;});
                 v.Button+=(name,click,_)=>Dispatcher.InvokeAsync(()=>{
-                    if(ticket==session&&v==voice&&ready&&plan==live)Run(screen,name,click);
+                    if(ticket==session&&v==voice&&ready&&!blocked&&plan==live)Run(screen,name,click);
                 });
                 v.Failed+=s=>Dispatcher.InvokeAsync(()=>{if(ticket==session&&v==voice)Pause(s);});
                 await v.Start(null,screen.Names,live.Bare);
                 if(ticket!=session||v!=voice||plan!=live)return;
-                ready=true;level.Value=0;signal.Text="Слушаю";retry.IsEnabled=true;
+                ready=true;level.Value=0;if(!blocked)signal.Text="Слушаю";retry.IsEnabled=true;
                 if(!result.Text.StartsWith("Готово")&&!result.Text.StartsWith("Указатель"))result.Text="Произнеси одну команду и сделай короткую паузу.";
             }catch(Exception e){if(ticket==session&&plan==live)Pause(StopReason(e));}
         }

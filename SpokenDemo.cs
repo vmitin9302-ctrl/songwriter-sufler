@@ -29,7 +29,10 @@ static partial class ChromeDemo {
             conflicts.Remove(key);choices[key]=candidate;
         }
         public Choice Find(string name,bool click)=>conflicts.Contains((name,click))?null:choices.GetValueOrDefault((name,click));
-        public string[] Names=>choices.Keys.Where(k=>!conflicts.Contains(k)).Select(k=>k.Item1).Distinct().ToArray();
+        // Send only reviewed capabilities alongside the acoustic vocabulary.
+        // A learned label or a local tab cannot grant a new destination.
+        public string[] Names=>choices.Keys.Where(k=>!conflicts.Contains(k)).Select(k=>k.Item1).Distinct()
+            .Concat(IntentRu.Endpoints.Where(e=>Find(e.Name,true)?.Tag==e.Tag).Select(e=>IntentRu.Marker+e.Tag)).ToArray();
         public string[] Examples(bool click)=>choices.Where(x=>x.Key.Item2==click&&!conflicts.Contains(x.Key))
             .OrderByDescending(x=>x.Value.Rank).Select(x=>x.Value.Label).Distinct().ToArray();
     }
@@ -245,6 +248,9 @@ static partial class ChromeDemo {
         check(screen.Find("песни",true)?.Tag=="@ПЕСНИ"&&screen.Find("песни",false)!=null&&
             screen.Find("убрать вокал",true)?.Tag=="@УБРАТЬ_ВОКАЛ"&&screen.Find("создать инструментал",true)?.Tag=="+instrument",
             "direct speech, hover and implicit navigation");
+        check(new IntentRu.Screen(new(screen.Names)).Match("переходим к песням")=="песни"&&
+            new IntentRu.Screen(new(help.Names)).Match("переходим к песням")==null,
+            "paraphrase cannot bypass current route");
         check(screen.Find("подсказки",true)?.Trail==hidden.Trail&&!MemoryPanels([hidden with{Trail="@ТРЕК>D|x|Подсказки"}]).Any(),
             "voice memory limited to public structural panels");
         check(screen.Find("удалить",true)==null&&screen.Find("оплатить",true)==null&&screen.Find("правила конкурса",true)==null&&

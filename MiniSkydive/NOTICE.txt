@@ -51,6 +51,7 @@ Requests one guarded move to a physical desktop pixel. Negative values are
 valid on displays to the left of or above the primary display. Exit code 0
 means success, 2 invalid arguments or target, 3 cancelled, 4 unavailable.
 python.exe -I -B pointer.py --session
-Sufler sends one ASCII "X Y" line at a time over redirected standard input
+Sufler sends one ASCII "X Y [FROM_X FROM_Y]" line at a time over redirected standard input
 and waits for a status line on standard output. The helper exits on EOF
 or the first failure. It does not retain coordinates for the next move.
+The optional start coordinates let the helper yield to manual movement.

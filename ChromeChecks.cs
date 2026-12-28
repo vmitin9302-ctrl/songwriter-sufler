@@ -42,6 +42,15 @@ static partial class ChromeDemo {
             Log("Chrome control map: "+scan.Count);
             if(!scan.Any(i=>i.Id=="contest"))throw new IOException("Contest missing from scan.");
             if(!GetPhysicalCursorPos(out _)||GetForegroundWindow()==IntPtr.Zero)throw new IOException("No interactive desktop.");
+            var beforePreview=MouseAnchor();
+            await PreviewAsync("@ФОТОКОНКУРС","",b,token);
+            await PreviewAsync("@ПЕСНИ","",b,token);
+            if(!Near(beforePreview,MouseAnchor(),0)||predicted?.Tag!="@ПЕСНИ"||
+                !await Inspect(()=>AtPoint(predicted.Target,false)&&!ToolsExpanded(MustStay(b,HomePath)),token))
+                throw new IOException("Read-only preview changed the page or lost the visible button.");
+            if(await ReadyForRetake("@СТУДИЯ_ВОКАЛ","Проверка звука",b,token))
+                throw new IOException("Retake should not enter the studio or select a track.");
+            Log("Visible and offscreen preview, retake refuses a different screen OK");
             await PointAsync(b.Monitor,scan.First(i=>i.Id=="toolsToggleBtn"),token);
             Log("Chrome map hover OK");
             await RunAsync("@ПОКАЗАТЬ /webapp/ | Песни","",b,token);
@@ -73,6 +82,16 @@ static partial class ChromeDemo {
             await Inspect(()=>MustStay(b,"/webapp/"),token);
             await AudioCommand("label",true,"+песни");
             await Inspect(()=>MustStay(b,"/webapp/songs"),token);
+            var tracks=await TrackStatusAsync("Проверка звука","Нет такого трека",b,token);
+            if(!tracks.Contains("название найдено")||!tracks.Contains("нет точного совпадения"))
+                throw new IOException("Track preflight missed the known or missing row.");
+            if(!await ReadyForRetake("@ПЕСНИ","",b,token))
+                throw new IOException("Retake did not return to the checked home page.");
+            await Inspect(()=>MustStay(b,HomePath),token);
+            await PreviewAsync("@ПЕСНИ","",b,token);
+            await RunAsync("@ПЕСНИ","",b,token);
+            await Inspect(()=>MustStay(b,"/webapp/songs"),token);
+            Log("Read-only track preflight, last link reversal and prepared command OK");
             bool blocked=false;
             try{await SpeakAsync(original,"главная",true,"","",token);}
             catch(IOException){blocked=true;}

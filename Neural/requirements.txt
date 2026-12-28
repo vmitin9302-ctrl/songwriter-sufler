@@ -1,0 +1,7 @@
+faster-whisper==1.2.1
+huggingface-hub==0.36.2
+ctranslate2==4.6.3
+av==16.0.1
+tokenizers==0.22.1
+onnxruntime==1.23.2
+numpy==2.3.5

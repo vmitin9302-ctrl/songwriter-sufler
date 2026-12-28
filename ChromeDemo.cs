@@ -180,12 +180,15 @@ static partial class ChromeDemo {
     public static async Task PointAsync(long monitor,Seen seen,CancellationToken token){
         if(!await Busy.WaitAsync(0,token))throw new InvalidOperationException("Подожди завершения текущего движения.");
         try{
+            var initial=MouseAnchor();
             var target=await Inspect(()=>{
                 var page=Discover(monitor,true);
+                KeepMouse(initial);
                 return FocusOk(page.H)?FindSeen(page,seen,monitor,true,token):null;
             },token);
             if(target==null||!await Inspect(()=>AtPoint(target,false),token))throw new IOException("Кнопка недоступна. Открой этот экран и обнови карту.");
-            await MiniSkydive.AimAsync(target.Pt.X,target.Pt.Y,token);
+            KeepMouse(initial);
+            await MiniSkydive.AimFromAsync(initial.X,initial.Y,target.Pt.X,target.Pt.Y,token);
             if(!await Inspect(()=>Chrome(target.Page.H,monitor,target.Page.Pid)&&FocusOk(target.Page.H)&&ReadCurrent(target.Page)&&AtPoint(target,true),token))
                 throw new IOException("Окно изменилось. Считай его снова.");
         }finally{Busy.Release();}
@@ -206,6 +209,10 @@ static partial class ChromeDemo {
         var pair=new[]{Down(2),Down(4)};
         token.ThrowIfCancellationRequested();
         if(GetAsyncKeyState(0x77)<0)throw new OperationCanceledException(token);
+        KeepMouse(target.Pt);
+        if(!FocusOk(target.Page.H)||GetAncestor(WindowFromPoint(target.Pt),2)!=target.Page.H)
+            throw new IOException("Окно изменилось. Нажатие отменено.");
+        token.ThrowIfCancellationRequested();
         var n=SendInput(2,pair,Marshal.SizeOf<Packet>());
         if(n==1)SendInput(1,[pair[1]],Marshal.SizeOf<Packet>());
         if(n!=2)throw new IOException("Windows не приняла нажатие. Проверь права Chrome и суфлёра.");
@@ -258,6 +265,7 @@ static partial class ChromeDemo {
             return await ReplayBoundAsync(b,item,track,token).ConfigureAwait(false);
         }
         if(!TextTools.HoverTag(action)&&!Steps.ContainsKey(action))throw new IOException("Неизвестная метка.");
+        var anchor=MouseAnchor();
         var prerequisites=await Inspect(()=>{
             var current=Current(b,true);
             if(current==null||!FocusOk(b.H))throw new IOException("Проверь окно Сонграйтера в Chrome.");
@@ -271,13 +279,15 @@ static partial class ChromeDemo {
         },token).ConfigureAwait(false);
         foreach(var next in prerequisites){
             token.ThrowIfCancellationRequested();
-            await RunOne(next,track,b,token,false,origin).ConfigureAwait(false);
+            await RunOne(next,track,b,token,false,origin,mouse:anchor).ConfigureAwait(false);
+            anchor=MouseAnchor();
             origin=null;
             await Task.Delay(170,token).ConfigureAwait(false);
         }
-        return await RunOne(action,track,b,token,false,origin).ConfigureAwait(false);
+        return await RunOne(action,track,b,token,false,origin,finish:true,mouse:anchor).ConfigureAwait(false);
     }
-    static async Task<string> RunOne(string action,string track,Binding b,CancellationToken token,bool pointOnly=false,Page origin=null){
+    static async Task<string> RunOne(string action,string track,Binding b,CancellationToken token,bool pointOnly=false,Page origin=null,bool finish=false,bool retake=false,XY? mouse=null){
+        if(mouse is {} expected)KeepMouse(expected);
         if(TextTools.HoverTag(action))return await HoverFromScript(action,b,token).ConfigureAwait(false);
         if(!Steps.TryGetValue(action,out var step))throw new IOException("Неизвестная метка.");
         if(pointOnly)step=step with{Click=false};
@@ -292,67 +302,72 @@ static partial class ChromeDemo {
         if(!await Busy.WaitAsync(0,token).ConfigureAwait(false))throw new IOException("Дождись предыдущего движения.");
         try{
             Target target=null;
+            bool spoken=origin!=null;
+            var initial=mouse??MouseAnchor();
+            var hint=Volatile.Read(ref predicted);
+            if(hint==null||hint.Tag!=action||hint.Window!=b||pointOnly||retake)hint=null;
+            else Interlocked.CompareExchange(ref predicted,null,hint);
             var watch=Stopwatch.StartNew();
             do{
                 token.ThrowIfCancellationRequested();
                 try{
                     var found=await Inspect(()=>{
                         var page=Current(b);
-                        if(page==null||!FocusOk(page.H))return (false,(Target)null);
-                        if(origin!=null&&!SamePage(page,origin))throw new IOException("Страница сменилась. Команда отменена.");
+                        KeepMouse(initial);
+                        if(!FocusOk(b.H))throw new IOException("Окно перестало быть активным. Вернись в Chrome.");
+                        if(page==null)return (false,(Target)null);
+                        origin??=page;
+                        if(!SamePage(page,origin))throw new IOException("Страница сменилась. Команда отменена.");
                         if(!pointOnly&&step.Result is "home" or "songs" or "tools"&&IsExpected(page,step))return (true,(Target)null);
                         var resolved=Adapt(step,page);
                         CheckStep(resolved,page,track,token);
+                        if(retake&&!QuietForReturn(page,token))throw new IOException("Закрой меню вручную.");
+                        var prepared=Prepared(hint,b,page,resolved.Match,track,token);
+                        if(prepared!=null)return (false,prepared);
                         var t=Find(page,resolved.Match,track,b.Monitor,true,token);
                         return (false,t!=null&&AtPoint(t,false)?t:null);
                     },token).ConfigureAwait(false);
                     if(found.Item1)return "Раздел уже открыт.";
                     target=found.Item2;
-                }catch(ElementNotAvailableException){}
+                }catch(Exception e) when(Transient(e)){}
                 if(target!=null)break;
-                await Task.Delay(170,token).ConfigureAwait(false);
+                hint=null;
+                await Task.Delay(130,token).ConfigureAwait(false);
             }while(watch.ElapsedMilliseconds<3500);
             if(target==null)throw new IOException($"Не вижу «{step.Label}». Проверь страницу, название и видимость окна.");
-            await MiniSkydive.AimAsync(target.Pt.X,target.Pt.Y,token).ConfigureAwait(false);
-            await Task.Delay(origin!=null?55:125,token).ConfigureAwait(false);
-            await Inspect(()=>{
-                var page=Current(b);
-                if(!SamePage(page,target.Page)||!FocusOk(b.H))throw new IOException("Страница или активное окно изменились.");
-                var resolved=Adapt(step,page);
-                CheckStep(resolved,page,track,token);
-                var r=resolved.Match;
-                var now=Find(page,r,track,b.Monitor,false,token);
-                if(now==null||!Same(now.Item,target.Item)||now.Name!=target.Name||!AtPoint(now,true))
-                    throw new IOException("Кнопка сместилась или перекрыта. Проверь Chrome.");
-                if(step.Click){
-                    if(!CanClick(r)||!now.Item.Current.IsEnabled||!Allowed(Value(page.Document),out var uri)||page.Url!=uri)
-                        throw new IOException("Нажатие отменено, цель изменилась.");
-                    Click(now,token);
-                }
-                return true;
-            },token).ConfigureAwait(false);
+            target=await VerifyAndAct(target,initial,step,track,b,spoken,retake,token).ConfigureAwait(false);
             if(!step.Click)return "Указатель на «"+step.Label+"».";
             watch.Restart();
             do{
-                await Task.Delay(210,token).ConfigureAwait(false);
+                await Task.Delay(watch.ElapsedMilliseconds<450?100:220,token).ConfigureAwait(false);
                 try{
-                    var resultPage=await Inspect(()=>Current(b),token).ConfigureAwait(false);
-                    if(await Inspect(()=>IsExpected(resultPage,step),token).ConfigureAwait(false)){
+                    var resultPage=await Inspect(()=>{
+                        var p=Current(b);
+                        if(!FocusOk(b.H))throw new IOException("Нажатие выполнено. Окно сменилось, проверь результат.");
+                        return IsExpected(p,step)&&Confirmed(p,step,target,token)?p:null;
+                    },token).ConfigureAwait(false);
+                    if(resultPage!=null){
+                        if(!finish)KeepMouse(target.Pt);
                         if(Route(target.Page.Url)=="home"&&CompactScreens.Contains(Route(resultPage.Url))){compactSource=resultPage;compactViaHub=false;}
                         else if(!SamePage(resultPage,target.Page))compactSource=null;
                         token.ThrowIfCancellationRequested();
                         if(step.Result=="track")activeTrack=target;
                         else if(step.Result is "home" or "songs" or "formats" or "dismiss")activeTrack=null;
+                        if(finish){
+                            Volatile.Write(ref lastPassage,new Passage(b,action,target.Page.Url,resultPage,Environment.TickCount64));
+                            await RestPointer(b,target,resultPage,step,token).ConfigureAwait(false);
+                        }
                         return "Готово · "+step.Label;
                     }
-                }catch(ElementNotAvailableException){}
-            }while(watch.ElapsedMilliseconds<5000);
+                }catch(Exception e) when(Transient(e)){}
+            }while(watch.ElapsedMilliseconds<(step.Result=="studio"?12000:6500));
             if(action is "@СОЗДАТЬ_ПЕСНЮ" or "@СОЗДАТЬ_КАВЕР")GuardDialogs(await ScanBoundAsync(b,token));
             throw new IOException("Нажатие выполнено. Не вижу результата, проверь экран. Повтора не будет.");
         }catch(COMException){throw new IOException("Chrome обновляет страницу. Проверь результат на экране.");}
         finally{Busy.Release();}
     }
     public static void Check(Action<bool,string> check){
+        CheckPreview(check);
         CheckSpokenCatalog(check);CheckSpokenRoutes(check);ButtonListener.Check(check);
         CheckFind(check);CheckWalk(check);CheckTrails(check);CheckPanels(check);CheckPlans(check);CheckGuide(check);LearnedMap.Check(check);
         check(Marshal.SizeOf<Packet>()==40,"x64 SendInput packet");

@@ -6,7 +6,7 @@ using System.Text.Encodings.Web;
 using System.Threading;
 using System.Runtime.InteropServices;
 namespace Studio;
-sealed class Voice : IDisposable {
+sealed partial class Voice : IDisposable {
     public static readonly string ModelFolder=Path.Combine(AppContext.BaseDirectory,"model");
     public static readonly Lazy<RussianModel> ModelInstance=new(()=>{
         Vosk.Vosk.SetLogLevel(-1);
@@ -21,7 +21,15 @@ sealed class Voice : IDisposable {
     const int Rate=16000, PacketMs=40, StallMs=2500;
     public const int PacketBytes=Rate*2*PacketMs/1000;
     readonly BlockingCollection<byte[]> q=new(1600/PacketMs);
-    readonly WaveInEvent mic;
+    readonly int index;
+    Capture source;
+    byte[][] catchup=[];
+    int epoch,muted;
+    public bool ProtectPlayback {get;set;}=true;
+    public string[] Hints {get;set;}
+    public event Action<bool> Playback;
+    public event Action<string,bool> CatchUp;
+    public event Action<byte[]> Utterance;
     readonly bool improve;
     int stopped,failed;
     bool Inactive=>Volatile.Read(ref stopped)!=0||Volatile.Read(ref failed)!=0;
@@ -48,30 +56,18 @@ sealed class Voice : IDisposable {
         }
         return a.ToArray();
     }
-    public Voice(int index,bool room){
-        improve=room;
-        mic=new WaveInEvent {DeviceNumber=index,WaveFormat=new WaveFormat(Rate,16,1),
-                             BufferMilliseconds=PacketMs,NumberOfBuffers=6};
-        mic.DataAvailable+=(s,e)=>{
-            if(Inactive||e.BytesRecorded==0)return;
-            // WaveInEvent reuses this buffer immediately after the callback returns.
-            var data=e.Buffer.AsSpan(0,e.BytesRecorded).ToArray();
-            try{
-                if(!q.TryAdd(data))Fail("Не успеваю обработать звук. Закрой лишние программы.");
-            }catch(InvalidOperationException){} // shutdown while copying
-        };
-        mic.RecordingStopped+=(s,e)=>Fail("Микрофон отключён. "+e.Exception?.Message);
-    }
+    public Voice(int index,bool room){this.index=index;improve=room;}
     void Fail(string reason){
         // A disconnect may also wake the stalled reader or cause a decoder error.
         if(Interlocked.Exchange(ref failed,1)!=0||Volatile.Read(ref stopped)!=0)return;
-        q.CompleteAdding();
         Failed?.Invoke(reason);
     }
     static readonly JsonSerializerOptions GrammarJson=new(){Encoder=JavaScriptEncoder.UnsafeRelaxedJsonEscaping};
-    static string Grammar(string[] tokens){
+    static string Grammar(string[] tokens,string[] hints=null){
         var lines=new List<string>{"[unk]","проверка голоса ошибся подождите нет не так сначала повторю я говорю другие слова","ну ой эм вернее точнее простите",
             "стоп отмена нет не подожди отменить отменяю"};
+        lines.AddRange(["давай ещё раз","повторим дубль"]);
+        if(hints!=null)lines.AddRange(hints.Where(h=>!string.IsNullOrWhiteSpace(h)));
         var forms=new Dictionary<string,string[]>(StringComparer.Ordinal);
         var spoken=new string[tokens.Length];
         for(int i=0;i<tokens.Length;i++){
@@ -97,48 +93,130 @@ sealed class Voice : IDisposable {
         if(spoken.Length>0)lines.Add("стой "+spoken[0]);
         return JsonSerializer.Serialize(lines,GrammarJson);
     }
-    public static Decoder Make(RussianModel model,string[] tokens)=>new(model,Grammar(tokens));
-    public async Task Start(string[] tokens,string[] names=null,bool bare=false){
+    public static Decoder Make(RussianModel model,string[] tokens,string[] hints=null)=>new(model,Grammar(tokens,hints));
+    public async Task Start(string[] tokens,string[] names=null,bool bare=false,IDisposable carry=null){
         if(tokens==null&&names==null)throw new ArgumentException("Нет текста или команд.");
+        if(source!=null)throw new InvalidOperationException("Микрофон уже запущен.");
         Decoder rec=null;
         ButtonListener buttons=null;
+        void Prepare(){
+            if(Inactive)return;
+            var model=ModelInstance.Value;
+            if(tokens!=null)rec=Make(model,tokens,Hints);
+            if(names!=null&&!Inactive)buttons=new ButtonListener(model,names,bare);
+        }
         try{
-            await Task.Run(()=>{
-                if(Inactive)return;
-                var model=ModelInstance.Value;
-                if(tokens!=null)rec=Make(model,tokens);
-                if(names!=null&&!Inactive)buttons=new ButtonListener(model,names,bare);
-            });
-        }catch{rec?.Dispose();buttons?.Dispose();throw;}
-        if(Inactive){rec?.Dispose();buttons?.Dispose();return;}
-        try{mic.StartRecording();}
-        catch(Exception e){
+            await Task.Run(Prepare);
+            if(Inactive)return;
+            source=(carry as Carry)?.Take();
+            if(source!=null&&!source.Attach(this)){
+                source.Close();source=null;
+            }
+            if(source==null){
+                source=new Capture(this);
+                source.Start();
+            }
+            if(Inactive)return;
+            if(Volatile.Read(ref muted)!=0)Playback?.Invoke(true);
+        }catch(Exception e){
+            source?.Close();
             rec?.Dispose();buttons?.Dispose();
             throw new IOException("Проверь доступ к микрофону в Windows и выбранный вход. "+e.Message,e);
+        }finally{
+            if(Inactive){
+                source?.Close(this);
+                rec?.Dispose();buttons?.Dispose();
+            }
         }
-        // Neither the blocking audio queue nor decoding should occupy a worker
-        // needed by WinMM to dispatch its own buffers.
-        _=Task.Factory.StartNew(()=>Work(rec,buttons),CancellationToken.None,TaskCreationOptions.LongRunning,TaskScheduler.Default);
+        // The audio queue must not occupy a worker needed by WinMM.
+        _=Task.Factory.StartNew(()=>Work(rec,buttons,tokens,names,bare),
+            CancellationToken.None,TaskCreationOptions.LongRunning,TaskScheduler.Default);
     }
     IEnumerable<byte[]> Packets(int timeout){
         while(!Inactive){
-            // Silence arrives as ordinary PCM. Only missing packets signal a stall.
             if(q.TryTake(out var data,timeout)){yield return data;continue;}
+            if(Inactive)yield break;
             Fail("От микрофона перестал поступать звук. Проверь подключение.");
             yield break;
         }
     }
-    void Work(Decoder rec,ButtonListener buttons){
+    static double Energy(byte[] data){
+        var samples=MemoryMarshal.Cast<byte,short>(data.AsSpan());
+        double sum=0;
+        foreach(double s in samples)sum+=s*s;
+        return samples.Length==0?0:Math.Sqrt(sum/samples.Length);
+    }
+
+    // A phrase may straddle the hand-off. Keep sending it only to CatchUp
+    // until a real pause, then use a fresh decoder for the next live phrase.
+    // No queued transition audio is fed to buttons, retakes or Whisper.
+    void Replay(Decoder rec,byte[][] history,Func<bool> stop){
+        if(history.Length==0)return;
+        int quiet=0;
+        const int pause=Rate*2*360/1000;
+        bool spoke=false;
+        // A stationary noise floor must not extend replay into the first
+        // live command. Estimate it only from the quietest retained frames.
+        double threshold=90;
+        if(history.Length>=10){
+            var energy=history.Select(Energy).Order().ToArray();
+            threshold=Math.Clamp(energy[energy.Length/10]*1.8,90,400);
+        }
+        IEnumerable<byte[]> Bridge(){
+            foreach(var pcm in history){
+                if(stop())yield break;
+                if(Energy(pcm)>threshold){quiet=0;spoke=true;}else quiet+=pcm.Length;
+                yield return pcm;
+            }
+            if(!spoke||quiet>=pause)yield break;
+            // Bound the extra wait in a noisy room. At timeout only the text
+            // can advance. The old and the new commands never share a decoder.
+            for(int n=0;n<3000/PacketMs&&quiet<pause&&!stop();n++){
+                if(!q.TryTake(out var pcm,StallMs))yield break;
+                if(pcm.Length==0||stop())yield break;
+                quiet=Energy(pcm)>threshold?0:quiet+pcm.Length;
+                yield return pcm;
+            }
+        }
+        Decode(rec,Bridge(),improve,stop,_=>{},(s,f)=>{if(!stop())CatchUp?.Invoke(s,f);});
+        if(rec!=null&&spoke&&!stop()){
+            using var doc=JsonDocument.Parse(rec.FinalResult());
+            if(!stop()&&doc.RootElement.TryGetProperty("text",out var text)&&!string.IsNullOrWhiteSpace(text.GetString()))
+                CatchUp?.Invoke(text.GetString(),true);
+        }
+    }
+    void Work(Decoder rec,ButtonListener buttons,string[] tokens,string[] names,bool bare){
         try{
-            // One command per capture. No buffered utterances survive a transition.
             bool accepted=false;
+            int generation=0;
+            bool Stale()=>Inactive||accepted||Volatile.Read(ref epoch)!=generation;
+            bool StopNow()=>Stale()||Volatile.Read(ref muted)!=0;
             void ActionHeard(string name,bool click){
-                if(accepted||Inactive)return;
+                if(StopNow())return;
                 accepted=true;
                 Button?.Invoke(name,click,buttons.Phrase);
             }
-            Decode(rec,Packets(StallMs),improve,()=>Inactive||accepted,
-                level=>Level?.Invoke(level),(s,final)=>Heard?.Invoke(s,final),buttons,ActionHeard);
+            var history=Interlocked.Exchange(ref catchup,[]);
+            if(history.Length!=0){
+                try{Replay(rec,history,StopNow);}
+                finally{foreach(var pcm in history)Array.Clear(pcm);}
+                rec?.Dispose();rec=null;
+            }
+            while(!Inactive&&!accepted){
+                // Reset both decoders after playback. Ignoring only callbacks
+                // would let an old partial command fire on the next silence.
+                if(Volatile.Read(ref epoch)!=generation){
+                    rec?.Dispose();rec=null;
+                    buttons?.Dispose();buttons=null;
+                    generation=Volatile.Read(ref epoch);
+                }
+                if(rec==null&&tokens!=null)rec=Make(ModelInstance.Value,tokens,Hints);
+                if(buttons==null&&names!=null)buttons=new ButtonListener(ModelInstance.Value,names,bare);
+                Decode(rec,Packets(StallMs),improve,Stale,
+                    x=>{if(!StopNow())Level?.Invoke(x);},
+                    (s,f)=>{if(!StopNow())Heard?.Invoke(s,f);},buttons,ActionHeard,
+                    Utterance==null?null:pcm=>{if(!StopNow())Utterance?.Invoke(pcm);});
+            }
         }catch(Exception e){Fail(e.Message);}
         finally{rec?.Dispose();buttons?.Dispose();}
     }
@@ -179,11 +257,42 @@ sealed class Voice : IDisposable {
             return Math.Clamp((20*Math.Log10(Math.Max(1e-6,rms))+63)/58,0,1);
         }
     }
+    // Keep only one completed segment in RAM. Do not splice together chunks
+    // of long speech or hand Whisper a phrase missing its beginning.
+    sealed class Segment {
+        const int MaxBytes=Rate*2*30;
+        readonly Queue<byte[]> data=new();
+        int size;
+        bool active,overflow;
+        public void Push(byte[] pcm){
+            if(overflow)return;
+            if(!active){
+                active=Energy(pcm)>75;
+                while(!active&&data.Count>=6)size-=data.Dequeue().Length;
+            }
+            if(size+pcm.Length>MaxBytes){data.Clear();overflow=true;return;}
+            data.Enqueue(pcm);size+=pcm.Length;
+        }
+        public byte[] Finish(){
+            var output=active&&!overflow?new byte[size]:null;
+            int at=0;
+            if(output!=null)foreach(var pcm in data){pcm.CopyTo(output,at);at+=pcm.Length;}
+            data.Clear();size=0;active=overflow=false;
+            return output;
+        }
+    }
     // The device and the Windows playback test use the same audio path.
     public static void Decode(Decoder rec,IEnumerable<byte[]> packets,bool improve,Func<bool> stoppedNow,
-        Action<double> level,Action<string,bool> heard,ButtonListener buttons=null,Action<string,bool> button=null){
+        Action<double> level,Action<string,bool> heard,ButtonListener buttons=null,Action<string,bool> button=null,Action<byte[]> utterance=null){
         var filter=new InputFilter();
         string last="",lastJson=null,heldFinal=null;
+        Segment segment=utterance==null?null:new();
+        byte[] heldPcm=null;
+        void Finish(string words,byte[] pcm){
+            if(stoppedNow())return;
+            if(pcm!=null)utterance(pcm);
+            if(!stoppedNow())heard(words,true);
+        }
         foreach(var bytes in packets){
             if(stoppedNow())break;
             if(bytes.Length==0)continue;
@@ -194,9 +303,10 @@ sealed class Voice : IDisposable {
             // Don't let an early script endpoint dispose the capture just
             // before the same audio resolves into an actionable command.
             if(heldFinal!=null&&!buttons.IsDeciding){
-                heard(heldFinal,true);heldFinal=null;
+                Finish(heldFinal,heldPcm);heldFinal=null;heldPcm=null;
                 if(stoppedNow())break;
             }
+            segment?.Push(bytes);
             bool final=rec.AcceptWaveform(bytes,bytes.Length);
             var result=final?rec.Result():rec.PartialResult();
             if(!final&&result==lastJson)continue;
@@ -204,9 +314,10 @@ sealed class Voice : IDisposable {
             using var json=JsonDocument.Parse(result);
             var words=json.RootElement.TryGetProperty(final?"text":"partial",out var t)?t.GetString()??"":"";
             if(final&&buttons?.IsDeciding==true){
-                if(heldFinal!=null)heard(heldFinal,true);
-                heldFinal=words;
-            }else if(final||words!=last)heard(words,final);
+                if(heldFinal!=null)Finish(heldFinal,heldPcm);
+                heldFinal=words;heldPcm=segment?.Finish();
+            }else if(final)Finish(words,segment?.Finish());
+            else if(words!=last)heard(words,false);
             last=final?"":words;
         }
     }
@@ -243,11 +354,15 @@ sealed class Voice : IDisposable {
               grammar.Contains("пауза")&&grammar.Contains("минутку")&&grammar.Contains("отбой"),"spoken interruptions");
         check(grammar.Contains("стой текст"),"abort before the first word");
         check(grammar.Contains("добрый день")&&grammar.Contains("конец"),"long grammar preserves boundaries and last word");
+        check(grammar.Contains("давай ещё раз")&&grammar.Contains("повторим дубль")
+            &&Grammar(words,["открывай раздел"]).Contains("открывай раздел"),"retakes and optional intent hints");
+        CheckCapture(check);
     }
     public void Dispose(){
         if(Interlocked.Exchange(ref stopped,1)!=0)return;
+        source?.Close(this);
         q.CompleteAdding();
-        try{mic.StopRecording();}catch{}
-        try{mic.Dispose();}catch{}
+        while(q.TryTake(out _)){}
+        foreach(var pcm in Interlocked.Exchange(ref catchup,[]))Array.Clear(pcm);
     }
 }

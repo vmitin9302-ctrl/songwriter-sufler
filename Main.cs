@@ -73,7 +73,7 @@ sealed partial class AppWindow:Window {
     void Note(string s)=>MessageBox.Show(this,s,"Суфлёр",MessageBoxButton.OK,MessageBoxImage.Information);
     bool Ask(string s)=>MessageBox.Show(this,s,"Суфлёр",MessageBoxButton.YesNo,MessageBoxImage.Question)==MessageBoxResult.Yes;
     AppWindow(Library data,bool test=false){
-        db=data;smoke=test;Title="Суфлёр   /   Сонграйтер     ·     4.3.1";Width=1220;Height=845;
+        db=data;smoke=test;Title="Суфлёр   /   Сонграйтер     ·     5.0.0";Width=1220;Height=845;
         MinWidth=850;MinHeight=570;Background=Ink;Foreground=Paper;FontFamily=StudioFont;UseLayoutRounding=true;
         WindowStartupLocation=WindowStartupLocation.CenterScreen;
         if(SystemParameters.WorkArea.Height<Height||SystemParameters.WorkArea.Width<Width)WindowState=WindowState.Maximized;
@@ -81,7 +81,7 @@ sealed partial class AppWindow:Window {
         if(!smoke)quickText=Library.LoadQuick();
         draftDelay.Tick+=(_,_)=>Draft();
         saveDelay.Tick+=(_,_)=>{saveDelay.Stop();Save();};
-        Closing+=(_,e)=>{Disarm();Stop();if((!Draft()||!Save())&&!Ask("Закрыть без сохранения последних изменений?"))e.Cancel=true;};
+        Closing+=(_,e)=>{EndReader();Disarm();Stop();if((!Draft()||!Save())&&!Ask("Закрыть без сохранения последних изменений?"))e.Cancel=true;};
         PreviewKeyDown+=KeyDownApp;
         Home();
     }
@@ -119,11 +119,11 @@ sealed partial class AppWindow:Window {
         }catch(Exception e){Note("Не удалось сохранить черновик.\n"+e.Message);return false;}
     }
     void Home(){
-        Disarm();Stop();if(full)ToggleFocus();Background=Twilight;
+        EndReader();Disarm();Stop();if(full)ToggleFocus();Background=Twilight;
         if(project!=null)Save();
         project=null;editing=false;
         root=new DockPanel{Margin=new Thickness(30,22,30,19)};
-        var brand=Stack(T("СОНГРАЙТЕР   /   СУФЛЁР",18,Gold,true),T("СТУДИЯ     4.3.1",11,Muted,true));
+        var brand=Stack(T("СОНГРАЙТЕР   /   СУФЛЁР",18,Gold,true),T("СТУДИЯ     5.0.0",11,Muted,true));
         var top=new DockPanel{Margin=new Thickness(3,0,3,16)};
         Put(top,Row(B("＋ Новый проект",()=>Edit(null),true),B("Микрофон",()=>Settings(true)),B("Настройки",()=>Settings(false))),Dock.Right);
         Put(top,brand);Put(root,top);
@@ -250,7 +250,7 @@ sealed partial class AppWindow:Window {
     }
     void Edit(Project p,string script="",string title="",bool recovered=false){
         if(!Draft())return;fromDraft=recovered;
-        Disarm();Stop();if(full)ToggleFocus();Background=Twilight;
+        EndReader();Disarm();Stop();if(full)ToggleFocus();Background=Twilight;
         editing=true;
         var layout=new DockPanel{Margin=new Thickness(38,28,38,28)};
         nameField=Input(p?.Title??title);
@@ -294,7 +294,7 @@ sealed partial class AppWindow:Window {
         if(read)Read(p);else Home();
     }
     void Read(Project p){
-        if(!Draft())return;Disarm();Stop();Background=Twilight;project=p;editing=false;cues=Parse(p.Script);p.Changed=DateTime.Now;
+        if(!Draft())return;Disarm();Stop();Background=Twilight;project=p;BeginTake();editing=false;cues=Parse(p.Script);p.Changed=DateTime.Now;
         if(cues.Count==0){Edit(p);return;}
         root=new DockPanel{Margin=new Thickness(25,16,25,18)};
         director=B("Показ в Chrome",Demonstration,true);
@@ -416,7 +416,10 @@ sealed partial class AppWindow:Window {
         if(line!=first+relative)Draw(first+relative);else PaintWords(true);
         Remember(line,Math.Clamp(pending-basis,0,words.Count-1));
     }
-    void Stop(){
+    void Stop(bool keepCarry=false){
+        CancelPreview();
+        if(!keepCarry)ReleaseCarry();
+        blocked=false;revision++;
         bool interrupted=move!=null;
         CancelMovement();
         readingChrome?.Cancel();readingChrome=null;
@@ -464,9 +467,9 @@ sealed partial class AppWindow:Window {
             if(ScriptPlan&&cues[limit-1].Action!="")break;
         }
         ends=endOffsets.ToArray();tokens=section.ToArray();
-        basis=0;stable=confirmed=pending=offset;
+        basis=0;stable=confirmed=pending=offset;Predict();
     }
-    async void StartMic(string[] input,Action<double> calibration=null,Action<string> notify=null,Action<string,bool> sample=null,Action onReady=null){
+    async void StartMic(string[] input,Action<double> calibration=null,Action<string> notify=null,Action<string,bool> sample=null,Action onReady=null,IDisposable lease=null){
         Voice v=null;
         int ticket=++session;
         async void Error(string s,bool transient){
@@ -489,11 +492,25 @@ sealed partial class AppWindow:Window {
             feedback.Text=msg;stageStatus.Text=status.Text="Микрофон недоступен";
         }
         try{
-            v=new Voice(DeviceIndex(),db.Room);voice=v;
+            if(input!=null)WarmReader();
+            v=new Voice(DeviceIndex(),db.Room){ProtectPlayback=input!=null&&db.Protect,Hints=input!=null?IntentRu.Hints(ArmedTag):null};voice=v;
             probe=input==null;
             if(!probe){stageStatus.Text=status.Text="Загружаю словарь…";feedback.Text="Дождись статуса «Слушаю»";go.Content="Отмена";}
             v.Level+=x=>Dispatcher.InvokeAsync(()=>{if(v==voice){if(calibration!=null)calibration(x);else meter.Value=x;}});
-            v.Heard+=(s,f)=>Dispatcher.InvokeAsync(()=>{if(v!=voice)return;if(sample!=null)sample(s,f);else Hear(s,f);});
+            byte[] currentPcm=null;
+            if(input!=null&&db.Neural)v.Utterance+=pcm=>currentPcm=pcm;
+            v.Playback+=active=>{
+                if(active)Interlocked.Exchange(ref currentPcm,null);
+                Dispatcher.InvokeAsync(()=>PlaybackChange(v,active));
+            };
+            v.CatchUp+=(s,f)=>Dispatcher.InvokeAsync(()=>CatchText(v,s,f));
+            v.Heard+=(s,f)=>{
+                var pcm=f?Interlocked.Exchange(ref currentPcm,null):null;
+                Dispatcher.InvokeAsync(()=>{
+                    if(v!=voice)return;
+                    if(sample!=null)sample(s,f);else ProcessSpeech(v,s,f,pcm);
+                });
+            };
             v.Failed+=s=>Dispatcher.InvokeAsync(()=>Error(s,true));
             var live=plan;
             bool listen=!probe&&live is {Spoken:true};
@@ -508,14 +525,14 @@ sealed partial class AppWindow:Window {
                 }
                 if(v!=voice||live!=plan)return;
                 v.Button+=(name,click,phrase)=>Dispatcher.InvokeAsync(()=>{
-                    if(v==voice&&live==plan&&ticket==session&&ready)SpokenAction(live,screen,name,click,phrase);
+                    if(v==voice&&live==plan&&ticket==session&&ready&&!blocked)SpokenAction(live,screen,name,click,phrase);
                 });
             }
-            await v.Start(input??MatchRu.Words(TestPhrase),screen?.Names,listen&&live.Bare);
+            await v.Start(input??MatchRu.Words(TestPhrase),screen?.Names,listen&&live.Bare,lease);
             if(v!=voice)return;
             ready=true;onReady?.Invoke();
-            if(!probe){stageStatus.Text="";status.Text="Слушаю";go.Content="Пауза";feedback.Text=listen?"Для управления сделай паузу и скажи «Нажми» или «Наведи на» и название.":"Читай с выделенного слова.";}
-        }catch(Exception e){Error(e.Message,e is IOException);}
+            if(!probe&&!blocked){stageStatus.Text=status.Text="Слушаю";go.Content="Пауза";feedback.Text=listen?"Для управления сделай паузу и скажи «Нажми» или «Наведи на» и название.":"Читай с выделенного слова.";}
+        }catch(Exception e){Error(e.Message,e is IOException);}finally{DiscardCarry(lease);}
     }
     void ToggleFocus(){
         if(project==null||editing)return;
@@ -560,12 +577,16 @@ sealed partial class AppWindow:Window {
             var names=Voice.Devices();
             devices=Choose("Устройство ввода",names,Array.IndexOf(names,db.Device));
             var room=Check("Убирать гул и усиливать тихую речь",db.Room);
+            var guard=Check("Не слушать команды и текст во время звука Windows",db.Protect);
+            Add(T("Для демонстрации песен оставь защиту включённой. Если читаешь в наушниках поверх музыки, её можно отключить.",14,Muted));
+            var neuralMode=Check("Уточнять сложные реплики на этом компьютере",db.Neural);
+            Add(T("Faster-Whisper и MiniLM проверяют чтение. При высокой нагрузке отключи уточнение. Звук остаётся в памяти.",14,Muted));
             var scale=new ProgressBar{Minimum=0,Maximum=1,Height=11,Background=Soft,Foreground=Green,BorderThickness=new Thickness(0),Margin=new Thickness(5,15,5,12)};
             var report=T("Нажми «Начать пробу» и дождись сигнала «Слушаю».",15,Paper);
             var heardText=T("Распознавание идёт на компьютере. Звук не сохраняется.",15,Muted);
             Add(scale);Add(report);Add(T("Скажи «"+TestPhrase+"»",21,Gold,true));Add(heardText);
             Button test=null;
-            void Set(){db.Device=(string)devices.SelectedItem;db.Room=room.IsChecked==true;Save();}
+            void Set(){db.Device=(string)devices.SelectedItem;db.Room=room.IsChecked==true;db.Protect=guard.IsChecked==true;db.Neural=neuralMode.IsChecked==true;if(!db.Neural||neural?.Failed==true)EndReader();Save();}
             void End(string message){
                 Stop();report.Text=message;heardText.Text="";scale.Value=0;test.Content="Начать пробу";devices.IsEnabled=room.IsEnabled=true;
             }
@@ -601,6 +622,9 @@ sealed partial class AppWindow:Window {
             Add(T("Словарь произношения",17,Gold,true));
             Add(T("По одному слову в строке, например GPT = джи пи ти",14,Muted));
             var dict=Input(db.Pronunciation,true);dict.Height=115;Add(dict);
+            Add(T("После повторяющихся расхождений здесь появятся варианты произношения. Отметь подходящие и нажми «Сохранить».",14,Muted));
+            OfferCorrections(body,dict);
+            if(retakes.Count>0)Add(T("Повторы с открытия проекта · "+string.Join("  /  ",retakes.TakeLast(5)),14,Muted));
             Add(Row(B("Сохранить",()=>{
                 try{MatchRu.Configure(dict.Text);}catch(Exception e){MessageBox.Show(window,e.Message);return;}
                 db.Pronunciation=dict.Text;db.Mark=mode.SelectedIndex;db.Fade=fade.SelectedIndex;
@@ -618,7 +642,7 @@ sealed partial class AppWindow:Window {
             if(!ok)throw new Exception("FAILED "+what);
             File.AppendAllText(path,"OK  "+what+Environment.NewLine);
         }
-        ChromeDemo.Check(Check);SpeechChecks.Run(Check);StorageChecks.Run(Check);Voice.CheckAudio(Check);
+        ChromeDemo.Check(Check);SpeechChecks.Run(Check);StorageChecks.Run(Check);Voice.CheckAudio(Check);TakeTools.Check(Check);IntentRu.Check(Check);
         var parsed=Parse(Example);
         Check(parsed.Count==6&&parsed.Count(c=>c.Screen)==2&&parsed.First().Hint.StartsWith("Посмотри"),"split GPT script / hint / screen");
         var tokens=MatchRu.Words("Сегодня мы проверяем звук");
@@ -725,7 +749,7 @@ sealed partial class AppWindow:Window {
             screen.Jump(endCue);
         }
         Check(steps==450&&screen.line==449&&screen.complete,"2700 words through bounded UI and recognizer windows");
-        screen.CheckDirector(Check);
+        screen.CheckDirector(Check);screen.CheckSession(Check);
         screen.Home();screen.Edit(p);screen.UpdateLayout();screen.Close();
         Check(true,"desktop UI and fullscreen");
     }
@@ -747,8 +771,8 @@ sealed partial class AppWindow:Window {
 #endif
             var app=new Application{ShutdownMode=ShutdownMode.OnMainWindowClose};
             if(test){CheckBuild();return 0;}
-            using var instance=new System.Threading.Mutex(true,@"Local\Songwriter.Sufler4",out bool isFirst);
-            if(!isFirst){MessageBox.Show("Суфлёр 4 уже открыт. Перейди к нему через панель задач.","Суфлёр 4");return 0;}
+            using var instance=new System.Threading.Mutex(true,@"Local\Songwriter.Sufler5",out bool isFirst);
+            if(!isFirst){MessageBox.Show("Суфлёр 5 уже открыт. Перейди к нему через панель задач.","Суфлёр 5");return 0;}
             app.DispatcherUnhandledException+=(_,e)=>{
                 MessageBox.Show(e.Exception.Message,"Суфлёр",MessageBoxButton.OK,MessageBoxImage.Warning);e.Handled=true;
             };

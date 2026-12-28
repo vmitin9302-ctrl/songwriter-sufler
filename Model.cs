@@ -33,6 +33,8 @@ public sealed class Library {
     public bool Tips {get;set;} = true;
     public bool Next {get;set;} = true;
     public bool Room {get;set;} = true;
+    public bool Protect {get;set;} = true;
+    public bool Neural {get;set;} = true;
     public string Pronunciation {get;set;} = "";
     static readonly LibraryStore Store = new(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Songwriter"));
     public static string Folder => Store.Folder;
@@ -82,8 +84,11 @@ public sealed class Library {
 }
 // Separate store instances keep the smoke test away from the user's real profile.
 internal sealed class LibraryStore {
-    readonly string v2,v3;
+    readonly string v2,v3,v4;
     static readonly string[] Sources={"projects.json","projects.json.bak","unsaved.json","unsaved.json.bak","quick.json","quick.json.bak"};
+    string Snapshot4=>Path.Combine(Folder,"Backup-4.3.1");
+    bool UseV4=>Directory.Exists(Snapshot4)||(!Directory.Exists(Snapshot2)&&!Directory.Exists(Snapshot3)
+        &&(Sources.Any(n=>File.Exists(Path.Combine(v4,n)))||File.Exists(Path.Combine(v4,".initialized"))||File.Exists(Path.Combine(v4,"chrome-map.dat"))));
     string Snapshot3=>Path.Combine(Folder,"Backup-3.0");
     string Snapshot2=>Path.Combine(Folder,"Backup-2.1");
     // Never mix projects or drafts from two profiles. A partial snapshot fixes the source
@@ -92,13 +97,14 @@ internal sealed class LibraryStore {
     public string Folder {get;}
     public string FilePath => Path.Combine(Folder,"projects.json");
     public string DraftPath => Path.Combine(Folder,"unsaved.json");
-    public string SnapshotFolder => UseV3?Snapshot3:Snapshot2;
+    public string SnapshotFolder => UseV4?Snapshot4:UseV3?Snapshot3:Snapshot2;
     string Marker => Path.Combine(Folder,".initialized");
     public string Notice {get;private set;}="";
     public LibraryStore(string songwriter){
         v2=Path.Combine(songwriter,"Sufler");
         v3=Path.Combine(songwriter,"Sufler3");
-        Folder=Path.Combine(songwriter,"Sufler4");
+        v4=Path.Combine(songwriter,"Sufler4");
+        Folder=Path.Combine(songwriter,"Sufler5");
     }
     void Report(string note){
         if(!Notice.Contains(note))Notice+=(Notice.Length==0?"":"\n")+note;
@@ -212,12 +218,15 @@ internal sealed class LibraryStore {
     static bool Exists(string path)=>File.Exists(path)||File.Exists(path+".bak");
     void Migrate(){
         // Only data files are eligible. No automation permission is imported.
-        bool latest=UseV3;
-        string legacy=latest?v3:v2, folder=latest?Snapshot3:Snapshot2;
-        var names=latest?Sources:Sources[..4];
+        bool five=UseV4, latest=UseV3;
+        string legacy=five?v4:latest?v3:v2, folder=five?Snapshot4:latest?Snapshot3:Snapshot2;
+        var names=five?Sources.Append("chrome-map.dat").ToArray():latest?Sources:Sources[..4];
         foreach(var name in names){
             string source=Path.Combine(legacy,name),snapshot=Path.Combine(folder,name);
-            if(!File.Exists(snapshot)&&File.Exists(source))Atomic(snapshot,File.ReadAllBytes(source));
+            if(!File.Exists(snapshot)&&File.Exists(source)){
+                if(name=="chrome-map.dat"&&new FileInfo(source).Length>20*1024*1024)continue;
+                Atomic(snapshot,File.ReadAllBytes(source));
+            }
             if(File.Exists(snapshot)&&!File.GetAttributes(snapshot).HasFlag(FileAttributes.ReadOnly))
                 File.SetAttributes(snapshot,File.GetAttributes(snapshot)|FileAttributes.ReadOnly);
         }
@@ -227,12 +236,12 @@ internal sealed class LibraryStore {
             string target=Path.Combine(Folder,name);
             if(File.Exists(snapshot)&&!File.Exists(target))Atomic(target,File.ReadAllBytes(snapshot));
         }
-        Report("Данные версии "+(latest?"3":"2.1")+" скопированы. Оригиналы остались на месте.");
+        Report("Данные версии "+(five?"4":latest?"3":"2.1")+" скопированы. Оригиналы остались на месте.");
     }
     public Library Load(){
         if(!File.Exists(Marker)){
             if(Directory.Exists(SnapshotFolder)||(!Exists(FilePath)&&!Exists(DraftPath)&&!Exists(QuickPath)))Migrate();
-            Atomic(Marker,Encoding.UTF8.GetBytes("Sufler4"));
+            Atomic(Marker,Encoding.UTF8.GetBytes("Sufler5"));
         }
         var db=Read<Library>(FilePath,"Список проектов");
         if(db!=null)return db;
@@ -260,6 +269,8 @@ public static class TextTools {
 ## КАМЕРА | Название
 ## ГОЛОС | Название
 ## ЭКРАН | Название
+
+Фразы «Давай ещё раз» и «Повторим дубль» оставь ведущему для пересъёмки. Для ручного шага поставь раздел ЭКРАН и вернись к разделу ГОЛОС.
 
 Для камеры и голоса давай по одной короткой мысли на строку, обычно от пяти до двенадцати слов. Реплику должно быть удобно сказать на одном выдохе. Длинную фразу раздели по естественной паузе. Сохрани вместе имя и фамилию, предлог и следующее слово, число и единицу измерения. Перед отправкой проверь ритм, словно читаешь вслух. Числа, имена и сокращения пиши так, как их нужно произнести.
 

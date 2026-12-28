@@ -13,15 +13,16 @@
     <Nullable>disable</Nullable>
     <SelfContained>true</SelfContained>
     <PublishSingleFile>false</PublishSingleFile>
-    <Product>Суфлёр 4</Product>
+    <Product>Суфлёр 5</Product>
     <ApplicationManifest>app.manifest</ApplicationManifest>
-    <Version>4.3.1</Version>
+    <Version>5.0.0</Version>
     <ApplicationIcon Condition="Exists('Sufler.ico')">Sufler.ico</ApplicationIcon>
   </PropertyGroup>
   <ItemGroup>
     <None Update="SiteMap.tsv" CopyToOutputDirectory="PreserveNewest" />
     <Resource Include="Fonts/*.ttf" />
     <None Update="Fonts/Manrope-OFL.txt" CopyToOutputDirectory="PreserveNewest" />
+    <PackageReference Include="NAudio.Wasapi" Version="2.2.1" />
     <PackageReference Include="NAudio.WinMM" Version="2.2.1" />
     <PackageReference Include="Vosk" Version="0.3.38" GeneratePathProperty="true" />
   </ItemGroup>

@@ -99,9 +99,9 @@ sealed partial class AppWindow {
         words.AddRange(rows[n].Children.Cast<TextBlock>());
         PaintWords(true);
     }
-    void Jump(int n,int pos=0){
+    void Jump(int n,int pos=0,bool keepCarry=false){
         if(n<0||n>=cues.Count)return;
-        Stop();aligner.Reset();complete=false;basis=0;
+        Stop(keepCarry);aligner.Reset();complete=false;basis=0;previousCue=-1;
         // A manual click on the final word must never arm only a command suffix.
         if(ScriptPlan&&cues[n].Action!="")pos=0;
         pending=stable=confirmed=Math.Clamp(pos,0,Math.Max(0,MatchRu.Words(cues[n].Text).Length-1));

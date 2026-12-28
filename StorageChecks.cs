@@ -7,7 +7,7 @@ namespace Studio;
 public static class StorageChecks {
     // Real writes, replacements and corruption tests, confined to a disposable profile.
     public static void Run(Action<bool,string> check){
-        var root=Directory.CreateTempSubdirectory("Sufler4-").FullName;
+        var root=Directory.CreateTempSubdirectory("Sufler5-").FullName;
         try{
             string legacy=Path.Combine(root,"Sufler");
             Directory.CreateDirectory(legacy);
@@ -25,7 +25,7 @@ public static class StorageChecks {
             var store=new LibraryStore(root);
             var db=store.Load();
             var p=db.Projects.Single();
-            check(store.Folder==Path.Combine(root,"Sufler4")&&p.Id==id&&p.Title==old.Title&&p.Script==script&&p.At==1&&p.Word==0&&p.Done.SequenceEqual(old.Done),"v2.1 project ID, cue and completed blocks survive migration");
+            check(store.Folder==Path.Combine(root,"Sufler5")&&p.Id==id&&p.Title==old.Title&&p.Script==script&&p.At==1&&p.Word==0&&p.Done.SequenceEqual(old.Done),"v2.1 project ID, cue and completed blocks survive migration");
             check(db.Font==66&&db.Fade==0&&db.Mark==2&&!db.Next&&!db.Room&&!db.Tips&&db.Device=="USB"&&db.Pronunciation==data.Pronunciation,"v2.1 audio, text, pronunciation settings");
             check(store.LoadDraft()?.Script=="Вторая версия"&&File.ReadAllBytes(store.FilePath+".bak").SequenceEqual(bytes["projects.json.bak"]),"v2.1 draft and previous revision");
             check(bytes.All(pair=>{
@@ -60,7 +60,7 @@ public static class StorageChecks {
             recovered.Projects.Clear();store.Save(recovered);
             var reopened=new LibraryStore(root);
             check(reopened.Load().Projects.Count==0&&reopened.LoadDraft()==null&&reopened.Notice=="","do not resurrect deleted scripts or drafts on next start");
-            check(Directory.GetFiles(legacy).Length==files.Count&&bytes.All(pair=>File.ReadAllBytes(Path.Combine(legacy,pair.Key)).SequenceEqual(pair.Value)),"v2.1 files unchanged by v4 saves and recovery");
+            check(Directory.GetFiles(legacy).Length==files.Count&&bytes.All(pair=>File.ReadAllBytes(Path.Combine(legacy,pair.Key)).SequenceEqual(pair.Value)),"v2.1 files unchanged by v5 saves and recovery");
             File.WriteAllText(store.FilePath,"{");File.WriteAllText(store.FilePath+".bak","null");
             bool stopped=false;
             try{store.Load();}catch(InvalidDataException){stopped=true;}
@@ -71,7 +71,7 @@ public static class StorageChecks {
             File.Copy(Path.Combine(legacy,"projects.json.bak"),Path.Combine(oldFolder,"projects.json.bak"));
             File.WriteAllText(Path.Combine(oldFolder,"unsaved.json"),"{}");
             var backupOnly=new LibraryStore(backupRoot);
-            check(backupOnly.Load().Projects.Single().Title=="Раньше"&&File.Exists(backupOnly.FilePath)&&!File.Exists(Path.Combine(oldFolder,"projects.json")),"restore legacy backup only inside v4");
+            check(backupOnly.Load().Projects.Single().Title=="Раньше"&&File.Exists(backupOnly.FilePath)&&!File.Exists(Path.Combine(oldFolder,"projects.json")),"restore legacy backup only inside v5");
             check(backupOnly.LoadDraft()==null&&Directory.GetFiles(backupOnly.Folder,"unsaved.json.damaged-*").Length==1&&File.ReadAllText(Path.Combine(oldFolder,"unsaved.json"))=="{}","retain unreadable draft separately");
             backupOnly.SaveDraft(new Project{Script="Можно начать заново"});
             check(backupOnly.LoadDraft()?.Script=="Можно начать заново","resume draft autosaving after recovery");
@@ -165,7 +165,7 @@ public static class StorageChecks {
         check(store.LoadQuick()=="Быстрый"&&store.LoadDraft()?.Script=="Текст"&&originals.All(e=>File.ReadAllBytes(Path.Combine(store.Folder,e.Key)).SequenceEqual(e.Value)),"all six v3 data files migrated byte-for-byte");
         File.WriteAllText(Path.Combine(store.Folder,"quick.json"),"{}");
         File.Delete(store.DraftPath);
-        check(store.LoadQuick()=="Прежний быстрый"&&store.LoadDraft()?.Script=="Прежний текст","restore migrated quick and editor backups in v4");
+        check(store.LoadQuick()=="Прежний быстрый"&&store.LoadDraft()?.Script=="Прежний текст","restore migrated quick and editor backups in v5");
         store.Save(new Library());store.SaveQuick("");store.ClearDraft();
         var next=new LibraryStore(profile);
         check(next.Load().Projects.Count==0&&next.LoadDraft()==null&&next.LoadQuick()==""&&next.Notice=="","v3 profile copied only on first launch");
@@ -174,6 +174,20 @@ public static class StorageChecks {
             return File.GetAttributes(file).HasFlag(FileAttributes.ReadOnly)&&File.ReadAllBytes(file).SequenceEqual(e.Value)
                 &&File.ReadAllBytes(Path.Combine(src,e.Key)).SequenceEqual(e.Value);
         }),"protected v3 snapshot and source stay unchanged");
+        string migration=Path.Combine(root,"from-431");
+        string old=Path.Combine(migration,"Sufler4");
+        Directory.CreateDirectory(old);
+        Directory.CreateDirectory(Path.Combine(migration,"Sufler3"));
+        File.WriteAllText(Path.Combine(migration,"Sufler3","projects.json"),"{bad");
+        foreach(var entry in originals)File.WriteAllBytes(Path.Combine(old,entry.Key),entry.Value);
+        File.WriteAllBytes(Path.Combine(old,"chrome-map.dat"),new byte[]{21,17,5});
+        var five=new LibraryStore(migration);
+        var fresh=five.Load();
+        check(fresh.Projects.Single().Id==p.Id&&fresh.Neural&&fresh.Protect&&five.LoadQuick()=="Быстрый"&&
+            File.ReadAllBytes(Path.Combine(five.Folder,"chrome-map.dat")).SequenceEqual(new byte[]{21,17,5}),"4.3.1 projects, encrypted map, drafts and defaults in 5");
+        fresh.Projects.Clear();five.Save(fresh);five.ClearDraft();
+        check(new LibraryStore(migration).Load().Projects.Count==0&&originals.All(e=>File.ReadAllBytes(Path.Combine(old,e.Key)).SequenceEqual(e.Value)
+           &&File.ReadAllBytes(Path.Combine(five.SnapshotFolder,e.Key)).SequenceEqual(e.Value)),"independent 4.3.1 and 5 profiles and snapshot");
         string empty=Path.Combine(root,"empty-v3");
         Directory.CreateDirectory(Path.Combine(empty,"Sufler3"));
         Directory.CreateDirectory(Path.Combine(empty,"Sufler"));

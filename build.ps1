@@ -101,7 +101,8 @@ if ($env:GITHUB_ACTIONS -eq 'true'){
     Run-SuflerTest $testApp 'chrome' '--test-chrome'
 }
 
-Set-Content -Path "$app\sufler4.marker" -Value "4"
+& (Join-Path $PSScriptRoot 'Neural\build.ps1') -app $app -build $build
+Set-Content -Path "$app\sufler5.marker" -Value "5"
 Run-SuflerTest $app 'published'
 if(Test-Path "$app\smoke.txt"){ throw 'Test log written to wrong directory' }
 $compiler='C:\Program Files (x86)\Inno Setup 6\ISCC.exe'
@@ -112,19 +113,19 @@ $exe = Join-Path $dist 'Sufler-Setup.exe'
 if ($env:GITHUB_ACTIONS -eq 'true'){
     # Install the verified previous release in an isolated CI user profile.
     $previous=Join-Path $build 'previous.exe'
-    curl.exe -fsSL --retry 3 --max-time 180 'https://github.com/vmitin9302-ctrl/songwriter-sufler/releases/download/v3.0.0-8-1/Sufler-Setup.exe' -o $previous
-    if ($LASTEXITCODE -or (Get-FileHash $previous).Hash -ne '91ebd782c198121ad948e432808f99f52bc443d3ca157e1c0b7febc0f96605ff'){throw 'Unexpected 3.0 installer'}
+    curl.exe -fsSL --retry 3 --max-time 180 'https://github.com/vmitin9302-ctrl/songwriter-sufler/releases/download/v4.3.1-20-1/Sufler-Setup.exe' -o $previous
+    if ($LASTEXITCODE -or (Get-FileHash $previous).Hash -ne '5f342cd6513f4aedb07e6ac6be4236b7e173f3ad71f92a06f257ca0b5647c4ef'){throw 'Unexpected 4.3.1 installer'}
     $priorFolder=Join-Path $env:RUNNER_TEMP 'Старая версия'
     $oldInstall=Start-Process $previous -Wait -PassThru -ArgumentList ('/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR="'+$priorFolder+'"')
     if ($oldInstall.ExitCode -ne 0){throw 'Previous installation failed'}
     $legacy=Join-Path $priorFolder 'Sufler.exe'
-    $oldLink=Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) 'Суфлёр 3.lnk'
-    $hashV3=(Get-FileHash -LiteralPath $legacy).Hash
-    $linkV3=(Get-FileHash -LiteralPath $oldLink).Hash
+    $oldLink=Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) 'Суфлёр 4.lnk'
+    $hashV4=(Get-FileHash -LiteralPath $legacy).Hash
+    $linkV4=(Get-FileHash -LiteralPath $oldLink).Hash
     $checkDir=Join-Path $env:RUNNER_TEMP 'Проверка установки\Суфлёр'
     $install=Start-Process $exe -Wait -PassThru -ArgumentList ('/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR="'+$checkDir+'"')
     if ($install.ExitCode -ne 0) {throw "Installer exit code $($install.ExitCode)"}
-    $shortcut=Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) 'Суфлёр 4.lnk'
+    $shortcut=Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) 'Суфлёр 5.lnk'
     if (!(Test-Path $shortcut)) {throw 'Shortcut missing'}
     $expectedApp=Join-Path $checkDir 'Sufler.exe'
     Write-Host "Install target is $expectedApp"
@@ -141,9 +142,11 @@ if ($env:GITHUB_ACTIONS -eq 'true'){
     if (!(Test-Path -LiteralPath $linkPath -PathType Leaf)) {throw 'Shortcut target missing'}
     if ((Get-FileHash -LiteralPath $linkPath).Hash -ne (Get-FileHash -LiteralPath $expectedApp).Hash) {throw 'Shortcut does not open the installed EXE'}
     Write-Host 'Desktop shortcut OK'
-    if ((Get-FileHash -LiteralPath $legacy).Hash -ne $hashV3 -or (Get-FileHash -LiteralPath $oldLink).Hash -ne $linkV3){throw 'Unexpected modification of installation 3.0'}
-    Run-SuflerTest $priorFolder 'legacy'
-    Write-Host 'Side-by-side 3.0 and 4.0 OK' 
+    if ((Get-FileHash -LiteralPath $legacy).Hash -ne $hashV4 -or (Get-FileHash -LiteralPath $oldLink).Hash -ne $linkV4){throw 'Unexpected modification of installation 4.3.1'}
+    & "$checkDir\Neural\python.exe" -I -B "$checkDir\Neural\recognize.py" --check $env:SUFLER_SPEECH_TEST
+    if ($LASTEXITCODE){throw 'Installed local recognition failed'}
+    Run-SuflerTest $priorFolder 'legacy' 
+    Write-Host 'Side-by-side 4.3.1 and 5.0 OK' 
 }
 Copy-Item Start.txt $dist
 Compress-Archive -LiteralPath @($exe,"$dist\Start.txt","$app\GPT-Sufler.txt","$app\Primer.txt") -CompressionLevel NoCompression -DestinationPath "$dist\Sufler-Windows.zip" -Force

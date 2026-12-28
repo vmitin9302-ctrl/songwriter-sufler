@@ -38,7 +38,7 @@ internal static class MiniSkydive {
     static string Engine=>Path.Combine(AppContext.BaseDirectory,"MiniSkydive");
     public static bool Installed=>File.Exists(Path.Combine(Engine,"python.exe"))&&File.Exists(Path.Combine(Engine,"pointer.py"));
     static Process Start(){
-        if(!Installed)throw new IOException("Нет модуля MiniSkydive. Повтори установку Суфлёра 4.");
+        if(!Installed)throw new IOException("Нет модуля MiniSkydive. Повтори установку Суфлёра 5.");
         var psi=new ProcessStartInfo(Path.Combine(Engine,"python.exe")){
             WorkingDirectory=Engine,UseShellExecute=false,CreateNoWindow=true,
             RedirectStandardInput=true,RedirectStandardOutput=true,
@@ -54,10 +54,14 @@ internal static class MiniSkydive {
     // coordinates or shared worker surviving the command.
     static readonly AsyncLocal<Session> current=new();
     public static IDisposable Prepare()=>current.Value=new Session(current.Value);
-    public static async Task AimAsync(int x,int y,CancellationToken token){
+    public static Task AimAsync(int x,int y,CancellationToken token)=>
+        SendPoint(FormattableString.Invariant($"{x} {y}"),token);
+    public static Task AimFromAsync(int fromX,int fromY,int x,int y,CancellationToken token)=>
+        SendPoint(FormattableString.Invariant($"{x} {y} {fromX} {fromY}"),token);
+    static async Task SendPoint(string point,CancellationToken token){
         token.ThrowIfCancellationRequested();
         using var own=current.Value==null?Prepare():null;
-        await current.Value.Move(x,y,token).ConfigureAwait(false);
+        await current.Value.Move(point,token).ConfigureAwait(false);
     }
     sealed class Session(Session previous):IDisposable {
         readonly Task<Process> started=Task.Run(Start);
@@ -66,7 +70,7 @@ internal static class MiniSkydive {
             try{if(!process.HasExited)process.Kill();}
             catch(InvalidOperationException){}catch(System.ComponentModel.Win32Exception){}
         }
-        public async Task Move(int x,int y,CancellationToken token){
+        public async Task Move(string point,CancellationToken token){
             if(Volatile.Read(ref closed)!=0||Interlocked.Exchange(ref busy,1)!=0)
                 throw new IOException("Наведение недоступно. Дождись завершения текущего движения.");
             using var timer=CancellationTokenSource.CreateLinkedTokenSource(token);
@@ -75,7 +79,6 @@ internal static class MiniSkydive {
             using var cancel=timer.Token.Register(()=>Abort(process));
             try{
                 timer.Token.ThrowIfCancellationRequested();
-                var point=FormattableString.Invariant($"{x} {y}");
                 await process.StandardInput.WriteLineAsync(point.AsMemory(),timer.Token).ConfigureAwait(false);
                 var status=await process.StandardOutput.ReadLineAsync(timer.Token).ConfigureAwait(false);
                 timer.Token.ThrowIfCancellationRequested();

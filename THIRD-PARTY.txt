@@ -33,3 +33,15 @@ https://github.com/MiG-NJU/MiniSkydive
 
 
 Public UI labels in SiteMap.tsv refer to https://easysong.ru/webapp/ for navigation and accessibility. No site code or artwork is bundled.
+
+Version 5 additionally includes NAudio.Wasapi (MIT), CPython 3.12.10
+(Neural/LICENSE.txt), Faster-Whisper 1.2.1 and CTranslate2 4.6.3 (MIT).
+Whisper base multilingual, converted by Systran (MIT, Neural/whisper/LICENSE.txt).
+paraphrase-multilingual-MiniLM-L12-v2 ONNX quantized AVX2 edition
+(Apache-2.0, Apache-2.0.txt). The original model URLs and hashes are in
+Neural/models.txt. ONNX Runtime (MIT), NumPy (BSD), tokenizers (Apache-2.0)
+and the respective package distributions retain their licence files.
+PyAV 16.0.1 and the accompanying dynamically linked FFmpeg libraries:
+https://github.com/PyAV-Org/PyAV/tree/v16.0.1
+https://github.com/PyAV-Org/pyav-ffmpeg
+https://ffmpeg.org/download.html

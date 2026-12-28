@@ -181,7 +181,17 @@ def _point(start, end, frame, frames):
     steps = 1.5
     u = t * t * (3 - 2 * t)
     progress = (1 - (1 - 0.45) ** (steps * u)) / (1 - (1 - 0.45) ** steps)
-    return tuple(round(a + (b - a) * progress) for a, b in zip(start, end))
+    dx, dy = end[0] - start[0], end[1] - start[1]
+    # Let the longer axis lead gently on a diagonal. Both components stay
+    # monotone, with zero endpoint velocity. Cap the bend at 12 pixels,
+    # and keep fine corrections straight.
+    short = min(abs(dx), abs(dy))
+    bend = 0.0
+    if short >= 64:
+        bend = min(12.0 / short, 0.035) * (4 * progress * (1 - progress)) ** 2
+    tx = progress - bend if abs(dx) < abs(dy) else progress
+    ty = progress - bend if abs(dy) <= abs(dx) else progress
+    return round(start[0] + dx * tx), round(start[1] + dy * ty)
 
 
 def _monitor(user32, pos, bounds):
@@ -210,13 +220,17 @@ def _stopped(user32, window, expected, actual):
 
 
 def _glide(user32, target, executor, bounds_fn, cursor_fn, clock, sleep):
+    # Optional expected start position catches a manual takeover while C#
+    # was still resolving a target or the interpreter was starting.
+    origin = target[2:] or None
+    target = target[:2]
     window = user32.GetForegroundWindow()
     bounds = bounds_fn()
     destination = _monitor(user32, target, bounds)
     if not destination:
         return 2
     start = cursor_fn()
-    if start is None or _stopped(user32, window, start, start):
+    if start is None or _stopped(user32, window, origin or start, start):
         return 3
     previous = _monitor(user32, start, bounds)
     if not previous:
@@ -271,10 +285,15 @@ def _target(args):
 def _session(source, sink, move):
     # One in-flight request from the parent's anonymous pipe. No commands,
     # names or saved targets, and no continuation after any failed move.
-    while line := source.readline(26):
+    while line := source.readline(50):
         target = None
         if line.endswith(b"\n") and line.isascii():
-            target = _target(line[:-1].removesuffix(b"\r").decode("ascii").split(" "))
+            fields = line[:-1].removesuffix(b"\r").decode("ascii").split(" ")
+            if len(fields) == 4:
+                target, anchor = _target(fields[:2]), _target(fields[2:])
+                target = target + anchor if target and anchor else None
+            else:
+                target = _target(fields)
         status = move(target) if target is not None else 2
         sink.write(f"{status}\n".encode("ascii"))
         sink.flush()
@@ -368,6 +387,8 @@ def _check():
     require(_session(BytesIO(b"-995 290\r\n-900 250\n1 2 3\n1 0\n"), sink, sim.run) == 2)
     require(sink.getvalue() == b"0\n0\n2\n" and sim.pos == (-900, 250))
     require(_session(BytesIO(b"1 1"), BytesIO(), sim.run) == 2 and sim.pos == (-900, 250))
+    require(_session(BytesIO(b"1 1 -970 250\n"), BytesIO(), sim.run) == 3 and sim.pos == (-900, 250))
+    require(_session(BytesIO(b"-880 230 -900 250\n"), BytesIO(), sim.run) == 0 and sim.pos == (-880, 230))
     if sys.stdout is not None:
         print("MiniSkydive OK (offline, no input sent)")
     return 0
