@@ -6,34 +6,10 @@ static partial class ChromeDemo {
     // Never append a scanned name, state, identifier or URL to the export.
     // Saved controls can only select existing commands and public catalogue rows.
     public static string BuildGuide(IEnumerable<Seen> saved,IEnumerable<Seen> catalogue){
-        var approved=new Dictionary<(string Path,string Label),string>();
-        foreach(var item in catalogue??[]){
-            if(item?.Path is not {Length:>0 and <=128}||item.Label is not {Length:>0 and <=160}||
-                item.Label!=item.Label.Trim()||item.Label.StartsWith("Без подписи",StringComparison.OrdinalIgnoreCase)||
-                item.Label.StartsWith('#')||item.Label.IndexOfAny(['@','\u2028','\u2029'])>=0||
-                !item.Label.Any(char.IsLetterOrDigit))continue;
-            string line="@ПОКАЗАТЬ "+item.Path+" | "+item.Label;
-            if(TextTools.HoverTag(line))approved[(item.Path,item.Label)]=line;
-        }
-        var found=new HashSet<string>(StringComparer.Ordinal);
-        var hovers=new SortedSet<string>(StringComparer.Ordinal);
-        var routesByTag=new SortedDictionary<string,string>(StringComparer.Ordinal);
-        foreach(var item in saved??[]){
-            if(item?.Path is not {Length:>0 and <=128}||item.Label is not {Length:>0 and <=160})continue;
-            string tag=TagFor(item);
-            if(Steps.ContainsKey(tag))found.Add(tag);
-            if(!approved.TryGetValue((item.Path,item.Label),out string line))continue;
-            if(line==tag)hovers.Add(line);
-            // Only the public vocabulary can supply display text. The target and
-            // every prerequisite must be public, even for a recognised action.
-            if(item.Trail==null||item.Trail.Contains("@СТУДИЯ_ВОКАЛ",StringComparison.Ordinal)||!PublicTrail(item))continue;
-            string route=TrailTag(item);
-            if(!TextTools.RouteTag(route))continue;
-            string title=TrailTitle(item);
-            if(string.IsNullOrWhiteSpace(title)||title.Any(char.IsControl)||title.IndexOfAny(['@','\u2028','\u2029'])>=0)continue;
-            routesByTag.TryAdd(route,title+" → "+line[(line.IndexOf(" | ",StringComparison.Ordinal)+3)..]);
-        }
-
+        var snapshot=PublicSnapshot(saved,catalogue);
+        var found=snapshot.Tags;
+        var hovers=snapshot.Hovers;
+        var routesByTag=snapshot.Routes.ToDictionary(x=>x.marker,x=>string.Join(" → ",x.steps.Append(x.target)));
         var output=new StringBuilder();
         output.AppendLine("СОНГРАЙТЕР · Инструкция для подготовки сценария в Суфлёре")
             .AppendLine().AppendLine(TextTools.Prompt).AppendLine().AppendLine("""
@@ -50,6 +26,10 @@ static partial class ChromeDemo {
 @ТОНАЛЬНОСТЬ
 
 Как планировать переходы
+• @ФОТО_AI указывает на заголовок «Фото AI», @БЫСТРЫЙ_ДОСТУП на заголовок «Быстрый доступ». Для открытия нужны @ФОТОКОНКУРС и @АРТИСТ соответственно. @ДАТЫ указывает на начало блока сроков в правилах.
+• @НАВЕСТИ оставлена для совместимости. Используй @НАВЕСТИ_ПОДАРОК для указателя на «Песня в подарок». @УЛУЧШИТЬ_ЗВУЧАНИЕ указывает на кнопку исходной песни. @ОТКРЫТЬ_СТРАНИЦУ только наводит в управлении артист-страницей. @ЧАРТЫ_НЕДЕЛИ открывает общие чарты через плитку «Лучшие треки недели». Отдельный фильтр не выбирается.
+• Винил в форме подарка — @ВИНИЛ_ФОТО. Дизайн страницы или сторис — @ВИНИЛ. Клип есть в сторис, Билет и Неон на странице песни. Выбор варианта меняет черновик. Попроси разрешение ведущего перед изменением.
+• Публикацию, удаление, оплату, генерацию, отправку заявки, операции с балансом, сохранение и выбор файлов оставь ведущему. При двух совпадениях или открытом постороннем окне вставь ручной шаг.
 • «Клик» разрешает нажатие на цель. «Наведение» оставляет курсор на цели без клика. По пути к цели возможны отдельные клики по кнопкам навигации.
 • Учитывай текущий раздел и открытые окна. Суфлёр умеет вернуться на главную для части переходов, раскрыть «Все функции» перед инструментом и выбрать вкладку перед вариантом оформления в уже открытом редакторе. Если показываешь саму вкладку или список инструментов, дай им отдельную реплику.
 • Для остальных шагов явно проложи путь. Например, @ФОТОКОНКУРС → @ПРАВИЛА → @ДАТЫ. Стрелки описывают порядок. В сценарии каждую метку ставь под своей репликой.
@@ -65,6 +45,7 @@ static partial class ChromeDemo {
 home — главная, songs — песни, artist — артист-страница, photo — изображения, gift — подарок, story — сторис, simple — страница песни. Остальные имена соответствуют разделам после /webapp/.
 """);
         output.AppendLine($"Действий — {Steps.Count}. Совпадений в карте — {found.Count}.")
+            .AppendLine($"Маршрутов с подтверждённым наведением — {routesByTag.Count}. Ожидают «Пройти путь» — {snapshot.Pending}.")
             .AppendLine("Метка | Действие | Цель | Источник | Подготовка | В карте");
         foreach(var (tag,step) in Steps){
             string routes=string.Join(", ",step.Routes.Split(' ',StringSplitOptions.RemoveEmptyEntries).Distinct());
@@ -76,7 +57,7 @@ home — главная, songs — песни, artist — артист-стра�
         }
         output.AppendLine().AppendLine("Изученные маршруты")
             .AppendLine("Первая строка описывает путь и конечную цель. Для сценария копируй только вторую строку целиком.");
-        if(routesByTag.Count==0)output.AppendLine("Сохранённых маршрутов с публичными подписями пока нет.");
+        if(routesByTag.Count==0)output.AppendLine("Пока нет проверенных путей для экспорта. На главной нажми «Изучить сайт», затем во «Всей карте» выбери цель и нажми «Пройти путь». Снова выгрузи файл.");
         foreach(var (route,title) in routesByTag.OrderBy(pair=>pair.Value,StringComparer.Ordinal))
             output.AppendLine().AppendLine(title).AppendLine(route);
         output.AppendLine().AppendLine("Дополнительные наведения из карты")
@@ -113,7 +94,7 @@ home — главная, songs — песни, artist — артист-стра�
             !text.Contains("PRIVATE")&&!text.Contains("Чужая подпись")&&!text.Contains("Аудиофайл №2")&&
             !text.Contains("@ОПЛАТИТЬ")&&BuildGuide([],catalogue)==BuildGuide([],[]),
             "only exact public path and label pairs, no private data or unobserved hover commands");
-        var home=songs with{State="",Id="",Trail=""};
+        var home=songs with{State="",Id="",Trail="",ReplayedUtc=DateTimeOffset.UtcNow};
         string marker=TrailTag(home);
         var report=BuildGuide([home,home,home with{Label="PRIVATE"},home with{Trail="PRIVATE"},
             home with{Path="/webapp/songs"},home with{Label="Песни №2"}],[songs with{State="Главная",Id=""}]);
@@ -122,7 +103,14 @@ home — главная, songs — песни, artist — артист-стра�
                 .Where(line=>line.StartsWith("@МАРШРУТ ")).SequenceEqual([marker]),
             "guide exports only verified local trail tags for exact public targets");
         var menu=new Seen("/webapp/songs","PRIVATE_STATE","Пункт меню","Создать инструментал","PRIVATE_ID",false,true){
-            Trail="@ПЕСНИ>D|createFab|Создать"};
+            Trail="@ПЕСНИ>D|createFab|Создать",ReplayedUtc=DateTimeOffset.UtcNow};
+        var roleTest=PublicSnapshot([songs],[songs with{Kind="Кнопка"},songs with{State="Главная"}]);
+        check(roleTest.Items.Single().role=="Ссылка"&&roleTest.Items.Single().section=="Главная",
+            "never take the first public row when roles differ");
+        var alias=home with{Path="/webapp"};
+        check(BuildGuide([alias],[songs]).Contains(marker)&&!BuildGuide([alias with{ReplayedUtc=null}],[songs]).Contains(marker)&&
+              !BuildGuide([alias with{Enabled=false}],[songs]).Contains(marker),"home slash canonicalization and confirmed replay only");
+        CheckPublicPackage(check,alias,songs);
         var privateStep=menu with{Trail="@ПЕСНИ>D|menu|Личная подпись"};
         var studio=menu with{Trail="@ПЕСНИ>@СТУДИЯ_ВОКАЛ"};
         var nested=BuildGuide([menu,privateStep,studio],[menu with{State="",Id="",Trail=null}]);

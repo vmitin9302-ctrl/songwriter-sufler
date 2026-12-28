@@ -10,7 +10,9 @@ static partial class ChromeDemo {
             var names=titles.SelectMany(t=>new[]{t,t+" "+subtitle,t+subtitle}).ToList();
             if(destination=="photo?sticker=1")
                 names.AddRange(names.ToArray().SelectMany(t=>new[]{"Новое "+t,"Новое"+t}));
-            all.Add("@"+tag,new Step(label,"home",new Rule(names.ToArray(),Css:"act",Id:id),
+            // A generic «Чарты» is a navigation link. Only the reviewed subtitle identifies the weekly tile.
+            if(tag=="ЧАРТЫ_НЕДЕЛИ")names.Remove(label);
+            all.Add("@"+tag,new Step(tag=="ЧАРТЫ_НЕДЕЛИ"?label+" · "+subtitle:label,"home",new Rule(names.ToArray(),Css:"act",Id:id),
                 true,"goto:/webapp/"+destination));
         }
         void Link(string tag,string label,string destination){

@@ -33,7 +33,8 @@ internal sealed class LearnedMap(string folder) {
            e.State is not {Length:<=96}||e.Label is not {Length:>0 and <=160}||
            e.Kind is not ("Кнопка" or "Кнопка с меню" or "Ссылка" or "Флажок" or "Переключатель" or
                "Вкладка" or "Вкладки" or "Строка меню" or "Меню" or "Пункт меню" or "Вариант" or
-               "Панель инструментов" or "Ползунок" or "Раскрывающийся список"))return false;
+               "Раздел" or "Панель инструментов" or "Ползунок" or "Раскрывающийся список"))return false;
+        if(e.Kind=="Раздел"&&!ChromeDemo.MatchingTags(e).Any())return false;
         if(e.Path.Split('/').Any(x=>x is "auth" or "login" or "signin" or "payment" or "account" or "profile" or "chat"||
             x.Length>0&&Private(x)))return false;
         return e.Label.Any(char.IsLetterOrDigit)&&!e.Label.StartsWith('#')&&
@@ -48,9 +49,17 @@ internal sealed class LearnedMap(string folder) {
             if(!Keep(e))continue;
             string id=e.Id is {Length:>0 and <=64}&&Identifier.IsMatch(e.Id)&&!Private(e.Id)?e.Id:"";
             var key=(e.Path.TrimEnd('/'),e.State,e.Kind,e.Label,id);
-            string trail=ChromeDemo.ValidTrail(e.Trail)?e.Trail:null;
-            if(trail==null&&rows.TryGetValue(key,out var old))trail=old.Trail;
-            rows[key]=new Seen(e.Path,e.State,e.Kind,e.Label,id,false,e.Enabled){Trail=trail};
+            string trail=id==e.Id&&ChromeDemo.ValidTrail(e.Trail)?e.Trail:null;
+            var replay=e.Enabled&&trail!=null?e.ReplayedUtc:null;
+            if(rows.TryGetValue(key,out var old)){
+                // Identity may have collapsed after sanitisation. Do not infer a path.
+                if(old.Trail!=trail||id!=e.Id){trail=null;replay=null;}
+            }
+            bool slider=e.Kind=="Ползунок";
+            rows[key]=new Seen(e.Path,e.State,e.Kind,e.Label,id,false,e.Enabled){
+                Trail=trail,ObservedUtc=e.ObservedUtc,ReplayedUtc=replay,
+                Minimum=slider?e.Minimum:null,Maximum=slider?e.Maximum:null,SmallChange=slider?e.SmallChange:null
+            };
             if(rows.Count>MaxRows)throw new IOException("Карта превышает 25 000 элементов. Предыдущий файл сохранён.");
         }
         return rows.Values.ToList();
@@ -162,6 +171,13 @@ internal sealed class LearnedMap(string folder) {
             var loaded=map.Load();
             check(loaded.Count==2&&loaded.Contains(songs with{Shown=false})&&loaded.Contains(menu with{Shown=false,Id=""}),
                 "current-user map round trip, validation, hidden controls and deduplication");
+            var now=DateTimeOffset.UtcNow;
+            var replayed=songs with{Trail="",ObservedUtc=now,ReplayedUtc=now};
+            map.Save([replayed,menu with{Enabled=true,Trail="@ПЕСНИ",ReplayedUtc=now}]);
+            var checkedRows=map.Load();
+            check(checkedRows.Any(e=>e==replayed with{Shown=false})&&
+                checkedRows.Any(e=>e.Id==""&&e.Trail==null&&e.ReplayedUtc==null),
+                "replay timestamp survives, rejected identity cannot inherit route");
             var entries=Enumerable.Range(0,1000).Select(i=>songs with{Label="Раздел "+i,Trail=""}).ToList();
             map.Save(entries);
             var tag=ChromeDemo.TrailTag(entries[^1]);

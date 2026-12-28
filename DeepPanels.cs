@@ -44,7 +44,7 @@ static partial class ChromeDemo {
             if(!NavName(label)||Risk.IsMatch(css)||row.Id=="fineToggle"||label.Length>68)return;
             // Only structural tabs inside a tab list, or identified disclosure
             // controls with a navigation caption. Never infer actions from text.
-            if(row.Kind=="Вкладка"&&group!=""&&el.Cached.ControlType==ControlType.TabItem&&
+            if(row.Kind=="Вкладка"&&group!=""&&NavCaptions.Contains(label)&&el.Cached.ControlType==ControlType.TabItem&&
                 el.GetCachedPropertyValue(E.IsSelectionItemPatternAvailableProperty) is true)type="tab:"+group;
             else if(row.Kind is "Кнопка" or "Кнопка с меню" or "Раскрывающийся список"&&
                 row.Id!=""&&NavCaptions.Contains(label)&&

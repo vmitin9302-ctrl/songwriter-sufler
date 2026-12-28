@@ -24,8 +24,12 @@ sealed partial class AppWindow {
         var id=MapId(item);
         // A manual reading knows about the live element only. Keep a learned
         // route in the catalogue, never transfer UIA identity to a copy.
-        if(item.Trail==null&&into.TryGetValue(id,out var old)&&old.Trail!=null)
-            item=item with{Trail=old.Trail};
+        if(into.TryGetValue(id,out var old)){
+            if(item.Trail==null&&old.Trail!=null)item=item with{Trail=old.Trail};
+            if(item.Enabled&&item.Trail!=null&&item.Trail==old.Trail&&old.ReplayedUtc.HasValue&&
+                (!item.ReplayedUtc.HasValue||old.ReplayedUtc>item.ReplayedUtc))item=item with{ReplayedUtc=old.ReplayedUtc};
+        }
+        if(!item.Enabled||item.Trail==null)item=item with{ReplayedUtc=null};
         into[id]=item;
     }
     void RememberMap(List<Seen> items){
@@ -273,7 +277,7 @@ sealed partial class AppWindow {
                     string state="Справочник";
                     if(mode!=2){
                         state=disk.TryGetValue(key,out var stored)?
-                            stored.Trail!=null&&stored.Trail==item.Trail?"Есть путь":"Сохранено":"В памяти";
+                            stored.Trail!=null&&stored.Trail==item.Trail?(stored.ReplayedUtc.HasValue?"Путь проверен":"Есть путь"):"Сохранено":"В памяти";
                         if(live.TryGetValue(key,out var latest))
                             state=mode==1&&multiplicity[key]>1?$"В окне · {multiplicity[key]}":!latest.Enabled?"Недоступно":latest.Shown?"На экране":"Вне экрана";
                     }
@@ -333,7 +337,8 @@ sealed partial class AppWindow {
                     multiplicity[key]=number+1;
                     live.Add(MapId(item,number),item);
                 }
-                RememberMap(items);
+                var observed=DateTimeOffset.UtcNow;
+                RememberMap(ChromeDemo.HomeObservations(items).Select(e=>e with{ObservedUtc=observed}).ToList());
                 Refresh(true);
                 if(point==null)Info(items.Count==0?"В Chrome нет доступных элементов. Открой нужный раздел.":
                     $"Обновлено в {DateTime.Now:HH:mm:ss}   ·   Экран {chosen.Name}   ·   В памяти {siteMemory.Count}",Green);
@@ -396,8 +401,8 @@ sealed partial class AppWindow {
             try{
                 var dialog=new SaveFileDialog{FileName="Songwriter-GPT.txt",Filter="Файл для GPT|*.txt",Title="Сохранить команды и публичные подписи для помощника"};
                 if(dialog.ShowDialog(window)!=true)return;
-                File.WriteAllText(dialog.FileName,ChromeDemo.BuildGuide(disk.Values,catalogue.Values),new UTF8Encoding(true));
-                Info("Готово. Добавь этот файл в базу знаний своего GPT. Автоматической отправки нет.",Green);
+                string bundle=ChromeDemo.WriteGuide(dialog.FileName,disk.Values,catalogue.Values);
+                Info("Файл для GPT сохранён. Карта, пути и отчёт рядом в папке «"+Path.GetFileName(bundle)+"».",Green);
             }catch(Exception e){Info(e.Message,Gold);}
         }
         void CancelNavigation(){
@@ -458,7 +463,17 @@ sealed partial class AppWindow {
                 Info("F8 — остановить   ·   Иду к цели «"+item.Label+"» по изученному пути…",Green);
                 string result=await ChromeDemo.ReplayAsync(chosen.Handle,item,track,token);
                 token.ThrowIfCancellationRequested();
-                if(!closed)Info(string.IsNullOrWhiteSpace(result)?"Указатель на цели. Кнопка не нажата.":result,Green);
+                if(closed)return;
+                var now=DateTimeOffset.UtcNow;
+                var verified=item with{ReplayedUtc=now,ObservedUtc=now,Enabled=true};
+                if(!mapError){
+                    disk=Persist(disk,[verified],token);
+                    if(disk.TryGetValue(row.Key,out var saved)&&saved.ReplayedUtc==now){
+                        MergeMap(siteMemory,saved);Saved();Refresh();
+                        Info("Путь проверен и сохранён. "+result,Green);return;
+                    }
+                }
+                Info("Указатель на цели. Путь не сохранён, проверь фильтр карты.",Gold);
             });
         }
         async void Walk(){
@@ -489,7 +504,7 @@ sealed partial class AppWindow {
                             int depth=MapDepth(item.Trail);
                             if(visited.TryGetValue(key,out int prior)&&prior<=depth)continue;
                             visited[key]=depth;
-                            updates.Add(item);
+                            updates.Add(item with{ObservedUtc=DateTimeOffset.UtcNow});
                         }
                         if(updates.Count>0)snapshot=Persist(snapshot,updates,token);
                     }
@@ -546,7 +561,7 @@ sealed partial class AppWindow {
             Refresh(true);Info("Память карты очищена. Справочник сохранён.");
         }
         explore=Command("Изучить сайт",Walk,true,"Автоматически открыть разделы и сохранить карту");
-        export=Command("Для GPT",Guide,false,"Сохранить команды и маршруты с публичными подписями");
+        export=Command("Для GPT",Guide,false,"Сохранить инструкцию, карту, проверенные маршруты и отчёт без личных подписей");
         saveMap=Command("Запомнить",SaveNow,false,"Сохранить элементы текущего сеанса на этом ПК");
         start=Command("Считать окно Chrome",Begin,false);
         stop=Command("Остановить",()=>{

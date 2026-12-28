@@ -43,7 +43,7 @@ static partial class ChromeDemo {
             throw new IOException("В Chrome открыто окно. Закрой его вручную и включи команды снова.");
         foreach(var scope in new[]{"Фотоконкурс","Как поделиться песней",TrackCaption})
             if(rows.Any(x=>x.State==scope))return scope;
-        if(rows.Any(x=>x.Path=="/webapp/songs"&&x.Label=="Позиция в отрывке"))return "studio";
+        if(rows.Any(x=>x.State=="Студия звука"||SongsPage(x.Path)&&x.Label=="Позиция в отрывке"))return "studio";
         return "";
     }
     static string StepScope(Step step){
@@ -117,7 +117,7 @@ static partial class ChromeDemo {
         }
 
         foreach(var row in rows.Where(SpeechLabel).OrderByDescending(x=>x.Shown).Take(180)){
-            if(scope!=""&&row.State!=scope||row.Label=="На главную"&&route is "publish" or "releases")continue;
+            if(scope!=""&&row.State!=(scope=="studio"?"Студия звука":scope)||row.Label=="На главную"&&route is "publish" or "releases")continue;
             var panel=Capability(row);
             // No field contents. Keep a bounded local vocabulary on large pages.
             if(panel==null&&(!row.Shown||row.Label.Length>46||row.Label.Count(c=>c==' ')>5))continue;
@@ -259,5 +259,7 @@ static partial class ChromeDemo {
         screen.Offer("тест",true,new Choice("b","два",10));
         check(screen.Find("тест",true)==null&&!screen.Names.Contains("тест"),"no first-match fallback on ambiguity");
         check(VoiceScope([hidden with{State=TrackCaption}])==TrackCaption,"voice uses current dialog");
+        check(VoiceScope([hidden with{Path="/webapp/songs",State="Студия звука",Label="Сравнить версии"}])=="studio",
+            "version comparison without a slider blocks background voice commands");
     }
 }

@@ -42,6 +42,7 @@ static partial class ChromeDemo {
         if(!name.EndsWith(label,StringComparison.Ordinal))return false;
         if(thumb)return label is "Винил" or "Билет" or "Строки" or "Неон" or "Клип";
         string mark=name[..^label.Length].Trim().Replace("\uFE0F","");
+        if(mark=="♡")return label=="Конверт";
         return mark is "" or "○" or "❄" or "╱" or "✦" or "⋯" or "❀" or "♥"
             or "↺" or "▣" or "●" or "⬮" or "◉" or "Аа" or "≋" or "▂▅▇▃" or "◌" or "▥"
             or "✉" or "🎁" or "🎭" or "🎈" or "♫";
@@ -346,6 +347,7 @@ static partial class ChromeDemo {
             &&!AcceptedCaption("Песня в подарок","Песня в подарок и оплата",true),"strict labels with subtitles");
         check(OptionLabel("❄ Снег","Снег",false)&&OptionLabel("♥Сердце","Сердце",false)
             &&OptionLabel("Сонграйтер Песня Винил","Винил",true)&&OptionLabel("♫ Занавес","Занавес",false)
+            &&OptionLabel("♡ Конверт","Конверт",false)&&!OptionLabel("♡ Шары","Шары",false)
             &&!OptionLabel("Отправить Сердце","Сердце",false)&&!OptionLabel("♥ Сердечки","Сердце",false),"editor option labels");
         check(SoundLabel("✦ Улучшить звучание")&&SoundLabel("Сравнить версии")
             &&!SoundLabel("Улучшить звучание за 1 алмаз"),"specific sound controls");

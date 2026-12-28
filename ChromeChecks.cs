@@ -194,11 +194,11 @@ static partial class ChromeDemo {
             Log("Chrome nested disclosures, tab, help link cycle, saved route, verified hover and no unsafe clicks OK");
             string[] sequence=("ФОТО_AI ФОТОКОНКУРС МОИ_РАБОТЫ ПРАВИЛА ДАТЫ ПРОГРЕСС ПОДТВЕРЖДЕНИЕ ЧЕСТНОСТЬ РЕЙТИНГ КОНКУРС_НАЗАД СОЗДАТЬ_КАРТИНКУ "+
                 "КВАДРАТ МОДЕЛЬ ШАБЛОНЫ ОПИСАНИЕ ГЛАВНАЯ ФОТОКОНКУРС ЗАКРЫТЬ_КОНКУРС БЫСТРЫЙ_ДОСТУП АРТИСТ ПРОФИЛЬ ТРЕКИ_АРТИСТА ОТКРЫТЬ_СТРАНИЦУ "+
-                "ПЕСНИ ТРЕК СКАЧАТЬ_НАВЕСТИ ЗАКРЫТЬ_МЕНЮ ТРЕК ПОДЕЛИТЬСЯ НАВЕСТИ_ПОДАРОК НАВЕСТИ_СТОРИС НАВЕСТИ_СТРАНИЦА ПОДАРОК "+
+                "ПЕСНИ ТРЕК СКАЧАТЬ_НАВЕСТИ ЗАКРЫТЬ_МЕНЮ ТРЕК ПОДЕЛИТЬСЯ НАВЕСТИ НАВЕСТИ_ПОДАРОК НАВЕСТИ_СТОРИС НАВЕСТИ_СТРАНИЦА ПОДАРОК "+
                 "ФОТО ТЕКСТ ЦВЕТ ПАЛИТРА_1 ПОДОБРАТЬ_ПО_ФОТО ПАЛИТРА_3 ФОРМА КРУГ КВАДРАТ_ФОТО СЕРДЦЕ ОВАЛ ВИНИЛ_ФОТО POLAROID ШРИФТ РУКОПИСНЫЙ ДЕКОРАТИВНЫЙ ЭФФЕКТЫ БЕЗ_ЭФФЕКТА СНЕГ ДОЖДЬ ИСКРЫ ПЫЛЬ ЛЕПЕСТКИ СЕРДЕЧКИ ВИЗУАЛИЗАТОР ВОЛНА СТОЛБИКИ КОЛЬЦО ЭКВАЛАЙЗЕР ИЗБРАННОЕ_НАВЕСТИ ОТКРЫТИЕ КОНВЕРТ КОРОБКА ЗАНАВЕС ШАРЫ К_ОФОРМЛЕНИЮ ССЫЛКА_НАВЕСТИ "+
                 "ПЕСНИ ТРЕК ПОДЕЛИТЬСЯ СТОРИС ДИЗАЙН КЛИП СТРОКИ ВИНИЛ ПЕСНИ ТРЕК ПОДЕЛИТЬСЯ СТРАНИЦА_ПЕСНИ ДИЗАЙН ВИНИЛ БИЛЕТ СТРОКИ НЕОН ПЕСНИ УЛУЧШИТЬ_ЗВУЧАНИЕ ИНСТРУМЕНТАЛ "+
                 "СТУДИЯ_ВОКАЛ ВЫДЕЛИТЬ_ВОКАЛ ВЫДЕЛИТЬ_БАС ВЫДЕЛИТЬ_БАЛАНС ВЫДЕЛИТЬ_ОБЪЁМ ВЫДЕЛИТЬ_ОРИГИНАЛ ЗАКРЫТЬ_СТУДИЮ "+
-                "СТУДИЯ_МУЗЫКА ВЫДЕЛИТЬ_МАСТЕРИНГ ЗАКРЫТЬ_СТУДИЮ ГЛАВНАЯ СОЗДАТЬ_ПЕСНЮ ГЛАВНАЯ ВСЕ_ФУНКЦИИ УБРАТЬ_ВОКАЛ ГЛАВНАЯ ПУБЛИКАЦИЯ ЗАГРУЗИТЬ_НАВЕСТИ МОИ_РЕЛИЗЫ_НАВЕСТИ ВСЕ_ФУНКЦИИ КЛОНИРОВАТЬ_ГОЛОС ПЕСНИ ГЛАВНАЯ").Split(' ');
+                "СТУДИЯ_МУЗЫКА ВЫДЕЛИТЬ_МАСТЕРИНГ ЗАКРЫТЬ_СТУДИЮ ГЛАВНАЯ СОЗДАТЬ_ПЕСНЮ ГЛАВНАЯ ВСЕ_ФУНКЦИИ УБРАТЬ_ВОКАЛ ГЛАВНАЯ ПУБЛИКАЦИЯ ЗАГРУЗИТЬ_НАВЕСТИ МОИ_РЕЛИЗЫ_НАВЕСТИ ВСЕ_ФУНКЦИИ КЛОНИРОВАТЬ_ГОЛОС ПЕСНИ ГЛАВНАЯ ЧАРТЫ_НЕДЕЛИ ГЛАВНАЯ ЧАРТЫ ГЛАВНАЯ").Split(' ');
             ResetForRehearsal();
             using(var sight=RehearsalSight.Begin(230)){
                 foreach(var tag in sequence){
@@ -246,6 +246,12 @@ static partial class ChromeDemo {
     }
 
     static async Task CheckDeepWalk(Binding b,List<Discovery> reports,List<Seen> rows,CancellationToken token){
+        var homeScan=await ScanBoundAsync(b,token);
+        var observed=HomeObservations(homeScan);
+        if(!observed.Any(r=>r.Trail==""&&r.Shown&&r.Kind=="Ссылка"&&r.Label=="Песни")||
+            homeScan.Any(r=>r.Trail!=null)||observed.Any(r=>r.Trail!=null&&(!r.Shown||!r.Enabled)))
+            throw new IOException("Automatic home observation misclassified live controls.");
+        File.AppendAllText("smoke.txt","Chrome manual home observations and untouched UIA identities OK\n");
         const string path="/webapp/create", label="Проверить пример";
         // /create and /create?mode=instrumental share a path and DOM. Use
         // the route leading from the song tile, never an identically named control.

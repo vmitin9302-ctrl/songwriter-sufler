@@ -93,7 +93,8 @@ static partial class ChromeDemo {
             "no guesses for presets, private screens or arbitrary hover text");
         const string gift="share-editor?song_id=42&mode=gift",simple="share-editor?song_id=42&mode=simple",story="story-editor?song_id=42";
         check(Is(gift,"@ПАЛИТРА_3","@ЦВЕТ")&&Is(gift,"@ВИНИЛ_ФОТО","@ФОРМА")&&Is(gift,"@СНЕГ","@ЭФФЕКТЫ")&&
-            Is(gift,"@КОРОБКА","@ОТКРЫТИЕ")&&Is(gift,"@ВИНИЛ")&&Is(simple,"@ВИНИЛ","@ДИЗАЙН")&&Is(story,"@НЕОН","@ДИЗАЙН")&&
+            Is(gift,"@КОРОБКА","@ОТКРЫТИЕ")&&Is(gift,"@ВИНИЛ")&&Is(simple,"@ВИНИЛ","@ДИЗАЙН")&&Is(simple,"@НЕОН","@ДИЗАЙН")&&
+            Is(story,"@КЛИП","@ДИЗАЙН")&&Is(simple,"@КЛИП")&&Is(story,"@НЕОН")&&Is(story,"@БИЛЕТ")&&
             Is(story,"@СНЕГ")&&Is(story,pitch)&&Is(gift,"@СТЕМЫ")&&Is(simple,"@ПЕСНИ"),
             "editor prerequisites stay in the matching editor");
         check(Is("settings",pitch)&&Is("songs?extra=1","@КАРАОКЕ")&&Is("","@СТУДИЯ_ВОКАЛ")&&Is("","@ТРЕК")&&

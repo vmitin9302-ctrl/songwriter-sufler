@@ -9,6 +9,7 @@ body,button{font:18px sans-serif}body{margin:24px}button,a{padding:9px;margin:4p
 section{padding:6px}#contest{display:inline-flex;gap:6px}.spacer{height:102vh}.prizes{display:flex;gap:30px}.pub-item span{display:block}
 </style>
 <nav><a data-nav="home" href="home.html">Главная</a><a data-nav="songs" href="songs.html">Песни</a></nav>
+<nav><a href="charts.html">Чарты</a></nav>
 <nav hidden><a data-nav="songs" href="songs.html">Песни</a></nav>
 <h1>Сонграйтер</h1>
 <section class="sec sec--songs">
@@ -35,7 +36,9 @@ section{padding:6px}#contest{display:inline-flex;gap:6px}.spacer{height:102vh}.p
  <div class="section-title"><span class="eyebrow">Фото AI</span><button id="contest"><b>Фотоконкурс</b><span>›</span></button></div>
 </section>
 <section class="sec sec--quick">
- <div class="section-title"><span class="eyebrow">Быстрый доступ</span></div>
+ <div class="section-title"><span class="eyebrow" style="text-transform:uppercase">Быстрый доступ</span></div>
+ <button class="act" onclick="location.href='test-error.html'">Чарты</button>
+ <button class="act" onclick="location.href='charts.html'"><span>Чарты</span><span>Лучшие треки недели</span></button>
  <button class="act" onclick="location.href='artist.html'"><span class="lbl">Моя артист-страница</span><span class="sub">Публичная страница треков</span></button>
 </section>
 <dialog id="nyDialog">

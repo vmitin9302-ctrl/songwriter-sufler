@@ -158,9 +158,9 @@ sealed partial class AppWindow {
                 alert.Text="Список экранов изменился. Открой настройки показа заново.";return;
             }
             if(!MiniSkydive.Installed){alert.Text="Переустанови Суфлёр 5. Модуль MiniSkydive отсутствует.";return;}
-            int firstAction=marked.FirstOrDefault(x=>x.c.Action=="@ФОТО_AI").i;
+            int firstContest=marked.FirstOrDefault(x=>x.c.Action=="@ФОТОКОНКУРС").i;
             bool commands=spoken.IsChecked==true;
-            int at=standalone||fromStart.IsChecked==true?0:!commands&&marked.Count>0&&jumpToFirst.IsChecked==true?(firstAction>0?firstAction:marked[0].i):line;
+            int at=standalone||fromStart.IsChecked==true?0:!commands&&marked.Count>0&&jumpToFirst.IsChecked==true?marked[0].i:line;
             if(!standalone&&commands){
                 while(at<cues.Count&&cues[at].Screen)at++;
                 if(at>=cues.Count){alert.Text="Выбери раздел с текстом или открой «Кнопки голосом» из проектов.";return;}
@@ -186,7 +186,7 @@ sealed partial class AppWindow {
             Checking=true;area.IsEnabled=false;
             try{
                 alert.Text="Ищу окно Сонграйтера на экране "+chosen.Name+"…";
-                var window=await ChromeDemo.ConnectAsync(chosen.Handle,start&&!commands&&!standalone&&Winter(project)&&at<=firstAction,timeout.Token);
+                var window=await ChromeDemo.ConnectAsync(chosen.Handle,start&&!commands&&!standalone&&Winter(project)&&at<=firstContest,timeout.Token);
                 timeout.Token.ThrowIfCancellationRequested();
                 if(!start){
                     var scanned=await ChromeDemo.ScanBoundAsync(window,timeout.Token);
@@ -197,7 +197,7 @@ sealed partial class AppWindow {
                         (!commands?" "+TakeTools.Requires(cues.Skip(at),vocal,music):"");
                     return;
                 }
-                if(!commands&&Winter(project)&&at<=firstAction){
+                if(!commands&&Winter(project)&&at<=firstContest){
                     var home=await ChromeDemo.ScanBoundAsync(window,timeout.Token);
                     if(!home.Any(x=>x.Label.StartsWith("Фотоконкурс"))){
                         alert.Text="Не вижу фотоконкурс на главной. Проверь страницу или начни с раздела после конкурса.";return;

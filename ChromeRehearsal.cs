@@ -24,6 +24,9 @@ static partial class ChromeDemo {
             if(controls.Count==0)throw new IOException("Дождись загрузки страницы в Chrome.");
             if(hover&&p.Url.AbsolutePath.TrimEnd('/')==tag["@ПОКАЗАТЬ ".Length..tag.IndexOf(" | ",StringComparison.Ordinal)].TrimEnd('/'))
                 return p; // An in-place hover cannot navigate or click.
+            if(controls.Any(c=>c.State=="Студия звука")&&
+                (!Steps.TryGetValue(tag,out var studioAction)||StepScope(studioAction)!="studio"))
+                throw new IOException("Сначала закрой студию звука.");
             if(controls.Any(c=>c.State is "Пополнение" or "Диалог"))throw new IOException("Закрой постороннее окно в Chrome и проверь страницу.");
             if(controls.Any(c=>c.State=="Фотоконкурс")&&tag is not ("@ПРАВИЛА" or "@ДАТЫ" or "@КОНКУРС_НАЗАД" or "@СОЗДАТЬ_КАРТИНКУ" or "@МОИ_РАБОТЫ" or "@ПОДТВЕРЖДЕНИЕ" or "@ЧЕСТНОСТЬ" or "@ПРОГРЕСС" or "@РЕЙТИНГ" or "@ЗАКРЫТЬ_КОНКУРС"))
                 throw new IOException("Закрой окно конкурса перед этим шагом.");

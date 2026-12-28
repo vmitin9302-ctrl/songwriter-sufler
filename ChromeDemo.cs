@@ -28,7 +28,7 @@ static partial class ChromeDemo {
         if(testRoot!=null&&Uri.TryCreate(value,UriKind.Absolute,out var local)&&local.IsFile&&!local.IsUnc&&local.Host==""
             &&Path.GetDirectoryName(local.LocalPath)==testRoot&&Path.GetExtension(local.LocalPath)==".html"){
             var name=Path.GetFileNameWithoutExtension(local.LocalPath);
-            if(name is not ("home" or "artist" or "songs" or "photo" or "share-editor" or "story-editor" or "create" or "split" or "voice-clone" or "help" or "publish" or "releases"))return false;
+            if(name is not ("home" or "artist" or "songs" or "photo" or "share-editor" or "story-editor" or "create" or "split" or "charts" or "voice-clone" or "help" or "publish" or "releases"))return false;
             value="https://easysong.ru/webapp/"+(name=="home"?"":name)+local.Query;
         }
 #endif
@@ -153,21 +153,6 @@ static partial class ChromeDemo {
         var p=Current(b,true);
         return p==null?new List<Seen>():Scan(p,token);
     },token);
-    public static string TagFor(Seen item){
-        if(!Uri.TryCreate("https://easysong.ru"+item.Path,UriKind.Absolute,out var uri))return "";
-        string route=Route(uri);
-        foreach(var (tag,step) in Steps.OrderByDescending(x=>x.Value.Click)){
-            if(!step.Routes.Split(' ').Contains(route)&&!(route=="gift"&&step.Routes.Contains("simple")))continue;
-            var r=step.Match;
-            if(r.Kind=="link"&&item.Kind!="Ссылка"||r.Kind=="button"&&item.Kind=="Ссылка"||r.Kind=="sound")continue;
-            if(r.Id!=""&&item.Id!=""&&r.Id!=item.Id)continue;
-            if(r.Id!=""&&r.Id==item.Id&&r.Names.Length==0||r.Names.Any(n=>AcceptedCaption(n,item.Label,r.Prefix||r.Kind=="share")||
-                r.Kind=="option"&&OptionLabel(item.Label,n,r.Css=="thumb")))return tag;
-        }
-        if(route=="songs"&&item.Kind=="Кнопка"&&item.Label=="Действия")return "@ТРЕК";
-        var hover="@ПОКАЗАТЬ "+item.Path+" | "+item.Label;
-        return TextTools.HoverTag(hover)&&!item.Label.StartsWith("Без подписи №")?hover:"";
-    }
     static async Task<string> HoverFromScript(string tag,Binding b,CancellationToken token){
         var pieces=tag["@ПОКАЗАТЬ ".Length..].Split('|',StringSplitOptions.TrimEntries);
         var list=await ScanBoundAsync(b,token).ConfigureAwait(false);
@@ -376,7 +361,7 @@ static partial class ChromeDemo {
     public static void Check(Action<bool,string> check){
         CheckPreview(check);
         CheckSpokenCatalog(check);CheckSpokenRoutes(check);ButtonListener.Check(check);
-        CheckFind(check);CheckWalk(check);CheckTrails(check);CheckPanels(check);CheckPlans(check);CheckGuide(check);LearnedMap.Check(check);
+        CheckFind(check);CheckTagBindings(check);CheckWalk(check);CheckTrails(check);CheckPanels(check);CheckPlans(check);CheckGuide(check);LearnedMap.Check(check);
         check(Marshal.SizeOf<Packet>()==40,"x64 SendInput packet");
         check(Allowed("https://easysong.ru/webapp/songs",out _),"songs navigation");
         check(Allowed("https://easysong.ru/webapp/photo?contest=1",out _)&&

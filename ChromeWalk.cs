@@ -1,6 +1,7 @@
 using System.IO;
 using System.Windows.Automation;
 using System.Runtime.InteropServices;
+using System.Runtime.CompilerServices;
 using System.Diagnostics;
 using E=System.Windows.Automation.AutomationElement;
 namespace Studio;
@@ -20,6 +21,25 @@ static partial class ChromeDemo {
         .Select(p=>new Visit(p.Key,p.Value.Label,p.Value.Result.StartsWith("goto:")?p.Value.Result[5..]:"/webapp/"+p.Value.Result))
         .OrderBy(v=>CompactScreens.Contains(v.Destination.Split('/').Last())?1:0).ToList();
     static bool ScreenMatch(Uri uri,string path)=>SameOriginRoute(uri)&&uri.PathAndQuery.TrimEnd('/')==path.TrimEnd('/');
+    // A passive scan proves only what is present on this exact home page.
+    // Never infer the user's previous clicks from a URL stripped of its query.
+    // Keep the proof on the live list only, not on serialized/copied rows.
+    static readonly ConditionalWeakTable<List<Seen>,object> HomeScans=new();
+    static void RegisterHome(Page page,List<Seen> rows){
+        if(ScreenMatch(page.Url,HomePath)&&rows.Any(e=>e.Id is "toolsToggleBtn" or "createSongBtn")&&
+            !HasModal(rows)&&!rows.Any(e=>e.Id=="promptHelpClose"))
+            HomeScans.Add(rows,new object());
+    }
+    public static List<Seen> HomeObservations(List<Seen> rows){
+        if(!HomeScans.TryGetValue(rows,out _)||HasModal(rows))return rows;
+        var primary=Steps.Where(s=>s.Value.Routes.Split(' ').Contains("home")&&!UnderTools(s.Key)&&
+            s.Value.Match.Scope==""&&s.Value.Match.Kind is "link" or "button" or "heading").Select(s=>s.Value.Match).ToArray();
+        var counts=rows.CountBy(Identity).ToDictionary();
+        return rows.Select(e=>e.Path.TrimEnd('/')=="/webapp"&&e.State==""&&e.Shown&&e.Enabled&&
+            counts[Identity(e)]==1&&primary.Any(rule=>e.Kind==(rule.Kind switch{
+                "link"=>"Ссылка","heading"=>"Раздел",_=>"Кнопка"})&&OnScreen(e,rule))
+            ?e with{Trail=""}:e).ToList();
+    }
     static Page MustStay(Binding b,string path){
         var page=Current(b);
         if(page==null||!FocusOk(b.H)||path!=""&&!ScreenMatch(page.Url,path))
@@ -28,9 +48,9 @@ static partial class ChromeDemo {
     }
     // A confirmed new page needs time to mount its controls. Poll until two
     // consecutive scans agree, with an upper limit for animated pages.
-    static async Task<List<Seen>> StableControls(Binding b,string path,CancellationToken token){
+    static async Task<List<Seen>> StableControls(Binding b,string path,CancellationToken token,Func<List<Seen>,bool> ready=null){
         List<Seen> last=null;
-        for(int i=0;i<6;i++){
+        for(int i=0;i<12;i++){
             await Task.Delay(i==0?360:310,token).ConfigureAwait(false);
             try{
                 var rows=await Inspect(()=>{
@@ -39,11 +59,12 @@ static partial class ChromeDemo {
                         throw new IOException("На странице требуется вход. Войди в аккаунт вручную.");
                     return Scan(page,token);
                 },token).ConfigureAwait(false);
-                if(rows.Count>0&&last!=null&&SameExposure(last,rows))return rows;
+                if(rows.Count>0&&last!=null&&SameExposure(last,rows)&&(ready==null||ready(rows)))return rows;
                 last=rows;
             }catch(ElementNotAvailableException){last=null;}
         }
-        throw new IOException("Кнопки на экране продолжают меняться. Дождись загрузки и повтори изучение.");
+        throw new IOException(ready==null?"Кнопки на экране продолжают меняться. Дождись загрузки и повтори изучение.":
+            "Не удалось подтвердить нужную кнопку или состояние меню. Проверь вкладку и обнови карту.");
     }
     static bool OnScreen(Seen row,Rule r)=>row.Enabled&&(r.Id==""||row.Id==r.Id)
         &&(r.Names.Length==0||r.Names.Any(n=>AcceptedCaption(n,row.Label,r.Prefix)));
@@ -55,22 +76,24 @@ static partial class ChromeDemo {
     static async Task VisitControl(Binding b,string path,Rule rule,string destination,CancellationToken token){
         if(!await Busy.WaitAsync(0,token).ConfigureAwait(false))throw new IOException("Другое движение уже выполняется.");
         try{
-            var anchor=RehearsalSight.Active?MouseAnchor():default;
+            var anchor=MouseAnchor();
             var target=await Inspect(()=>{
                 var page=MustStay(b,path);
+                KeepMouse(anchor);
+                GuardDialogs(Scan(page,token),choice:rule.Id=="scCancel");
                 var t=Find(page,rule,"",b.Monitor,true,token);
                 if(t==null||!AtPoint(t,false)||!t.Item.Current.IsEnabled)throw new IOException("Элемент закрыт или недоступен.");
                 return t;
             },token).ConfigureAwait(false);
-            if(RehearsalSight.Active){
-                KeepMouse(anchor);
-                RehearsalSight.Before(anchor.X,anchor.Y);
-                await MiniSkydive.AimFromAsync(anchor.X,anchor.Y,target.Pt.X,target.Pt.Y,token).ConfigureAwait(false);
-                await ShowLanding(target,true,token).ConfigureAwait(false);
-            }else await MiniSkydive.AimAsync(target.Pt.X,target.Pt.Y,token).ConfigureAwait(false);
+            KeepMouse(anchor);
+            RehearsalSight.Before(anchor.X,anchor.Y);
+            await MiniSkydive.AimFromAsync(anchor.X,anchor.Y,target.Pt.X,target.Pt.Y,token).ConfigureAwait(false);
+            if(RehearsalSight.Active)await ShowLanding(target,true,token).ConfigureAwait(false);
             await Task.Delay(100,token).ConfigureAwait(false);
             await Inspect(()=>{
                 var page=MustStay(b,path);
+                GuardDialogs(Scan(page,token),choice:rule.Id=="scCancel");
+                KeepMouse(target.Pt);
                 var t=Find(page,rule,"",b.Monitor,false,token);
                 if(t==null||!SamePage(page,target.Page)||!Same(t.Item,target.Item)||target.Name!=t.Name||
                     !t.Item.Current.IsEnabled||!AtPoint(t,true)||!ReadCurrent(page))throw new IOException("Элемент изменился. Останавливаю изучение.");
@@ -168,7 +191,8 @@ static partial class ChromeDemo {
         }
         async Task Examine(string path,string trail,List<Seen> rows,string caption,bool extra,string context="",HashSet<WalkKey> parent=null,int depth=0){
             token.ThrowIfCancellationRequested();
-            GuardDialogs(rows,trail.EndsWith("@ТРЕК",StringComparison.Ordinal),trail.EndsWith("@ПОДЕЛИТЬСЯ",StringComparison.Ordinal));
+            GuardDialogs(rows,trail.EndsWith("@ТРЕК",StringComparison.Ordinal),trail.EndsWith("@ПОДЕЛИТЬСЯ",StringComparison.Ordinal),
+                trail.EndsWith("@СТУДИЯ_ВОКАЛ",StringComparison.Ordinal));
             // Use the actual route, not a possibly truncated display caption.
             // Keep only short keys instead of retaining one entire snapshot per state.
             if(!states.Add((path,trail))){if(!extra)expected--;return;}
@@ -202,12 +226,11 @@ static partial class ChromeDemo {
                 if(!await ClickPanel(b,path,action.Key,action.Group,false,token,tab?restore:null)){
                     Skip(caption+" → "+candidate.Label);continue;
                 }
-                var next=await StableControls(b,path,token);
-                if(fingerprint==Signature(next)){
-                    Skip(caption+" → "+candidate.Label+" · нет подтверждения");continue;
-                }
-                if(tab&&Capability(FindPanel(next,action.Key))?.Open!=true)
-                    throw new IOException("Не удалось проверить выбранную вкладку.");
+                // Wait for the requested panel, not just any stable re-render.
+                // Only observations are retried. Sending input twice could
+                // close a late menu or activate a different option.
+                var next=await StableControls(b,path,token,snapshot=>
+                    Signature(snapshot)!=fingerprint&&OpenPanel(snapshot,action.Key));
                 string label=context==""?candidate.Label:context+" · "+candidate.Label;
                 if(label.Length>96)label=candidate.Label;
                 await Examine(path,nextTrail,next,candidate.Label,true,label,baseline,depth+1);
@@ -221,15 +244,13 @@ static partial class ChromeDemo {
                 if(!tab&&active is {CanReadState:true,Open:false})continue;
                 if(!await ClickPanel(b,path,restore,action.Group,true,token,tab?action.Key:null))
                     throw new IOException("Не удалось вернуться из меню «"+candidate.Label+"». Проверь вкладку.");
-                var back=await StableControls(b,path,token);
-                if(tab&&Capability(FindPanel(back,restore))?.Open!=true||
-                    !tab&&Capability(FindPanel(back,restore,true))?.Open==true)
-                    throw new IOException("Не удалось подтвердить возврат из меню «"+candidate.Label+"».");
+                await StableControls(b,path,token,snapshot=>tab?OpenPanel(snapshot,restore):
+                    Capability(FindPanel(snapshot,restore,true)) is {Open:false} closed&&
+                        (closed.CanReadState||Signature(snapshot)==fingerprint));
             }
             if(full&&path=="/webapp/video"&&rows.Any(r=>OnScreen(r,HelpOpen))&&parent==null){
                 await VisitControl(b,path,HelpOpen,"",token);
-                var help=await StableControls(b,path,token);
-                if(!help.Any(r=>OnScreen(r,HelpClose)))throw new IOException("Не вижу подсказку по описанию.");
+                var help=await StableControls(b,path,token,snapshot=>snapshot.Any(r=>OnScreen(r,HelpClose)));
                 await Examine(path,Push(trail,"+help"),help,"Подсказка по описанию",true,"Подсказка по описанию",baseline,depth+1);
                 await VisitControl(b,path,HelpClose,"",token);
             }
@@ -280,8 +301,7 @@ static partial class ChromeDemo {
         }
 
         Progress("Изучаю главное меню");
-        var initial=await StableControls(b,HomePath,token);
-        if(!initial.Any(e=>e.Id is "toolsToggleBtn" or "createSongBtn"))throw new IOException("Открой главную страницу Сонграйтера после входа.");
+        var initial=await StableControls(b,HomePath,token,snapshot=>snapshot.Any(e=>e.Id is "toolsToggleBtn" or "createSongBtn"));
         bool tools=initial.Any(e=>e.Id=="toolsToggleBtn"&&e.Enabled);
         // The grid may already be open when the walk begins. A fresh Chrome
         // session still needs the reveal step, even for visible shortcuts.
@@ -340,6 +360,20 @@ static partial class ChromeDemo {
         return new WalkSummary(opened,expected,missed);
     }
     static void CheckWalk(Action<bool,string> check){
+        var song=new Seen(HomePath,"","Ссылка","Песни","",true,true);
+        var tool=song with{Kind="Кнопка",Label="Все функции",Id="toolsToggleBtn"};
+        var grid=song with{Kind="Кнопка",Label="Убрать вокал"};
+        List<Seen> home=[song,tool,grid,song with{Label="Медиа",Shown=false},tool with{Label="Сохранить"}];
+        RegisterHome(new Page(default,0,null,new Uri("https://easysong.ru/webapp/?contest=1")),home);
+        check(HomeObservations(home).All(r=>r.Trail==null),"a passive home scan must never infer the URL query");
+        RegisterHome(new Page(default,0,null,new Uri("https://easysong.ru/webapp/")),home);
+        check(HomeObservations(home).Select(r=>r.Trail).SequenceEqual(["","",null,null,null])&&
+            home.All(r=>r.Trail==null)&&HomeObservations([..home]).All(r=>r.Trail==null),
+            "manual home observations only grant a zero-step path to visible primary controls");
+        List<Seen> duplicates=[tool,song,song];
+        RegisterHome(new Page(default,0,null,new Uri("https://easysong.ru/webapp")),duplicates);
+        check(HomeObservations(duplicates).Count(r=>r.Trail!=null)==1,
+            "duplicates are not resolved by display order");
         var stops=WalkStops();
         check(stops.Count>30&&stops.All(v=>StudyTag(v.Tag)&&Allowed("https://easysong.ru"+v.Destination,out _))&&
             !stops.Any(x=>x.Destination.Contains("song_id")||x.Destination.Contains("payment")),

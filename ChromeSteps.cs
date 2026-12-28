@@ -15,7 +15,7 @@ static partial class ChromeDemo {
         var contest=new Rule(["Фотоконкурс"],Id:"contest",Prefix:true);
         var artist=new Rule(["Моя артист-страница"],Prefix:true);
         Add("ГЛАВНАЯ","Главная","home artist songs photo voice-clone",new(["Главная"],"link"),true,"home");
-        Add("ФОТО_AI","Фотоконкурс",home,contest);
+        Add("ФОТО_AI","Фото AI",home,new(["Фото AI","ФОТО AI"],"heading"));
         Add("ФОТОКОНКУРС","Фотоконкурс",home,contest,true,"contest");
         void Dialog(string tag,string label,bool click=false,string result="")=>
             Add(tag,label,home,new([label],Scope:"nyDialog"),click,result);
@@ -25,7 +25,9 @@ static partial class ChromeDemo {
         Dialog("СОЗДАТЬ_КАРТИНКУ","Создать картинку",true,"photo");
         Dialog("МОИ_РАБОТЫ","Выбрать из моих работ");
         void Guide(string tag,string title)=>Add(tag,title,home,new([title],"heading",Scope:"nyDialog"));
-        Guide("ДАТЫ","Правила конкурса");
+        // The first text node in .dates precedes a bold, time-sensitive deadline.
+        // The browser can retain the trailing space before that inline element.
+        Add("ДАТЫ","Отправить работу можно",home,new(["Отправить работу можно","Отправить работу можно "],"text",Scope:"nyDialog"));
         Guide("ПОДТВЕРЖДЕНИЕ","Как подтвердить заявку?");
         Guide("ЧЕСТНОСТЬ","Как мы обеспечиваем честное голосование?");
         Guide("ПРОГРЕСС","Когда можно голосовать?");
@@ -34,11 +36,11 @@ static partial class ChromeDemo {
         Add("МОДЕЛЬ","Выбор модели","photo",new([],"any","modelOptGpt"));
         Add("ШАБЛОНЫ","Готовые шаблоны","photo",new([],"any","tplBanner"));
         Add("ОПИСАНИЕ","Описание","photo",new([],"any","promptField"));
-        Add("БЫСТРЫЙ_ДОСТУП","Моя артист-страница",home,artist);
+        Add("БЫСТРЫЙ_ДОСТУП","Быстрый доступ",home,new(["Быстрый доступ","БЫСТРЫЙ ДОСТУП"],"heading"));
         Add("АРТИСТ","Моя артист-страница","home songs",artist,true,"artist");
         Add("ПРОФИЛЬ","Профиль","artist",new([],"any","apProfileToggle"));
         Add("ТРЕКИ_АРТИСТА","Треки на странице","artist",new(["Треки на странице","Треки на странице ("],"heading",Prefix:true));
-        Add("ОТКРЫТЬ_СТРАНИЦУ","Открыть страницу","artist",new([],"any","apMgrOpen"));
+        Add("ОТКРЫТЬ_СТРАНИЦУ","Открыть страницу","artist",new(["Открыть страницу"],"button","apMgrOpen"));
         Add("ПЕСНИ","Песни","home artist songs photo voice-clone "+editor,new(["Песни"],"link"),true,"songs");
         Add("ТРЕК","Действия с треком",song,new([],"track"),true,"track");
         Add("ПОДЕЛИТЬСЯ","Поделиться песней",song,new(["Поделиться песней"],"share"),true,"formats");
@@ -52,7 +54,7 @@ static partial class ChromeDemo {
         Format("ПОДАРОК","НАВЕСТИ_ПОДАРОК","scPage","Песня в подарок","gift");
         Format("СТОРИС","НАВЕСТИ_СТОРИС","scStory","Видео для сторис","story");
         Format("СТРАНИЦА_ПЕСНИ","НАВЕСТИ_СТРАНИЦА","scSimple","Страница песни","simple");
-        Add("НАВЕСТИ","Песня в подарок",song,new(["Песня в подарок"],Id:"scPage",Prefix:true));
+        all.Add("@НАВЕСТИ",all["@НАВЕСТИ_ПОДАРОК"]); // old scripts point to the same target
         foreach(string tab in new[]{"Фото","Текст","Цвет","Форма","Шрифт","Эффекты","Визуализатор","Открытие","Дизайн"})
             Add(tab.ToUpperInvariant(),tab,tab=="Дизайн"?"story simple":tab=="Открытие"?gift:editor,
                 new([tab],Scope:"tabs"),true,"tab");
@@ -67,19 +69,21 @@ static partial class ChromeDemo {
             Add(tag,name,gift,new([name],"option",Css:"chip"),true,"editor");
         }
         foreach(var name in new[]{"Клип","Билет","Строки","Винил","Неон"})
-            Add(name.ToUpperInvariant(),name,"story simple",new([name],"option",Css:"thumb"),true,"editor");
+            Add(name.ToUpperInvariant(),name,name switch{"Клип"=>"story","Билет" or "Неон"=>"simple",_=>"story simple"},
+                new([name],"option",Css:"thumb"),true,"editor");
         Add("К_ОФОРМЛЕНИЮ","К оформлению",gift,new(["К оформлению"],Css:"minor"),true,"editor");
         Add("ИЗБРАННОЕ_НАВЕСТИ","В избранное",gift,new(["В избранное"],Css:"tool"));
         Add("ССЫЛКА_НАВЕСТИ","Сохранить и скопировать ссылку",gift,new([],"any","edSave"));
-        Add("УЛУЧШИТЬ_ЗВУЧАНИЕ","Студия · песня",song,new([],"sound"));
-        Add("ИНСТРУМЕНТАЛ","Студия · инструментал",song,new([],"sound"));
+        var sound=new Rule(["✦ Улучшить звучание","Улучшить звучание"],"sound",Prefix:true);
+        Add("УЛУЧШИТЬ_ЗВУЧАНИЕ","Улучшить звучание",song,sound);
+        Add("ИНСТРУМЕНТАЛ","Улучшить звучание · инструментал",song,sound);
         Add("ВСЕ_ФУНКЦИИ","Все функции",home,new(["Все функции"],Id:"toolsToggleBtn",Prefix:true),true,"tools");
         Add("КЛОНИРОВАТЬ_ГОЛОС","Клонировать голос",home,new(["Клонировать голос"],Css:"act",Prefix:true),true,"voice-clone");
-        Add("ПУБЛИКАЦИЯ","Публикация музыки",home,new(["Публикация музыки"],"heading"));
+        Add("ПУБЛИКАЦИЯ","Публикация музыки",home,new(["Публикация музыки","ПУБЛИКАЦИЯ МУЗЫКИ"],"heading"));
         Add("ЗАГРУЗИТЬ_НАВЕСТИ","Загрузить на площадки",home,new(["Загрузить на площадки"],Css:"pub-cta"));
         Add("МОИ_РЕЛИЗЫ_НАВЕСТИ","Мои релизы",home,new(["Мои релизы"],Css:"pub-item",Prefix:true));
         // Opening the studio prepares a free fragment. Neither playback nor a full-song order is invoked.
-        var preview=new Rule(["✦ Улучшить звучание","Улучшить звучание"],"sound",Css:"soundbtn",Prefix:true);
+        var preview=sound with{Css="soundbtn"};
         Add("СТУДИЯ_ВОКАЛ","Студия · вокал",song,preview,true,"studio");
         Add("СТУДИЯ_МУЗЫКА","Студия · инструментал",song,preview,true,"studio");
         Add("ЗАКРЫТЬ_СТУДИЮ","Закрыть студию",song,new(["✕"],Css:"close"),true,"studioClosed");

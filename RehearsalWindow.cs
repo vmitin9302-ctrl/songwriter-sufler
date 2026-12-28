@@ -27,7 +27,7 @@ sealed partial class AppWindow {
         d.ShowDialog();
     }
     const string CursorScript=@"# Проверка курсора
-Здесь находится моя артист-страница.
+Здесь находится блок быстрого доступа.
 @БЫСТРЫЙ_ДОСТУП
 Откроем раздел с песнями.
 @ПЕСНИ
@@ -44,7 +44,7 @@ sealed partial class AppWindow {
         var project=quick?new Project{Title="Проверка курсора   ·   Одно наведение и два клика",Script=CursorScript}:this.project;
         var cues=quick?Parse(CursorScript):this.cues;
         var line=quick?0:this.line;
-        var d=Dialog("Автопрогон   /   Суфлёр 5.1",792,794);
+        var d=Dialog("Автопрогон   /   Суфлёр 5.2",792,794);
         d.Background=Twilight;
         var page=new DockPanel{Margin=new Thickness(20,14,20,16),UseLayoutRounding=true};
         d.Content=page;
@@ -80,7 +80,7 @@ sealed partial class AppWindow {
             T("Открой Сонграйтер в Chrome на экране, который обычно записывает FocuSee. Суфлёр оставь на другом. Запись включать не нужно.",14,Muted),
             Row(fromHere,manualPause),trackBox),13),
             Card(Stack(T("Сохрани черновики и отпусти мышь",16,Gold,true),
-            T(quick?"Открой главную страницу Сонграйтера. Сначала курсор укажет на «Моя артист-страница». Затем он нажмёт «Песни» и «Главная».":"Суфлёр действительно нажимает кнопки в Chrome. При выходе из редактора несохранённые изменения могут пропасть. Для полного обзора начни с главной.",14,Muted),details),13));
+            T(quick?"Открой главную страницу Сонграйтера. Сначала курсор укажет на заголовок «Быстрый доступ». Затем он нажмёт «Песни» и «Главная».":"Суфлёр действительно нажимает кнопки в Chrome. При выходе из редактора несохранённые изменения могут пропасть. Для полного обзора начни с главной.",14,Muted),details),13));
         var running=Stack(Card(Stack(current,detail,progress),16),T("Ход проверки",15,Muted,true),log);
         var scroll=new ScrollViewer{Content=Stack(setup,running),VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled};
         var heading=T("Автопрогон",25,Paper,true);

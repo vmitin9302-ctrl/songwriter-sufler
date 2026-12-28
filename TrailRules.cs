@@ -69,6 +69,28 @@ static partial class ChromeDemo {
     }
     static readonly HashSet<string> VideoTools=new(StringComparer.Ordinal){"ГЕНЕРАЦИЯ_ВИДЕО","ВИДЕОШАБЛОНЫ","ОЖИВИТЬ_ФОТО","НЕЙРОАВАТАР","ПОЮЩЕЕ_ФОТО","ОЖИВИТЬ_РИСУНОК","СУБТИТРЫ"};
     static void CheckTrails(Action<bool,string> check){
+        var outside=new Seen("/webapp/songs","","Кнопка","Закрыть","",true,true);
+        var inside=outside with{State=TrackCaption};
+        var inMenu=inside with{Trail="@ПЕСНИ>@ТРЕК"};
+        check(ReplayTarget([outside,inside],inMenu)==inside&&ReplayTarget([outside],inMenu)==null&&
+            ReplayTarget([inside,inside],inMenu)==null&&ReplayTarget([inside with{Enabled=false}],inMenu)==null,
+            "replay requires the exact live dialog, an enabled target and no ambiguity");
+        bool guarded=false;
+        try{ReplayTarget([outside,inside],outside with{Trail="@ПЕСНИ"});}catch(System.IO.IOException){guarded=true;}
+        check(guarded,"an unexpected dialog blocks background replay");
+        var studio=inside with{State="Студия звука"};
+        check(HasModal([studio])&&ReplayTarget([outside,studio],studio with{Trail="@ПЕСНИ>@СТУДИЯ_ВОКАЛ"})==studio&&
+            ReplayTarget([outside],studio with{Trail="@ПЕСНИ>@СТУДИЯ_ВОКАЛ"})==null,
+            "the sound studio cannot be replaced by a background control");
+        var panel=new Seen("/webapp/create","","Кнопка","Разделы","sections",true,true);
+        var targetRow=outside with{Path=panel.Path,Label="Проверить"};
+        var nested=targetRow with{Trail="@СОЗДАТЬ_ПЕСНЮ>D|sections|Разделы",State="Разделы"};
+        var collapsed=panel with{Shown=false};
+        Navigation.Add(panel,new Panel("D|sections|Разделы","toggle",true,CanReadState:true));
+        Navigation.Add(collapsed,new Panel("D|sections|Разделы","toggle",false,CanReadState:true));
+        check(ReplayTarget([panel,targetRow],nested)==targetRow&&ReplayTarget([collapsed,targetRow],nested)==null&&
+            ReplayTarget([targetRow],nested)==null&&ReplayTarget([panel,panel,targetRow],nested)==null,
+            "replay waits for the exact expanded parent, never a duplicate or collapsed disclosure");
         var target=new Seen("/webapp/songs","","Пункт меню","Создать инструментал","",false,true){Trail="@ПЕСНИ>D|createFab|Создать"};
         var tag=TrailTag(target);
         check(TextTools.RouteTag(tag)&&TextTools.Parse("Проверяем маршрут\n"+tag).Single().Action==tag&&

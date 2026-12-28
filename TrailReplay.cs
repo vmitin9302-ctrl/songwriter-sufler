@@ -86,22 +86,58 @@ static partial class ChromeDemo {
                     compactViaHub=key.StartsWith("V|",StringComparison.Ordinal);
                 }
             }else{
-                var rows=await StableControls(b,path,token);
+                var rows=await StableControls(b,path,token,r=>FindPanel(r,key)!=null);
                 var p=Capability(FindPanel(rows,key));
                 if(p==null)throw new IOException("Не вижу «"+EdgeTitle(key)+"» в этом меню. Обнови карту.");
-                if(p.Open)continue;
-                if(!await ClickPanel(b,path,key,p.Group,false,token))
+                bool tab=p.Group.StartsWith("tab:");
+                if(p.Open){
+                    if(tab&&!ActiveTab(rows,p.Group,key))throw new IOException("Неясно, какая вкладка активна.");
+                    continue;
+                }
+                string previousTab=null;
+                if(tab){
+                    var active=rows.Select(Capability).Where(q=>q is {Open:true}&&q.Group==p.Group).Take(2).ToArray();
+                    if(active.Length!=1)throw new IOException("Не удалось определить активную вкладку. Открытие отменено.");
+                    previousTab=active[0].Key;
+                }
+                if(!await ClickPanel(b,path,key,p.Group,false,token,previousTab))
                     throw new IOException("Не удалось открыть «"+EdgeTitle(key)+"». Проверь вкладку.");
                 if(p.Destination!="")path=p.Destination;
                 else{
-                    var next=await StableControls(b,path,token);
-                    if(p.Group.StartsWith("tab:")&&Capability(FindPanel(next,key))?.Open!=true||
-                        p.Group=="toggle"&&Signature(rows)==Signature(next))
-                        throw new IOException("Вкладка или меню не открылись. Проверь страницу.");
+                    string before=Signature(rows);
+                    await StableControls(b,path,token,next=>Signature(next)!=before&&OpenPanel(next,key));
                 }
             }
         }
         return path;
+    }
+    static bool OpenPanel(List<Seen> rows,string edge){
+        var panel=Capability(FindPanel(rows,edge,true));
+        if(panel==null)return false;
+        if(panel.Group.StartsWith("tab:"))return ActiveTab(rows,panel.Group,edge);
+        return panel.Group=="toggle"&&(!panel.CanReadState||panel.Open);
+    }
+    // State may also hold a human-readable breadcrumb. A blank live state is
+    // valid for such a breadcrumb only with proof of the actual parent menu.
+    // It can never stand in for the inside of a named dialog or editor frame.
+    static Seen ReplayTarget(List<Seen> rows,Seen item){
+        string[] parts=Parts(item.Trail);
+        string last=parts.LastOrDefault()??"";
+        GuardDialogs(rows,last=="@ТРЕК",last=="@ПОДЕЛИТЬСЯ",last=="@СТУДИЯ_ВОКАЛ");
+        if(!item.Enabled||item.Label.EndsWith('…'))return null;
+        if(last=="+help"&&!rows.Any(r=>OnScreen(r,HelpClose)))return null;
+        foreach(var edge in parts.Reverse()){
+            if(!(edge.StartsWith("T|")||edge.StartsWith("D|")))break;
+            if(!OpenPanel(rows,edge))return null;
+        }
+        bool modal=HasModal(rows);
+        if((last is "@ТРЕК" or "@ПОДЕЛИТЬСЯ" or "@СТУДИЯ_ВОКАЛ")&&!modal)return null;
+        bool named=modal||item.State is TrackCaption or "Как поделиться песней" or "Студия звука" or "Диалог" or "Фотоконкурс" or "Пополнение"||
+            item.Path.TrimEnd('/') is "/webapp/story-editor" or "/webapp/share-editor";
+        var candidates=rows.Where(x=>x.Kind==item.Kind&&x.Path.TrimEnd('/')==item.Path.TrimEnd('/')&&
+            x.Id==item.Id&&x.Label==item.Label&&(!modal||x.State!="")&&
+            (x.State==item.State||!named&&x.State==""&&parts.Length>0)).Take(2).ToArray();
+        return candidates.Length==1&&candidates[0].Enabled?candidates[0]:null;
     }
     public static async Task<string> ReplayAsync(long monitor,Seen item,string track,CancellationToken token){
         var binding=await ConnectAsync(monitor,true,token);
@@ -118,21 +154,28 @@ static partial class ChromeDemo {
             await BackHome(b,current.Url.PathAndQuery,token);
         }
         string path=await Follow(b,item.Trail,track,token);
-        var rows=await StableControls(b,path,token);
-        var candidates=rows.Where(x=>x.Kind==item.Kind&&x.Path.TrimEnd('/')==item.Path.TrimEnd('/')&&
-            x.Id==item.Id&&x.Label==item.Label&&(x.State==""||x.State==item.State)).ToArray();
-        if(candidates.Length!=1||!candidates[0].Enabled)throw new IOException("Нет единственного доступного совпадения с «"+item.Label+"». Обнови карту.");
+        var rows=await StableControls(b,path,token,r=>ReplayTarget(r,item)!=null);
+        var target=ReplayTarget(rows,item);
+        if(target==null)throw new IOException("Нет единственного доступного совпадения с «"+item.Label+"». Обнови карту.");
         await Inspect(()=>MustStay(b,path),token);
-        await PointAsync(b.Monitor,candidates[0],token);
+        await PointAsync(b.Monitor,target,token);
+        await Inspect(()=>{
+            var page=MustStay(b,path);
+            var current=ReplayTarget(Scan(page,token),item);
+            if(current==null||!ScanKeys.TryGetValue(target,out var before)||!ScanKeys.TryGetValue(current,out var after)||
+                !Automation.Compare(before.Document,after.Document)||!Automation.Compare(before.Runtime,after.Runtime))
+                throw new IOException("После наведения изменилась цель или открытое меню. Путь не подтверждён.");
+            return true;
+        },token);
         return "Указатель на «"+item.Label+"». Кнопка не нажата.";
     }
-    static void GuardDialogs(List<Seen> rows,bool track=false,bool choice=false){
+    static void GuardDialogs(List<Seen> rows,bool track=false,bool choice=false,bool studio=false){
         if(rows.Any(e=>e.State=="Пополнение"))throw new IOException("Сайт предложил пополнить баланс. Закрой окно вручную. Оплата не запускалась.");
         if(rows.Any(e=>e.State is "Диалог" or "Фотоконкурс"||!track&&e.State==TrackCaption||
-            !choice&&e.State=="Как поделиться песней"))
+            !choice&&e.State=="Как поделиться песней"||!studio&&e.State=="Студия звука"))
             throw new IOException("Появилось неожиданное окно. Закрой его и проверь вкладку.");
     }
-    static bool HasModal(List<Seen> rows)=>rows.Any(e=>e.State is "Диалог" or "Пополнение" or TrackCaption or "Как поделиться песней" or "Фотоконкурс");
+    static bool HasModal(List<Seen> rows)=>rows.Any(e=>e.State is "Диалог" or "Пополнение" or TrackCaption or "Как поделиться песней" or "Фотоконкурс" or "Студия звука");
     static Seen ResolveTrail(string tag,bool verify=true){
         if(!TextTools.RouteTag(tag))throw new IOException("Неверная метка маршрута.");
         return LearnedMap.Current.Lookup(tag,verify)??throw new IOException("Нет такого маршрута в локальной карте. Изучи сайт и скопируй метку заново.");
