@@ -82,27 +82,51 @@ static partial class ChromeDemo {
     static async Task<bool> ClickPanel(Binding b,string path,string key,string group,bool closing,CancellationToken token,string expectedTab=null){
         if(!await Busy.WaitAsync(0,token).ConfigureAwait(false))throw new IOException("Указатель занят.");
         try{
-            (Target target,Panel panel) Locate(bool scroll){
+            var anchor=MouseAnchor();
+            var foreground=GetForegroundWindow();
+            var origin=await Inspect(()=>MustStay(b,path),token).ConfigureAwait(false);
+            string reason="";
+            (Target target,Panel panel) Locate(bool scroll,bool cursor){
+                token.ThrowIfCancellationRequested();
+                if(!cursor)KeepMouse(anchor);
                 var page=MustStay(b,path);
+                if(GetForegroundWindow()!=foreground||!SamePage(origin,page))throw new IOException("Окно изменилось. Проверь Chrome.");
                 var rows=Scan(page,token);
                 GuardDialogs(rows);
                 if(expectedTab!=null&&!ActiveTab(rows,group,expectedTab))
                     throw new IOException("Активная вкладка сменилась во время обхода.");
                 var row=FindPanel(rows,key,closing);
-                if(!SameEdge(row,key,group,closing))return (null,null);
+                if(!SameEdge(row,key,group,closing)){reason="edge";return (null,null);}
+                if(!cursor)KeepMouse(anchor);
                 var t=FindSeen(page,row,b.Monitor,scroll,token);
-                if(t==null||!t.Item.Current.IsEnabled||!AtPoint(t,!scroll))return (null,null);
-                if(group=="link"&&(!ReadAllowed(Value(t.Item),out var dest)||!ScreenMatch(dest,Capability(row).Destination)))return (null,null);
+                if(t==null){reason="target";return (null,null);}
+                if(!t.Item.Current.IsEnabled||!AtPoint(t,cursor)){reason="hit";return (null,null);}
+                if(group=="link"&&(!ReadAllowed(Value(t.Item),out var dest)||!ScreenMatch(dest,Capability(row).Destination)))
+                    throw new IOException("Адрес ссылки изменился. Проверь Chrome.");
                 return (t,Capability(row));
             }
-            var before=await Inspect(()=>Locate(true),token).ConfigureAwait(false);
-            if(before.target==null)return false;
+            // Chromium can expose a newly mounted node in a scan before its
+            // physical hit test is ready. Retry discovery only, never input.
+            var clock=System.Diagnostics.Stopwatch.StartNew();
+            (Target target,Panel panel) before=default;
+            for(int attempt=1;;attempt++){
+                try{before=await Inspect(()=>Locate(attempt==1,false),token).ConfigureAwait(false);}
+                catch(Exception ex) when(Transient(ex)){reason=ex.GetType().Name;}
+                KeepMouse(anchor);
+                if(GetForegroundWindow()!=foreground||!FocusOk(b.H))return false;
+                if(before.target!=null)break;
+#if BROWSER_CHECK
+                if(testRoot!=null)File.AppendAllText("smoke.txt",$"PANEL WAIT {key} attempt={attempt} reason={reason} ms={clock.ElapsedMilliseconds}\n");
+#endif
+                if(reason=="edge"&&closing||clock.ElapsedMilliseconds>=930)return false;
+                await Task.Delay(95,token).ConfigureAwait(false);
+            }
             if(before.panel.Open&&(!closing||group.StartsWith("tab:")))return false;
             if(closing&&group=="toggle"&&before.panel.CanReadState&&!before.panel.Open)return false;
-            await MiniSkydive.AimAsync(before.target.Pt.X,before.target.Pt.Y,token).ConfigureAwait(false);
+            await MiniSkydive.AimFromAsync(anchor.X,anchor.Y,before.target.Pt.X,before.target.Pt.Y,token).ConfigureAwait(false);
             await Task.Delay(110,token).ConfigureAwait(false);
             await Inspect(()=>{
-                var after=Locate(false);
+                var after=Locate(false,true);
                 if(after.target==null||after.panel!=before.panel||!SamePage(before.target.Page,after.target.Page)||
                     !Same(before.target.Item,after.target.Item)||before.target.Name!=after.target.Name||!ReadCurrent(after.target.Page))
                     throw new IOException("Меню или указатель изменились. Нажатие отменено.");

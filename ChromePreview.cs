@@ -133,9 +133,17 @@ static partial class ChromeDemo {
                     RetakeTrace("arrived at "+Route(start.Url));
                 }
             }
-            bool ready=await Inspect(()=>SamePage(start,Current(window))&&CanReadHere(start,window,action,track,token),token).ConfigureAwait(false);
-            RetakeTrace("ready="+ready);
-            return ready;
+            // A link can still be mounting after the URL changed. Never
+            // replay the click. Re-read only the exact document we arrived at.
+            for(int i=0;i<6;i++){
+                if(i>0)await Task.Delay(130,token).ConfigureAwait(false);
+                var ready=await Inspect(()=>{
+                    if(!SamePage(start,Current(window))||!FocusOk(window.H))throw new IOException("Экран изменился.");
+                    return CanReadHere(start,window,action,track,token);
+                },token).ConfigureAwait(false);
+                if(ready){RetakeTrace("ready=True");return true;}
+            }
+            RetakeTrace("ready=False");return false;
         }catch(Exception ex) when(Unavailable(ex)){RetakeTrace(ex.ToString());return false;}
     }
     static XY MouseAnchor(){

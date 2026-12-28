@@ -339,7 +339,10 @@ static partial class ChromeDemo {
             if(!step.Click)return "Указатель на «"+step.Label+"».";
             watch.Restart();
             do{
-                await Task.Delay(watch.ElapsedMilliseconds<450?100:220,token).ConfigureAwait(false);
+                // Chrome can publish a new address before its hit-testing tree
+                // is ready. Keep quick checks only for in-place state changes.
+                var localChange=step.Result is "tab" or "editor" or "tools" or "track" or "dismiss" or "formats";
+                await Task.Delay(localChange&&watch.ElapsedMilliseconds<450?100:215,token).ConfigureAwait(false);
                 try{
                     var resultPage=await Inspect(()=>{
                         var p=Current(b);
