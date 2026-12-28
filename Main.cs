@@ -73,10 +73,10 @@ sealed partial class AppWindow:Window {
     void Note(string s)=>MessageBox.Show(this,s,"Суфлёр",MessageBoxButton.OK,MessageBoxImage.Information);
     bool Ask(string s)=>MessageBox.Show(this,s,"Суфлёр",MessageBoxButton.YesNo,MessageBoxImage.Question)==MessageBoxResult.Yes;
     AppWindow(Library data,bool test=false){
-        db=data;smoke=test;Title="Суфлёр   /   Сонграйтер     ·     5.1.1";Width=1220;Height=845;
+        db=data;smoke=test;Title="Суфлёр   /   Сонграйтер     ·     5.1.2";Width=1220;Height=845;
         MinWidth=850;MinHeight=570;Background=Ink;Foreground=Paper;FontFamily=StudioFont;UseLayoutRounding=true;
         WindowStartupLocation=WindowStartupLocation.CenterScreen;
-        if(SystemParameters.WorkArea.Height<Height||SystemParameters.WorkArea.Width<Width)WindowState=WindowState.Maximized;
+        WindowFit.Attach(this);
         try{MatchRu.Configure(db.Pronunciation);}catch(ArgumentException){MatchRu.Configure("");Loaded+=(_,_)=>Note("Проверь словарь произношения в настройках.");}
         if(!smoke)quickText=Library.LoadQuick();
         draftDelay.Tick+=(_,_)=>Draft();
@@ -123,7 +123,7 @@ sealed partial class AppWindow:Window {
         if(project!=null)Save();
         project=null;editing=false;
         root=new DockPanel{Margin=new Thickness(30,22,30,19)};
-        var brand=Stack(T("СОНГРАЙТЕР   /   СУФЛЁР",18,Gold,true),T("СТУДИЯ     5.1.1",11,Muted,true));
+        var brand=Stack(T("СОНГРАЙТЕР   /   СУФЛЁР",18,Gold,true),T("СТУДИЯ     5.1.2",11,Muted,true));
         var top=new DockPanel{Margin=new Thickness(3,0,3,16)};
         Put(top,Row(B("＋ Новый проект",()=>Edit(null),true),B("Микрофон",()=>Settings(true)),B("Настройки",()=>Settings(false))),Dock.Right);
         Put(top,brand);Put(root,top);
@@ -178,7 +178,13 @@ sealed partial class AppWindow:Window {
         Put(body,Row(B("Скопировать",()=>{box.SelectAll();box.Copy();d.Close();},true),B("Закрыть",d.Close)),Dock.Bottom);
         Put(body,box);d.Content=body;d.ShowDialog();
     }
-    Window Dialog(string caption,double width,double height)=>new Window{Owner=this,Title=caption,WindowStartupLocation=WindowStartupLocation.CenterOwner,Width=Math.Min(width,SystemParameters.WorkArea.Width),Height=Math.Min(height,SystemParameters.WorkArea.Height),Background=Ink,Foreground=Paper,FontFamily=FontFamily,MinWidth=500,MinHeight=420};
+    Window Dialog(string caption,double width,double height){
+        var d=new Window{Owner=this,Title=caption,WindowStartupLocation=WindowStartupLocation.CenterOwner,
+            Width=width,Height=height,Background=Ink,Foreground=Paper,FontFamily=FontFamily,
+            MinWidth=500,MinHeight=420,UseLayoutRounding=true};
+        WindowFit.Attach(d);
+        return d;
+    }
     void LoadText(TextBox box){
         var file=new OpenFileDialog{Filter="Текст сценария|*.txt;*.md"};
         if(file.ShowDialog()==true){
@@ -530,7 +536,13 @@ sealed partial class AppWindow:Window {
                 }
                 if(v!=voice||live!=plan)return;
                 v.Button+=(name,click,phrase)=>Dispatcher.InvokeAsync(()=>{
-                    if(v==voice&&live==plan&&ticket==session&&ready&&!blocked)SpokenAction(live,screen,name,click,phrase);
+                    if(v!=voice||live!=plan||ticket!=session)return;
+                    if(!ready||blocked||!v.CanDeliverButton){
+                        Stop();stageStatus.Text=status.Text="Команда отменена";
+                        feedback.Text="Во время команды изменился звук. Нажми пробел, чтобы продолжить.";
+                        return;
+                    }
+                    SpokenAction(live,screen,name,click,phrase);
                 });
             }
             await v.Start(input??MatchRu.Words(TestPhrase),screen?.Names,listen&&live.Bare,lease);
@@ -755,7 +767,7 @@ sealed partial class AppWindow:Window {
         }
         Check(steps==450&&screen.line==449&&screen.complete,"2700 words through bounded UI and recognizer windows");
         screen.CheckDirector(Check);screen.CheckSession(Check);
-        RehearsalSight.Check(Check);RehearsalPlan.Check(Check);screen.CheckRehearsal(Check);
+        RehearsalSight.Check(Check);RehearsalPlan.Check(Check);screen.CheckRehearsal(Check);WindowFit.Check(screen,Check);
         screen.Home();screen.Edit(p);screen.UpdateLayout();screen.Close();
         Check(true,"desktop UI and fullscreen");
     }

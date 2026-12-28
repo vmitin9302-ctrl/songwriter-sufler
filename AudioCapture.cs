@@ -156,9 +156,12 @@ sealed partial class Voice {
         var states=new List<bool>();
         next.Playback+=states.Add;
         capture.Input(block);
+        next.acceptedEpoch=next.epoch;
+        check(next.CanDeliverButton,"button delivery current epoch");
         capture.Playback(true);
         capture.Input(block);
         capture.Playback(false);
+        check(!next.CanDeliverButton,"discard pending command after playback");
         check(next.q.Count==1&&next.q.TryTake(out var signal)&&signal.Length==0&&next.epoch==1
             &&states.SequenceEqual([true,false]),"discard output and interrupt the old recognition epoch");
         using var cancel=next.Hold() as Carry;

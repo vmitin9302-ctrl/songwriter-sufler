@@ -38,7 +38,7 @@ sealed partial class AppWindow {
         Stop();Disarm();
         BuildRehearsal(true).ShowDialog();
     }
-    Window BuildRehearsal(bool quick=false){
+    Window BuildRehearsal(bool quick=false,Action<bool,string> layoutCheck=null){
         // The short built-in test must never overwrite an unsaved script,
         // create a project, or move the current project's reading position.
         var project=quick?new Project{Title="Проверка курсора   ·   Одно наведение и два клика",Script=CursorScript}:this.project;
@@ -46,7 +46,7 @@ sealed partial class AppWindow {
         var line=quick?0:this.line;
         var d=Dialog("Автопрогон   /   Суфлёр 5.1",792,794);
         d.Background=Twilight;
-        var page=new DockPanel{Margin=new Thickness(20,14,20,16)};
+        var page=new DockPanel{Margin=new Thickness(20,14,20,16),UseLayoutRounding=true};
         d.Content=page;
         var monitors=MiniSkydive.Displays();
         var here=(long)MiniSkydive.MonitorFromWindow(new WindowInteropHelper(this).Handle,2);
@@ -68,21 +68,34 @@ sealed partial class AppWindow {
         var log=Input("",true);log.IsReadOnly=true;log.FontSize=14;log.Height=172;
         var preview=T("",14,Muted);
         var details=new Expander{Header="Последовательность действий",Content=preview,Foreground=Gold,FontSize=15,Margin=new Thickness(5)};
-        var setup=Stack(Card(Stack(T("Экран с Chrome",16,Paper,true),screens,
+        var selectors=new Grid();
+        selectors.ColumnDefinitions.Add(new ColumnDefinition());
+        selectors.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(205)});
+        selectors.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});
+        selectors.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});
+        var monitorField=Stack(T("Экран с Chrome",16,Paper,true),screens);
+        var speedField=Stack(T("Пауза на цели",16,Paper,true),speed);
+        selectors.Children.Add(monitorField);selectors.Children.Add(speedField);
+        var setup=Stack(Card(Stack(selectors,
             T("Открой Сонграйтер в Chrome на экране, который обычно записывает FocuSee. Суфлёр оставь на другом. Запись включать не нужно.",14,Muted),
-            T("Пауза на цели",16,Paper,true),speed,Row(fromHere,manualPause),trackBox),13),
+            Row(fromHere,manualPause),trackBox),13),
             Card(Stack(T("Сохрани черновики и отпусти мышь",16,Gold,true),
             T(quick?"Открой главную страницу Сонграйтера. Сначала курсор укажет на «Моя артист-страница». Затем он нажмёт «Песни» и «Главная».":"Суфлёр действительно нажимает кнопки в Chrome. При выходе из редактора несохранённые изменения могут пропасть. Для полного обзора начни с главной.",14,Muted),details),13));
         var running=Stack(Card(Stack(current,detail,progress),16),T("Ход проверки",15,Muted,true),log);
-        var scroll=new ScrollViewer{Content=Stack(setup,running),VerticalScrollBarVisibility=ScrollBarVisibility.Auto};
-        Put(page,Stack(Row(T("Автопрогон",25,Paper,true),T("БЕЗ МИКРОФОНА",12,Green,true)),
-            T(project.Title,15,Muted),Row(T("◯   Наведение",15,Paint("#45E3CA"),true),T("◯   Перед нажатием",15,Paint("#FFBD53"),true),T("F8   Пауза",15,Paper,true)),totals));
+        var scroll=new ScrollViewer{Content=Stack(setup,running),VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled};
+        var heading=T("Автопрогон",25,Paper,true);
+        var caption=T(project.Title,15,Muted);
+        caption.TextWrapping=TextWrapping.NoWrap;caption.TextTrimming=TextTrimming.CharacterEllipsis;caption.ToolTip=project.Title;
+        var legend=Row(T("◯   Наведение",15,Paint("#45E3CA"),true),T("◯   Перед нажатием",15,Paint("#FFBD53"),true),T("F8   Пауза",15,Paper,true));
+        var header=Stack(Row(heading,T("БЕЗ МИКРОФОНА",12,Green,true)),caption,legend,totals);
         int invalid=TakeTools.InvalidTags(project.Script,cues);
         int start=0;
         RehearsalPlan queue=null;
         ChromeDemo.Binding window=null;
         CancellationTokenSource active=null;
         bool closing=false,waitingManual=false,stopped=false;
+        var notice=new ScrollViewer{Content=info,MaxHeight=72,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled};
+        void Notice(string text){info.Text=text;notice.ScrollToTop();}
         Button launch=null,pause=null,skip=null,again=null,save=null;
         launch=B("Запустить",Run,true);
         pause=B("Пауза   F8",()=>active?.Cancel(),true);
@@ -90,9 +103,39 @@ sealed partial class AppWindow {
         again=B("К настройкам",Reset);
         save=B("Отчёт",SaveReport);
         var close=B("Закрыть",d.Close);
-        Put(page,Stack(info,Row(launch,pause,skip,again,save,close)),Dock.Bottom);
+        // Reserve the controls first. Even a long Chrome error or a wrapped
+        // row of actions must leave the controls outside the scrolling area.
+        var actions=Row(launch,pause,skip,again,save,close);
+        Put(page,actions,Dock.Bottom);
+        Put(page,notice,Dock.Bottom);
+        Put(page,header);
         Put(page,scroll);
         static void Show(UIElement e,bool yes)=>e.Visibility=yes?Visibility.Visible:Visibility.Collapsed;
+        void FitContent(double width,double height){
+            bool compact=height<710||width<700;
+            bool narrow=width<700;
+            bool low=height<500;
+            page.Margin=low?new Thickness(10,5,10,6):compact?new Thickness(14,8,14,10):new Thickness(20,14,20,16);
+            Grid.SetColumnSpan(monitorField,narrow?2:1);
+            Grid.SetRow(speedField,narrow?1:0);
+            Grid.SetColumn(speedField,narrow?0:1);
+            Grid.SetColumnSpan(speedField,narrow?2:1);
+            Show(caption,!low);
+            heading.FontSize=compact?20:25;
+            current.FontSize=compact?19:23;
+            caption.FontSize=totals.FontSize=compact?13:15;
+            foreach(TextBlock label in legend.Children)label.FontSize=compact?13:15;
+            notice.MaxHeight=low?48:compact?58:72;
+            log.Height=low?98:compact?130:172;
+            foreach(Button button in actions.Children){
+                button.FontSize=compact?14:15;
+                button.Padding=compact?new Thickness(11,7,11,7):new Thickness(16,10,16,10);
+                button.MinHeight=compact?36:40;
+                button.Margin=new Thickness(compact?3:4);
+            }
+        }
+        FitContent(d.Width,d.Height);
+        d.SizeChanged+=(_,e)=>FitContent(e.NewSize.Width,e.NewSize.Height);
         static string Label(Cue c)=>c.Screen?"Вручную   ·   "+c.Section:Description(c.Action);
         void Refresh(){
             bool busy=active!=null,started=window!=null,finished=queue.Finished;
@@ -117,6 +160,7 @@ sealed partial class AppWindow {
             window=null;waitingManual=stopped=false;
             log.Clear();scroll.ScrollToHome();start=fromHere.IsChecked==true?line:0;
             queue=new RehearsalPlan(cues,start);
+            Show(manualPause,queue.ManualTotal>0);
             var tags=cues.Skip(start).Select(c=>c.Action).ToArray();
             bool needVocal=tags.Any(TakeTools.Vocal),needMusic=tags.Any(TakeTools.Instrument);
             foreach(var tag in tags.Where(RouteTag).Distinct()){
@@ -125,9 +169,9 @@ sealed partial class AppWindow {
             }
             Show(voiceBox,needVocal);Show(musicBox,needMusic);Show(trackBox,needVocal||needMusic);
             preview.Text=string.Join("\n",queue.Indices.Select(i=>$"{i+1}    {Label(cues[i])}"));
-            info.Text=invalid>0?$"Проверь строки с @ в редакторе. Не удалось привязать меток — {invalid}.":
+            Notice(invalid>0?$"Проверь строки с @ в редакторе. Не удалось привязать меток — {invalid}.":
                 queue.Total==0?(start>0?"Дальше нет команд. Сними галочку «С текущей реплики».":"Нет команд. В редакторе добавь строку @ПЕСНИ сразу после реплики «Откроем песни»."):
-                "Позиция чтения и отметки дублей останутся на месте.";
+                "Позиция чтения и отметки дублей останутся на месте.");
             Refresh();
         }
         void Record(bool ok,string message){
@@ -141,12 +185,12 @@ sealed partial class AppWindow {
             try{
                 var picker=new SaveFileDialog{Filter="Текстовый отчёт|*.txt",FileName="Автопрогон-"+DateTime.Now.ToString("yyyyMMdd-HHmm")+".txt"};
                 if(picker.ShowDialog(d)==true)File.WriteAllText(picker.FileName,queue.Report(),new UTF8Encoding(true));
-            }catch(Exception e){info.Text=e.Message;}
+            }catch(Exception e){Notice(e.Message);}
         }
         void Skip(){
             if(active!=null||queue.Finished)return;
             Record(false,"Пропущено вручную");
-            info.Text=queue.Finished?"":"Проверь страницу и нажми «Продолжить».";
+            Notice(queue.Finished?"":"Проверь страницу и нажми «Продолжить».");
             Refresh();
         }
         const int id=0x53F5;
@@ -157,12 +201,12 @@ sealed partial class AppWindow {
         async void Run(){
             if(active!=null||queue.Finished||queue.Total==0||invalid!=0||closing)return;
             if(screens.SelectedItem is not MiniSkydive.Display display||!MiniSkydive.Displays().Contains(display)){
-                info.Text="Открой автопрогон заново и выбери монитор Chrome.";return;
+                Notice("Открой автопрогон заново и выбери монитор Chrome.");return;
             }
-            if(!MiniSkydive.Installed){info.Text="Не найден MiniSkydive. Повтори установку Суфлёра.";return;}
+            if(!MiniSkydive.Installed){Notice("Не найден MiniSkydive. Повтори установку Суфлёра.");return;}
             var h=new WindowInteropHelper(d).Handle;
             var source=HwndSource.FromHwnd(h);
-            if(source==null||!RegisterHotKey(h,id,0x4000,0x77)){info.Text="F8 занят. Освободи клавишу остановки и запусти снова.";return;}
+            if(source==null||!RegisterHotKey(h,id,0x4000,0x77)){Notice("F8 занят. Освободи клавишу остановки и запусти снова.");return;}
             using var cancel=new CancellationTokenSource();
             var token=cancel.Token;
             active=cancel;source.AddHook(Key);
@@ -171,11 +215,11 @@ sealed partial class AppWindow {
                 Refresh();
                 int dwell=speed.SelectedIndex switch{0=>450,2=>2000,_=>1000};
                 if(window==null){
-                    info.Text="Проверяю проект и окно Chrome…";
+                    Notice("Проверяю проект и окно Chrome…");
                     string v=title.Text.Trim(),i=music.Text.Trim();
                     var rest=cues.Skip(start).ToArray();
                     string missing=await Task.Run(()=>RehearsalRequirements(rest,v,i),token);
-                    if(missing!=""){info.Text=missing;return;}
+                    if(missing!=""){Notice(missing);return;}
                     using var timeout=CancellationTokenSource.CreateLinkedTokenSource(token);
                     timeout.CancelAfter(TimeSpan.FromSeconds(12));
                     var connected=await ChromeDemo.ConnectRehearsalAsync(display.Handle,quick||Winter(project)&&start==0,rest.First(c=>c.Action!="").Action,timeout.Token);
@@ -184,9 +228,9 @@ sealed partial class AppWindow {
                     ChromeDemo.ResetForRehearsal();scroll.ScrollToHome();
                 }
                 if(waitingManual)Record(true,"Выполнено вручную");
-                if(queue.Finished){info.Text="Прогон завершён.";return;}
+                if(queue.Finished){Notice("Прогон завершён.");return;}
                 stopped=false;
-                info.Text="Отпусти мышь. F8 остановит прогон даже в Chrome.";
+                Notice("Отпусти мышь. F8 остановит прогон даже в Chrome.");
                 Refresh();
                 await ChromeDemo.QuietDelay(420,window,token);
                 using var sight=RehearsalSight.Begin(dwell);
@@ -196,7 +240,7 @@ sealed partial class AppWindow {
                     Refresh();
                     if(c.Screen){
                         if(manualPause.IsChecked==true){
-                            waitingManual=true;info.Text="Выполни действие вручную или пропусти сцену.";return;
+                            waitingManual=true;Notice("Выполни действие вручную или пропусти сцену.");return;
                         }
                         Record(false,"Ручная сцена");continue;
                     }
@@ -212,7 +256,7 @@ sealed partial class AppWindow {
                     Refresh();
                     if(!queue.Finished)await ChromeDemo.QuietDelay(350,window,token);
                 }
-                info.Text="Можно закрыть окно и начать чтение. Для нового прогона вернись к настройкам.";
+                Notice("Можно закрыть окно и начать чтение. Для нового прогона вернись к настройкам.");
             }catch(Exception ex){
                 string issue=token.IsCancellationRequested?"Остановлено вручную.":ex is OperationCanceledException?"Вышло время ожидания.":ex.Message;
                 if(window!=null&&!queue.Finished){
@@ -223,7 +267,7 @@ sealed partial class AppWindow {
                         issue+=" Закрой меню в Chrome и запусти с выбора трека. Для этого выбери реплику в окне чтения.";
                     }else if(attempting)issue+=" Проверь Chrome. Если клик уже прошёл, пропусти шаг.";
                 }
-                info.Text=issue;
+                Notice(issue);
             }finally{
                 UnregisterHotKey(h,id);source.RemoveHook(Key);active=null;
                 Refresh();
@@ -238,6 +282,38 @@ sealed partial class AppWindow {
         d.Closing+=(_,e)=>{if(active!=null){e.Cancel=true;closing=true;active.Cancel();}};
         d.Closed+=(_,_)=>{if(window!=null)ChromeDemo.ResetForRehearsal();};
         Reset();
+        if(layoutCheck!=null&&smoke&&quick){
+            // Run the real controls through WPF layout without invoking Run or
+            // connecting to Chrome. Check the entire action strip, not just
+            // the window rectangle. Exercise the longest resume caption too.
+            d.Show();
+            void Verify(string stage,int expected){
+                Refresh();d.UpdateLayout();
+                var visible=actions.Children.OfType<Button>().Where(b=>b.IsVisible).ToList();
+                bool Fits(Button b){
+                    var at=b.TranslatePoint(new Point(0,0),page);
+                    var label=new TextBlock{Text=(string)b.Content,FontFamily=b.FontFamily,FontSize=b.FontSize,FontWeight=b.FontWeight};
+                    label.Measure(new Size(double.PositiveInfinity,double.PositiveInfinity));
+                    return at.X>=-1&&at.Y>=-1&&at.X+b.ActualWidth<=page.ActualWidth+1&&at.Y+b.ActualHeight<=page.ActualHeight+1
+                        &&b.ActualWidth>=label.DesiredSize.Width&&b.ActualHeight>=label.DesiredSize.Height;
+                }
+                layoutCheck(visible.Count==expected&&visible.All(Fits)&&scroll.ActualHeight>30,
+                    $"rehearsal footer {stage} {d.Width:0}x{d.Height:0} buttons={visible.Count}");
+            }
+            foreach(var (w,h) in new[]{(792,640),(500,420)}){
+                d.Width=w;d.Height=h;
+                Reset();Verify("ready",2);
+                window=new ChromeDemo.Binding(0,0,0);
+                using var fake=new CancellationTokenSource();
+                active=fake;Verify("running",2);active=null;
+                Notice(new string('Я',700));
+                stopped=true;Verify("interrupted",5);
+                waitingManual=true;Verify("manual",5);
+                while(!queue.Finished)Record(true,"Проверено");
+                Verify("complete",3);
+                window=null;
+            }
+        }
         return d;
     }
     void CheckRehearsal(Action<bool,string> check){
@@ -247,7 +323,7 @@ sealed partial class AppWindow {
         check(oldLine==line&&oldCount==confirmed&&voice==null&&plan==null&&move==null,"rehearsal never arms speech or moves reading position");
         var original=project;
         var draft=quickText;
-        var sample=BuildRehearsal(true);sample.Show();sample.UpdateLayout();sample.Close();
+        var sample=BuildRehearsal(true,check);sample.Close();
         check(project==original&&draft==quickText&&line==oldLine&&
             Parse(CursorScript).Select(x=>x.Action).SequenceEqual(["@БЫСТРЫЙ_ДОСТУП","@ПЕСНИ","@ГЛАВНАЯ"]),"standalone cursor check preserves draft and project");
         check(RouteNeedsTrack("@ПЕСНИ>@ТРЕК>D|data")&&!RouteNeedsTrack("D|@ТРЕКИ")&&

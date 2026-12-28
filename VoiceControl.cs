@@ -92,14 +92,26 @@ sealed partial class AppWindow {
         var level=new ProgressBar{Height=5,Minimum=0,Maximum=1,Background=Soft,Foreground=Green,BorderThickness=new Thickness(0),Margin=new Thickness(5,8,5,10)};
         var names=T("",15);
         var point=T("",15,Muted);
+        var device=T("",13,Muted);device.TextWrapping=TextWrapping.NoWrap;device.TextTrimming=TextTrimming.CharacterEllipsis;
         Button retry=null;
         retry=B("Обновить и продолжить",Listen,true);
         var hint=T(live.Bare?"Можно сказать отдельно «Песни» или «Все функции». Для коротких и похожих названий добавь «Нажми».":"Скажи «Нажми Все функции» или «Наведи на Песни». Для следующей команды дождись «Слушаю».",15,Muted);
-        Put(body,Stack(Capsule("CHROME   /   ЭКРАН "+live.Display.Name,Green,Paint("#3534988F")),signal,level,result,hint));
-        Put(body,Stack(T("F8 остановит мышь и микрофон суфлёра. Запись FocuSee продолжится.",14,Gold),
-            Row(retry,B("Остановить",Panic))),Dock.Bottom);
-        Put(body,new ScrollViewer{VerticalScrollBarVisibility=ScrollBarVisibility.Auto,Content=Stack(
+        var actions=Row(retry,B("Остановить",Panic));
+        var note=T("F8 остановит мышь и микрофон суфлёра. Запись FocuSee продолжится.",14,Gold);
+        Put(body,actions,Dock.Bottom);
+        Put(body,note,Dock.Bottom);
+        Put(body,Stack(Capsule("CHROME   /   ЭКРАН "+live.Display.Name,Green,Paint("#3534988F")),signal,level,device,
+            new ScrollViewer{Content=result,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,MaxHeight=86}));
+        Put(body,new ScrollViewer{VerticalScrollBarVisibility=ScrollBarVisibility.Auto,Content=Stack(hint,
             Card(Stack(T("Нажми…",18,Gold,true),names),14),Card(Stack(T("Наведи на…",18,Green,true),point),14))});
+        d.SizeChanged+=(_,e)=>{
+            bool compact=e.NewSize.Height<570||e.NewSize.Width<600;
+            body.Margin=compact?new Thickness(10,6,10,8):new Thickness(24,18,24,18);
+            signal.FontSize=compact?19:26;
+            note.FontSize=compact?12:14;
+            result.FontSize=compact?14:16;
+            foreach(Button b in actions.Children)b.Padding=compact?new Thickness(9,7,9,7):new Thickness(16,10,16,10);
+        };
         d.Content=body;
         void Pause(string reason){
             Stop();level.Value=0;signal.Text="Пауза";signal.Foreground=Gold;
@@ -128,19 +140,30 @@ sealed partial class AppWindow {
                 point.Text=string.Join("   ·   ",screen.Examples(false));
                 if(point.Text=="")point.Text="Нет доступных названий для наведения.";
                 var v=new Voice(DeviceIndex(),db.Room){ProtectPlayback=db.Protect};voice=v;
+                device.Text="Микрофон   ·   "+(string.IsNullOrWhiteSpace(db.Device)?"По умолчанию в Windows":db.Device);
+                device.ToolTip=device.Text;
+                v.CommandFeedback+=message=>Dispatcher.InvokeAsync(()=>{
+                    if(ticket==session&&v==voice&&ready&&!blocked&&plan==live)result.Text=message;
+                });
                 v.Playback+=active=>Dispatcher.InvokeAsync(()=>{
                     if(v!=voice)return;
                     blocked=active;signal.Text=active?"Звучит аудио   ·   жду тишины":"Слушаю";level.Value=0;
                 });
                 v.Level+=x=>Dispatcher.InvokeAsync(()=>{if(v==voice)level.Value=x;});
                 v.Button+=(name,click,_)=>Dispatcher.InvokeAsync(()=>{
-                    if(ticket==session&&v==voice&&ready&&!blocked&&plan==live)Run(screen,name,click);
+                    if(ticket!=session||v!=voice||plan!=live)return;
+                    if(!ready||blocked||!v.CanDeliverButton){
+                        // Playback may have invalidated this utterance after it was queued.
+                        // The old decoder has finished, so restart without replaying it.
+                        Listen();return;
+                    }
+                    Run(screen,name,click);
                 });
                 v.Failed+=s=>Dispatcher.InvokeAsync(()=>{if(ticket==session&&v==voice)Pause(s);});
                 await v.Start(null,screen.Names,live.Bare);
                 if(ticket!=session||v!=voice||plan!=live)return;
                 ready=true;level.Value=0;if(!blocked)signal.Text="Слушаю";retry.IsEnabled=true;
-                if(!result.Text.StartsWith("Готово")&&!result.Text.StartsWith("Указатель"))result.Text="Произнеси одну команду и сделай короткую паузу.";
+                if(!result.Text.StartsWith("Готово")&&!result.Text.StartsWith("Указатель"))result.Text=live.Bare?"Скажи название кнопки и сделай паузу.":"Скажи «Открой Песни» и сделай паузу. Одно название без «Открой» сейчас отключено.";
             }catch(Exception e){if(ticket==session&&plan==live)Pause(StopReason(e));}
         }
         closeButtons=()=>{if(d.IsVisible)d.Close();};

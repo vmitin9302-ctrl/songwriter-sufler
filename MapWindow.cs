@@ -86,8 +86,7 @@ sealed partial class AppWindow {
     void ShowSiteMap(){
         if(plan!=null)Panic();else Stop();
         var window=Dialog("Карта Сонграйтера",1020,770);
-        window.MinWidth=Math.Min(510,SystemParameters.WorkArea.Width);
-        window.MinHeight=Math.Min(420,SystemParameters.WorkArea.Height);
+        window.MinWidth=510;
         window.Background=Twilight;window.UseLayoutRounding=true;
         var root=new DockPanel{Margin=new Thickness(14,10,14,10)};
         window.Content=root;

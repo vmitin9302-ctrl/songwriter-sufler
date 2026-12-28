@@ -35,6 +35,9 @@ sealed partial class Voice : IDisposable {
     bool Inactive=>Volatile.Read(ref stopped)!=0||Volatile.Read(ref failed)!=0;
     public event Action<string,bool> Heard;
     public event Action<string,bool,string> Button;
+    public event Action<string> CommandFeedback;
+    int acceptedEpoch=-1;
+    public bool CanDeliverButton=>!Inactive&&Volatile.Read(ref muted)==0&&Volatile.Read(ref acceptedEpoch)==Volatile.Read(ref epoch);
     public event Action<double> Level;
     public event Action<string> Failed;
 
@@ -194,6 +197,7 @@ sealed partial class Voice : IDisposable {
             void ActionHeard(string name,bool click){
                 if(StopNow())return;
                 accepted=true;
+                Volatile.Write(ref acceptedEpoch,generation);
                 Button?.Invoke(name,click,buttons.Phrase);
             }
             var history=Interlocked.Exchange(ref catchup,[]);
@@ -212,6 +216,8 @@ sealed partial class Voice : IDisposable {
                 }
                 if(rec==null&&tokens!=null)rec=Make(ModelInstance.Value,tokens,Hints);
                 if(buttons==null&&names!=null)buttons=new ButtonListener(ModelInstance.Value,names,bare);
+                if(buttons!=null&&CommandFeedback!=null)
+                    buttons.Feedback=message=>{if(!StopNow())CommandFeedback?.Invoke(message);};
                 Decode(rec,Packets(StallMs),improve,Stale,
                     x=>{if(!StopNow())Level?.Invoke(x);},
                     (s,f)=>{if(!StopNow())Heard?.Invoke(s,f);},buttons,ActionHeard,
