@@ -167,6 +167,7 @@ static partial class ChromeDemo {
         var tag=chosen.Tag;
         var live=await Inspect(()=>{
             var page=MustStay(b,path);
+            GuardInput(page);
             if(page.Url!=screen.Url||!Automation.Compare(page.Document.GetRuntimeId(),screen.Document))
                 throw new IOException("Вкладка сменилась. Включи команды заново.");
             var rows=CheckScreen(page,token);

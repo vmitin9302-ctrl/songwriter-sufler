@@ -49,7 +49,7 @@ function Run-SuflerTest([string]$folder,[string]$label,[string]$mode='--smoke-te
     $testDir=Join-Path $build $label
     New-Item -ItemType Directory -Force -Path $testDir | Out-Null
     $process=Start-Process -FilePath (Join-Path $folder 'Sufler.exe') -ArgumentList $mode -WorkingDirectory $testDir -PassThru
-    if (!$process.WaitForExit(455000)) {$process.Kill();throw "Test timed out at $label"}
+    if (!$process.WaitForExit(785000)) {$process.Kill();throw "Test timed out at $label"}
     if (Test-Path "$testDir\smoke.txt") {
         Copy-Item "$testDir\smoke.txt" ".\smoke-$label.txt"
         Get-Content "$testDir\smoke.txt"

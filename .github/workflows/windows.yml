@@ -62,8 +62,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          tag="v5.2.0-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}"
-          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest --title "Суфлёр 5.2.0 для Windows x64 • $tag" --notes "Скачай Sufler-Setup.exe, закрой Суфлёр и установи поверх версии 5. Включает исправления голоса и окон 5.1.2. Карта приложения → Изучить сайт → Вся карта → Пройти путь. Для GPT выгружает текст и отдельную папку с публичной картой, проверенными маршрутами и отчётом. Доступность функций зависит от аккаунта. Обновлены метки Фото AI, Быстрый доступ и Даты. Проверь старые сценарии перед записью. F8 для остановки. Установщик без цифровой подписи." dist/Sufler-Setup.exe dist/Sufler-Windows.zip dist/SHA256.txt dist/Start.txt
+          tag="v5.3.0-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}"
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest --title "Суфлёр 5.3.0 для Windows x64 • $tag" --notes "Закрой Суфлёр и установи Sufler-Setup.exe поверх версии 5. При записи по меткам можно взять мышь и продолжить чтение. F8 остановит показ до явного разрешения. Автопрогон проверяет результат и отмечает зависимые шаги. Для студии укажи два разных точных названия треков. Доступность функций зависит от аккаунта. Установщик без цифровой подписи." dist/Sufler-Setup.exe dist/Sufler-Windows.zip dist/SHA256.txt dist/Start.txt
           mkdir verification
           gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern 'Sufler*' --dir verification
           (cd verification && sha256sum -c ../dist/SHA256.txt)

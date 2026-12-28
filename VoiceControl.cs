@@ -33,12 +33,23 @@ sealed partial class AppWindow {
         "Время ожидания вышло. Проверь результат в Chrome.":ex.Message;
     async Task<string> MoveByName(ShowPlan live,ChromeDemo.ButtonScreen screen,string name,bool click){
         using var cts=new CancellationTokenSource(TimeSpan.FromSeconds(32));
+        using var watch=PresenterControl.Watch(cts);
         move=cts;
+        long revision=PresenterControl.Revision;
         try{
             if(!MiniSkydive.Displays().Contains(live.Display))throw new IOException("Изменилось расположение мониторов. Выбери экран заново.");
+            cts.Token.ThrowIfCancellationRequested();
+            var chosen=screen.Find(name,click);
+            if(revision!=checkedAt&&click&&chosen?.Tag?.StartsWith('@')==true){
+                string state=await ChromeDemo.ResumeCheckAsync(chosen.Tag,SelectedTrack(live,chosen.Tag),live.Window,false,cts.Token);
+                cts.Token.ThrowIfCancellationRequested();
+                if(state=="done"){checkedAt=revision;return "Уже выполнено.";}
+                if(state!="ready")throw new IOException(state);
+            }
             using var pointer=MiniSkydive.Prepare();
             var result=await ChromeDemo.SpeakAsync(screen,name,click,live.Track,live.Instrument,cts.Token);
             cts.Token.ThrowIfCancellationRequested();
+            checkedAt=revision;
             return result;
         }finally{if(move==cts)move=null;}
     }
@@ -53,6 +64,7 @@ sealed partial class AppWindow {
     async void SpokenAction(ShowPlan live,ChromeDemo.ButtonScreen screen,string name,bool click,string phrase){
         if(project==null||move!=null||!live.Spoken||plan!=live||voice==null)return;
         int before=confirmed,end=ReadCommand(phrase),next=limit;
+        long stamp=PresenterControl.Revision;
         var lease=PauseForChrome(true);
         int ticket=session;
         status.Text=stageStatus.Text=CommandTitle(name,click);
@@ -75,6 +87,11 @@ sealed partial class AppWindow {
             ResumeReading(lease);lease=null;
         }catch(Exception ex){
             if(plan!=live||ticket!=session)return;
+            if(stamp!=PresenterControl.Revision||!PresenterControl.Ready){
+                ResumeReading(lease);lease=null;
+                SayState("Ручное управление",PresenterControl.PauseHint);
+                return;
+            }
             status.Text="Команда на паузе";feedback.ToolTip=feedback.Text=stageStatus.Text=StopReason(ex)+"   ·   Пробел — продолжить";
             go.Content="Продолжить";
         }finally{DiscardCarry(lease);}
@@ -113,20 +130,27 @@ sealed partial class AppWindow {
             foreach(Button b in actions.Children)b.Padding=compact?new Thickness(9,7,9,7):new Thickness(16,10,16,10);
         };
         d.Content=body;
+        consoleState=text=>signal.Text=text;
         void Pause(string reason){
             Stop();level.Value=0;signal.Text="Пауза";signal.Foreground=Gold;
             result.Text=reason;retry.IsEnabled=true;
         }
         async void Run(ChromeDemo.ButtonScreen screen,string name,bool click){
             Stop();
-            int ticket=session;
+            int ticket=session;long stamp=PresenterControl.Revision;
             retry.IsEnabled=false;level.Value=0;signal.Text=CommandTitle(name,click);
             result.Text="Отпусти мышь. F8 — стоп.";
             try{
                 string answer=await MoveByName(live,screen,name,click);
                 if(ticket!=session||plan!=live)return;
                 result.Text=answer;Listen();
-            }catch(Exception ex){if(ticket==session&&plan==live)Pause(StopReason(ex));}
+            }catch(Exception ex){
+                if(ticket!=session||plan!=live)return;
+                if(stamp==PresenterControl.Revision&&PresenterControl.Ready){Pause(StopReason(ex));return;}
+                signal.Text="Ручное управление";result.Text="Команда снята. Следующая только по голосу.";
+                while(ticket==session&&plan==live&&!PresenterControl.Ready)await Task.Delay(85);
+                if(ticket==session&&plan==live)Listen();
+            }
         }
         async void Listen(){
             if(!d.IsLoaded||plan!=live||move!=null)return;

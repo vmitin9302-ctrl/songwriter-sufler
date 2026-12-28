@@ -60,6 +60,7 @@ internal static class MiniSkydive {
         SendPoint(FormattableString.Invariant($"{x} {y} {fromX} {fromY}"),token);
     static async Task SendPoint(string point,CancellationToken token){
         token.ThrowIfCancellationRequested();
+        PresenterControl.Check();
         using var own=current.Value==null?Prepare():null;
         await current.Value.Move(point,token).ConfigureAwait(false);
     }
@@ -78,6 +79,8 @@ internal static class MiniSkydive {
             var process=await started.WaitAsync(timer.Token).ConfigureAwait(false);
             using var cancel=timer.Token.Register(()=>Abort(process));
             try{
+                timer.Token.ThrowIfCancellationRequested();
+                PresenterControl.Check();
                 timer.Token.ThrowIfCancellationRequested();
                 await process.StandardInput.WriteLineAsync(point.AsMemory(),timer.Token).ConfigureAwait(false);
                 var status=await process.StandardOutput.ReadLineAsync(timer.Token).ConfigureAwait(false);

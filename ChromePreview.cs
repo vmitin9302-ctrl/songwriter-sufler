@@ -21,7 +21,14 @@ static partial class ChromeDemo {
             if(string.IsNullOrWhiteSpace(song))return;
             try{
                 var title=TrackItem(page,song,"title",token);
-                states.Add(label+(title==null?" — нет точного совпадения в загруженном списке":" — название найдено"));
+                if(title==null){
+                    states.Add(label+" — нет точного совпадения в загруженном списке"+(label=="Инструментал"?". Проверь «Минуса»":""));
+                    return;
+                }
+                bool music=InstrumentBadge(page,song,token);
+                string detail=music!=(label=="Инструментал")?"Проверь тип композиции":
+                    OneTarget(page,Steps["@СТУДИЯ_ВОКАЛ"].Match,song,token)==null?"Вход в студию не найден":"Есть «Улучшить звучание»";
+                states.Add(label+" — название найдено. "+detail);
             }catch(InvalidOperationException){states.Add(label+" — неоднозначное название");}
         }
         CheckTitle("Песня",track);CheckTitle("Инструментал",instrument);
@@ -153,6 +160,7 @@ static partial class ChromeDemo {
     static bool Near(XY a,XY b,int limit=1)=>Math.Abs((long)a.X-b.X)<=limit&&Math.Abs((long)a.Y-b.Y)<=limit;
     static bool HandsOff()=>!new[]{1,2,4,5,6,16,17,18,27,91,92,0x77}.Any(k=>GetAsyncKeyState(k)<0);
     static void KeepMouse(XY expected){
+        PresenterControl.Check();
         if(!HandsOff()||!Near(expected,MouseAnchor()))throw new IOException("Управление у тебя. Отпусти мышь, чтобы продолжить.");
     }
     static async Task<Target> VerifyAndAct(Target target,XY initial,Step step,string track,Binding b,
@@ -164,6 +172,7 @@ static partial class ChromeDemo {
         for(int move=0;move<2;move++){
             KeepMouse(anchor);
             RehearsalSight.Before(anchor.X,anchor.Y);
+            PresenterControl.Check();token.ThrowIfCancellationRequested();
             await MiniSkydive.AimFromAsync(anchor.X,anchor.Y,target.Pt.X,target.Pt.Y,token).ConfigureAwait(false);
             if(RehearsalSight.Active){
                 await ShowLanding(target,step.Click,token).ConfigureAwait(false);
@@ -179,12 +188,14 @@ static partial class ChromeDemo {
                     fresh=await Inspect(()=>{
                         var p=Current(b);
                         if(!SamePage(p,target.Page)||!FocusOk(b.H))throw new IOException("Страница или активное окно изменились.");
+                        GuardInput(p);
                         var resolved=Adapt(step,p);
                         CheckStep(resolved,p,track,token);
                         if(retake&&!QuietForReturn(p,token))throw new IOException("Закрой меню вручную.");
                         var now=Find(p,resolved.Match,track,b.Monitor,false,token);
                         if(now==null)return null;
-                        if(!Same(now.Item,target.Item)||now.Name!=target.Name)throw new IOException("Кнопка заменилась. Проверь Chrome.");
+                        if(!Same(now.Item,target.Item)||now.Name!=target.Name&&step.Match.Css is not ("thumb" or "opt"))throw new IOException("Кнопка заменилась. Проверь Chrome.");
+                        RequireTrackMode(p,resolved,track,token);
                         return AtPoint(now,false)?now:null;
                     },token).ConfigureAwait(false);
                 }catch(Exception e) when(Transient(e)){}
@@ -195,6 +206,7 @@ static partial class ChromeDemo {
             if(!Near(fresh.Pt,anchor,0)){
                 if(!Near(fresh.Pt,anchor,220)||move>0)break;
                 target=fresh;
+                TraceRetry();
                 continue;
             }
             await Inspect(()=>{
@@ -202,7 +214,8 @@ static partial class ChromeDemo {
                 if(!FocusOk(b.H)||!Chrome(b.H,b.Monitor,b.Pid)||!ReadCurrent(fresh.Page)||!AtPoint(fresh,true))
                     throw new IOException("Цель сместилась или перекрыта. Проверь Chrome.");
                 if(step.Click){
-                    if(!CanClick(Adapt(step,fresh.Page).Match)||!fresh.Item.Current.IsEnabled||fresh.Item.Current.Name!=target.Name||
+                    GuardInput(fresh.Page);
+                    if(!CanClick(Adapt(step,fresh.Page).Match)||!fresh.Item.Current.IsEnabled||fresh.Item.Current.Name!=fresh.Name||
                        !Allowed(Value(fresh.Page.Document),out var uri)||uri!=fresh.Page.Url)
                         throw new IOException("Нажатие отменено, цель изменилась.");
                     KeepMouse(anchor);
@@ -215,27 +228,12 @@ static partial class ChromeDemo {
         throw new IOException("Кнопка сместилась или перекрыта. Проверь Chrome.");
     }
 
-    static bool Confirmed(Page page,Step step,Target clicked,CancellationToken token){
+    static bool Confirmed(Page page,Step step,Target clicked,string track,CancellationToken token){
         if(!ReadCurrent(page))return false;
-        if(step.Result is "tab" or "editor"){
-            // Merely remaining inside the editor is not proof of a change.
+        if(step.Result is "studio" or "studioClosed" or "contest" or "rules" or "closed" or
+            "track" or "dismiss" or "formats" or "tools" or "editor" or "tab")
             if(!SamePage(clicked.Page,page))return false;
-            if(step.Label=="К оформлению")return !Has(page,"К оформлению")&&Has(page,"Избранное");
-            if(step.Label=="Подобрать по фото"&&Has(page,"Палитра подобрана по фото"))return true;
-            if(step.Label=="Открытие"&&Has(page,"К оформлению")&&Has(page,"Открытие подарка"))return true;
-            var choice=OneTarget(page,step.Match,"",token);
-            if(choice==null)return false;
-            if(Css(choice,"selected")||Css(choice,"on")||Css(choice,"active"))return true;
-            if(choice.TryGetCurrentPattern(TogglePattern.Pattern,out var toggle))
-                return ((TogglePattern)toggle).Current.ToggleState==ToggleState.On;
-            if(choice.TryGetCurrentPattern(SelectionItemPattern.Pattern,out var selected))
-                return ((SelectionItemPattern)selected).Current.IsSelected;
-            return false;
-        }
-        if(step.Result=="closed"&&(Has(page,"Новый год моей мечты")||Has(page,"Правила конкурса")||Has(page,"Что создать?")))return false;
-        if(step.Result is "studio" or "studioClosed" or "contest" or "rules" or "closed" or "track" or "dismiss" or "formats" or "tools")
-            return SamePage(clicked.Page,page);
-        return true;
+        return EffectVisible(page,step,track,token,true);
     }
 
     // Asking Chromium to hit-test empty space can cache the whole document
@@ -289,8 +287,10 @@ static partial class ChromeDemo {
                 }
                 return null;
             },token).ConfigureAwait(false);
-            if(to is {} pos&&Near(from,MouseAnchor())&&HandsOff())
+            if(to is {} pos&&Near(from,MouseAnchor())&&HandsOff()){
+                PresenterControl.Check();token.ThrowIfCancellationRequested();
                 await MiniSkydive.AimFromAsync(from.X,from.Y,pos.X,pos.Y,token).ConfigureAwait(false);
+            }
         }catch(Exception e) when(Unavailable(e)||e is OperationCanceledException&&!token.IsCancellationRequested){
             // The click has already succeeded. A human moving the mouse takes
             // precedence. Never invite a second click because parking failed.

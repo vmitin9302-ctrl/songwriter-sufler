@@ -17,7 +17,7 @@ button{font:inherit;padding:10px}#legacy[hidden]{display:none}
  header{display:flex;align-items:center;justify-content:space-between;gap:24px}
  .tabs,.rail,.grid,.openoptions,.palettes,.row,.stage{display:flex;align-items:center;gap:8px;margin:14px 0;flex-wrap:wrap}
  .tabs{flex-wrap:nowrap;overflow-x:auto}.circ{min-width:40px}.pal{width:52px}
- .selected,.on{background:#daeaff}.chevron{display:block;width:8px;height:8px;border:solid currentColor;border-width:0 0 2px 2px;transform:rotate(45deg);margin:auto}
+ .rail{flex-wrap:nowrap;overflow-x:auto;width:350px}.rail button{flex-shrink:0;width:138px}.pic{font-size:10px;height:24px;overflow:hidden}.selected,.on{background:#daeaff}.chevron{display:block;width:8px;height:8px;border:solid currentColor;border-width:0 0 2px 2px;transform:rotate(45deg);margin:auto}
  i{font-style:normal;margin-right:5px}[hidden]{display:none!important}h2{font:inherit}
  </style>
  <header>
@@ -43,6 +43,7 @@ button{font:inherit;padding:10px}#legacy[hidden]{display:none}
   'Дизайн':story?['Клип','Строки','Винил']:['Винил','Билет','Строки','Неон'],
   'Открытие':['Конверт','Коробка','Занавес','Шары']
  }
+ let selected='Винил'
  const first=gift?'Открытие':'Дизайн'
  const tabs=[first,'Цвет','Фото','Текст','Эффекты','Форма','Шрифт','Визуализатор']
  const panel=by('.panel'),favorites=by('[aria-label="Избранное"]')
@@ -81,9 +82,16 @@ button{font:inherit;padding:10px}#legacy[hidden]{display:none}
     if(tab==='Открытие'&&!preview){
      show(tab,true)
      choose(by('.openoptions'),[...by('.openoptions').children].find(b=>b.textContent===name))
+    }else if(tab==='Дизайн'){
+     // The live editor re-creates thumbnails, clearing horizontal scroll.
+     selected=name
+     setTimeout(()=>show(tab),145)
     }else choose(list,el)
    })
-   el.setAttribute('aria-pressed','false')
+   if(tab==='Дизайн'){
+    el.innerHTML='<div class="pic"><span>Проверка звука</span></div>'+name
+    el.classList.toggle('selected',name===selected)
+   }else el.setAttribute('aria-pressed','false')
   }
  }
  for(const tab of tabs)button(by('.tabs'),'',tab,()=>show(tab,gift&&tab==='Открытие'&&by('.openoptions')!==null))

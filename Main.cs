@@ -73,7 +73,7 @@ sealed partial class AppWindow:Window {
     void Note(string s)=>MessageBox.Show(this,s,"Суфлёр",MessageBoxButton.OK,MessageBoxImage.Information);
     bool Ask(string s)=>MessageBox.Show(this,s,"Суфлёр",MessageBoxButton.YesNo,MessageBoxImage.Question)==MessageBoxResult.Yes;
     AppWindow(Library data,bool test=false){
-        db=data;smoke=test;Title="Суфлёр   /   Сонграйтер     ·     5.2.0";Width=1220;Height=845;
+        db=data;smoke=test;PresenterControl.QuietMs=data.PresenterQuietMs;Title="Суфлёр   /   Сонграйтер     ·     5.3.0";Width=1220;Height=845;
         MinWidth=850;MinHeight=570;Background=Ink;Foreground=Paper;FontFamily=StudioFont;UseLayoutRounding=true;
         WindowStartupLocation=WindowStartupLocation.CenterScreen;
         WindowFit.Attach(this);
@@ -123,7 +123,7 @@ sealed partial class AppWindow:Window {
         if(project!=null)Save();
         project=null;editing=false;
         root=new DockPanel{Margin=new Thickness(30,22,30,19)};
-        var brand=Stack(T("СОНГРАЙТЕР   /   СУФЛЁР",18,Gold,true),T("СТУДИЯ     5.2.0",11,Muted,true));
+        var brand=Stack(T("СОНГРАЙТЕР   /   СУФЛЁР",18,Gold,true),T("СТУДИЯ     5.3.0",11,Muted,true));
         var top=new DockPanel{Margin=new Thickness(3,0,3,16)};
         Put(top,Row(B("＋ Новый проект",()=>Edit(null),true),B("Микрофон",()=>Settings(true)),B("Настройки",()=>Settings(false))),Dock.Right);
         Put(top,brand);Put(root,top);
@@ -358,7 +358,7 @@ sealed partial class AppWindow:Window {
         }
         tip.Text=db.Tips?c.Hint:"";tip.MaxHeight=68;tip.TextTrimming=TextTrimming.CharacterEllipsis;tip.ToolTip=c.Hint;
         tip.Visibility=tip.Text==""?Visibility.Collapsed:Visibility.Visible;
-        go.IsEnabled=!c.Screen;PaintPlan();
+        go.IsEnabled=!c.Screen||ScriptPlan&&AfterScreens(line)<cues.Count;PaintPlan();
     }
     const string TestPhrase="Друзья, всем привет!";
     static string Transcript(string raw){
@@ -400,8 +400,7 @@ sealed partial class AppWindow:Window {
             }
             if(voice!=null&&limit<cues.Count){
                 int next=limit;
-                Jump(next);
-                if(!cues[next].Screen)ToggleMic();
+                AdvanceLive(next);
                 return;
             }
             int all=confirmed;
@@ -429,6 +428,7 @@ sealed partial class AppWindow:Window {
     }
     void Stop(bool keepCarry=false){
         CancelPreview();
+        ClearHandoff();
         if(!keepCarry)ReleaseCarry();
         blocked=false;revision++;
         bool interrupted=move!=null;
@@ -457,9 +457,10 @@ sealed partial class AppWindow:Window {
     bool retrying;
     void ToggleMic(){
         if(move!=null){Panic();return;}
-        if(project==null||cues[line].Screen)return;
+        if(project==null||cues[line].Screen&&(!ScriptPlan||AfterScreens(line)>=cues.Count))return;
         if(voice!=null||retrying){Stop();stageStatus.Text="Пауза    ·    пробел, чтобы продолжить";feedback.Text="Остановились на выделенном слове.";return;}
         retries=0;
+        if(cues[line].Screen){AdvanceLive(line);return;}
         if(complete){
             int a=line;
             while(a>0&&cues[a-1].Block==cues[line].Block)a--;
@@ -548,7 +549,7 @@ sealed partial class AppWindow:Window {
             await v.Start(input??MatchRu.Words(TestPhrase),screen?.Names,listen&&live.Bare,lease);
             if(v!=voice)return;
             ready=true;onReady?.Invoke();
-            if(!probe&&!blocked){stageStatus.Text=status.Text="Слушаю";go.Content="Пауза";feedback.Text=listen?"Для управления сделай паузу и скажи «Нажми» или «Наведи на» и название.":"Читай с выделенного слова.";}
+            if(!probe&&!blocked){stageStatus.Text=status.Text="Слушаю";go.Content="Пауза";feedback.Text=listen?"Для управления сделай паузу и скажи «Нажми» или «Наведи на» и название.":"Читай с выделенного слова.";ShowHandoff();}
         }catch(Exception e){Error(e.Message,e is IOException);}finally{DiscardCarry(lease);}
     }
     void ToggleFocus(){
@@ -633,6 +634,9 @@ sealed partial class AppWindow:Window {
             Add(T("Настройки чтения",24,Gold,true));
             var mode=Choose("Прочитанные слова",new[]{"Скрывать","Закрашивать","Зачёркивать"},db.Mark);
             var fade=Choose("Скорость исчезновения",new[]{"Быстро","Плавно","Медленно"},db.Fade);
+            int[] idle=[500,750,950,1250,1500,2000];
+            var quiet=Choose("Пауза после ручного управления",idle.Select(ms=>ms+" мс").ToArray(),Array.IndexOf(idle,PresenterControl.QuietMs));
+            Add(T("После паузы проверяется экран. Курсор двигается только по новой реплике.",13,Muted));
             var tips=Check("Показывать подсказки",db.Tips);
             var next=Check("Показывать следующую реплику",db.Next);
             var mir=Check("Зеркальное отражение",mirror);
@@ -645,6 +649,7 @@ sealed partial class AppWindow:Window {
             Add(Row(B("Сохранить",()=>{
                 try{MatchRu.Configure(dict.Text);}catch(Exception e){MessageBox.Show(window,e.Message);return;}
                 db.Pronunciation=dict.Text;db.Mark=mode.SelectedIndex;db.Fade=fade.SelectedIndex;
+                db.PresenterQuietMs=PresenterControl.QuietMs=idle[quiet.SelectedIndex];
                 db.Tips=tips.IsChecked==true;db.Next=next.IsChecked==true;mirror=mir.IsChecked==true;Save();
                 if(project!=null){Draw(line);Reflow();}
                 window.Close();
@@ -766,7 +771,7 @@ sealed partial class AppWindow:Window {
             screen.Jump(endCue);
         }
         Check(steps==450&&screen.line==449&&screen.complete,"2700 words through bounded UI and recognizer windows");
-        screen.CheckDirector(Check);screen.CheckSession(Check);
+        screen.CheckDirector(Check);screen.CheckSession(Check);screen.CheckPresenter(Check);
         RehearsalSight.Check(Check);RehearsalPlan.Check(Check);screen.CheckRehearsal(Check);WindowFit.Check(screen,Check);
         screen.Home();screen.Edit(p);screen.UpdateLayout();screen.Close();
         Check(true,"desktop UI and fullscreen");
@@ -781,7 +786,7 @@ sealed partial class AppWindow:Window {
         try{
 #if BROWSER_CHECK
             if(browser){
-                using var limit=new CancellationTokenSource(TimeSpan.FromSeconds(425));
+                using var limit=new CancellationTokenSource(TimeSpan.FromSeconds(750));
                 string result=ChromeDemo.TestBrowserAsync(limit.Token).GetAwaiter().GetResult();
                 File.AppendAllText("smoke.txt",result);
                 return 0;

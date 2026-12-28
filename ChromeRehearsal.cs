@@ -8,6 +8,7 @@ static partial class ChromeDemo {
         return new Binding(monitor,page.H,page.Pid);
     },token);
     public static void ResetForRehearsal(){
+        rememberedStudio=null;
         activeTrack=null;compactSource=null;compactViaHub=false;lastPassage=null;
         Interlocked.Increment(ref prediction);Volatile.Write(ref predicted,null);
     }
@@ -22,12 +23,15 @@ static partial class ChromeDemo {
                 throw new IOException("Заверши вход в Chrome вручную.");
             var controls=Scan(p,token);
             if(controls.Count==0)throw new IOException("Дождись загрузки страницы в Chrome.");
+            GuardInput(p);
+            if(controls.Any(c=>c.State is "Пополнение" or "Диалог"))throw new IOException("Закрой постороннее окно в Chrome и проверь страницу.");
+            if(Steps.TryGetValue(tag,out var s)&&s.Click&&
+               (s.Result is "contest" or "track" or "studio" or "formats")&&AlreadyDone(p,s,track,token))return p;
             if(hover&&p.Url.AbsolutePath.TrimEnd('/')==tag["@ПОКАЗАТЬ ".Length..tag.IndexOf(" | ",StringComparison.Ordinal)].TrimEnd('/'))
                 return p; // An in-place hover cannot navigate or click.
             if(controls.Any(c=>c.State=="Студия звука")&&
                 (!Steps.TryGetValue(tag,out var studioAction)||StepScope(studioAction)!="studio"))
                 throw new IOException("Сначала закрой студию звука.");
-            if(controls.Any(c=>c.State is "Пополнение" or "Диалог"))throw new IOException("Закрой постороннее окно в Chrome и проверь страницу.");
             if(controls.Any(c=>c.State=="Фотоконкурс")&&tag is not ("@ПРАВИЛА" or "@ДАТЫ" or "@КОНКУРС_НАЗАД" or "@СОЗДАТЬ_КАРТИНКУ" or "@МОИ_РАБОТЫ" or "@ПОДТВЕРЖДЕНИЕ" or "@ЧЕСТНОСТЬ" or "@ПРОГРЕСС" or "@РЕЙТИНГ" or "@ЗАКРЫТЬ_КОНКУРС"))
                 throw new IOException("Закрой окно конкурса перед этим шагом.");
             if(controls.Any(c=>c.State==TrackCaption)&&tag is not ("@СКАЧАТЬ_НАВЕСТИ" or "@ЗАКРЫТЬ_МЕНЮ" or "@ПОДЕЛИТЬСЯ" or "@НАВЕСТИ" or "@НАВЕСТИ_ПОДАРОК" or "@НАВЕСТИ_СТОРИС" or "@НАВЕСТИ_СТРАНИЦА" or "@ПОДАРОК" or "@СТОРИС" or "@СТРАНИЦА_ПЕСНИ"))

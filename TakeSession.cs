@@ -59,11 +59,11 @@ sealed partial class AppWindow {
             status.Text=stageStatus.Text="Звучит аудио   ·   жду тишины";
             feedback.Text="Чтение и команды на паузе, пока слышен системный звук.";
         }else{
-            status.Text=stageStatus.Text="Слушаю";feedback.Text="Продолжай с выделенного слова.";
+            status.Text=stageStatus.Text="Слушаю";feedback.Text="Продолжай с выделенного слова.";ShowHandoff();
         }
     }
     void CatchText(Voice source,string raw,bool final){
-        if(!final||source!=voice||!ready||blocked||project==null||string.IsNullOrWhiteSpace(raw))return;
+        if(!final||source!=voice||!ready||blocked||project==null||screenFrom>=0||string.IsNullOrWhiteSpace(raw))return;
         // Ignore retakes and never arm a new action from buffered syllables.
         if(TakeTools.Retake(raw)||TakeTools.Veto(raw))return;
         int safe=commandBoundary;
@@ -74,11 +74,11 @@ sealed partial class AppWindow {
     void CommitText(int end){
         if(end<=confirmed||end>commandBoundary||project==null||voice==null)return;
         aligner.Reset();revision++;
-        confirmed=end;RestoreConfirmed();retries=0;
+        confirmed=end;RestoreConfirmed();ReleaseScreenHint();retries=0;
         if(end<tokens.Length)return;
         if(limit<cues.Count){
             int next=limit;
-            Jump(next);if(!cues[next].Screen)ToggleMic();
+            AdvanceLive(next);
         }else{
             Stop();pending=stable=confirmed=end;PaintWords(true);Disarm();PaintPlan();
             complete=true;go.Content="Ещё раз";status.Text=stageStatus.Text="Сценарий прочитан";
@@ -110,6 +110,7 @@ sealed partial class AppWindow {
         }
         Hear(raw,final);
         if(!final||source!=voice||at<first||at>=limit)return;
+        ReleaseScreenHint();
         if(line>at){previousCue=line-1;lastEnd=DateTime.UtcNow;return;}
         if(line!=at||TakeTools.Veto(raw))return;
         string expected=cues[at].Text;
@@ -161,6 +162,7 @@ sealed partial class AppWindow {
         if(tag!=""){
             int ticket=session;
             using var cts=new CancellationTokenSource(TimeSpan.FromSeconds(14));
+            using var guard=PresenterControl.Watch(cts);
             move=cts;PaintPlan();
             status.Text=stageStatus.Text="Повтор   ·   проверяю экран";
             bool ok=false;
@@ -171,6 +173,7 @@ sealed partial class AppWindow {
             finally{if(move==cts)move=null;}
             if(plan!=live||ticket!=session)return;
             PaintPlan();
+            if(!ok&&!PresenterControl.Ready){ToggleMic();ShowHandoff();return;}
             if(!ok){
                 status.Text=stageStatus.Text="Повтор   ·   проверь экран и нажми пробел";
                 feedback.Text="Верни нужный экран вручную. Последнее действие не повторялось.";

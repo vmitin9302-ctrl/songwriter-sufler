@@ -1,35 +1,115 @@
+using System.Diagnostics;
 using System.Text;
+
 namespace Studio;
 
-// Only the rehearsal owns this cursor. Reading positions and marks on the
-// original project are independent of retries, skips and the chosen start.
+static partial class ChromeDemo {
+    // Use the action catalogue for names and context. Never include free-form
+    // captions, track names, learned route identifiers or URL parameters.
+    internal static (string Type,string Name,string Expected) RehearsalSpec(string tag){
+        if(TextTools.RouteTag(tag))return ("Маршрут","Цель сохранённого пути","Переходы проверены, указатель на конечной цели");
+        if(TextTools.HoverTag(tag))return ("Наведение","Элемент локальной карты","Указатель над указанным элементом");
+        if(!Steps.TryGetValue(tag,out var step))return ("Неизвестно","—","Проверка метки");
+        if(!step.Click)return ("Наведение",step.Label,"Указатель над элементом «"+step.Label+"»");
+        return ("Клик",step.Label,step.Result switch {
+            "studio"=>tag=="@СТУДИЯ_МУЗЫКА"?"Студия инструментала без вокальной обработки":"Студия песни с вокальной обработкой",
+            "studioClosed"=>"Студия закрыта, библиотека доступна",
+            "closed"=>"Окно конкурса закрыто",
+            "contest"=>"Открыта основная панель конкурса",
+            "rules"=>"Открыты правила конкурса",
+            "track"=>"Показано меню нужного трека",
+            "dismiss"=>"Меню трека закрыто",
+            "tools"=>"Дополнительные инструменты раскрыты",
+            "formats"=>"Открыт выбор формата",
+            "tab"=>"Активна вкладка «"+step.Label+"»",
+            "editor" when tag=="@К_ОФОРМЛЕНИЮ"=>"Открыты настройки оформления",
+            "editor" when tag=="@ПОДОБРАТЬ_ПО_ФОТО"=>"Подбор цветов по изображению подтверждён",
+            "editor"=>"Выбран вариант «"+step.Label+"»",
+            "gift" or "simple" or "story"=>"Открыт редактор «"+step.Label+"»",
+            _=>"Открыт соответствующий раздел «"+step.Label+"»"
+        });
+    }
+
+    // A failed opener blocks only the controls that require its context.
+    // A missing hover or one failed option never blocks its siblings.
+    internal static string RehearsalParent(string tag){
+        if(!Steps.TryGetValue(tag,out var s))return "";
+        if(tag is "@ГЛАВНАЯ" or "@ПЕСНИ")return "";
+        if(tag=="@К_ОФОРМЛЕНИЮ")return "preview";
+        string tab=EditorTab(tag);
+        if(tab!="")return tab;
+        if(s.Result=="tab"||s.Routes=="gift")return "editor";
+        if(s.Match.Scope=="nyDialog")
+            return tag is "@ДАТЫ" or "@ПОДТВЕРЖДЕНИЕ" or "@ЧЕСТНОСТЬ" or "@ПРОГРЕСС" or "@РЕЙТИНГ" or "@КОНКУРС_НАЗАД"?"rules":"contest";
+        if(s.Match.Id is "scPage" or "scStory" or "scSimple")return "formats";
+        if(s.Match.Kind=="share"||s.Match.Scope is "trackMenuModal" or "trackMenuList")return "track";
+        if(s.Match.Css=="opt"||s.Result=="studioClosed")return "studio";
+        if(UnderTools(tag))return "tools";
+        return s.Routes switch{
+            "artist" or "photo" or "songs" or "home"=>s.Routes,
+            _=>""
+        };
+    }
+    internal static string RehearsalContext(string tag){
+        if(!Steps.TryGetValue(tag,out var s))return "";
+        return s.Result switch {
+            "tab"=>tag,
+            "gift" or "story" or "simple"=>"editor",
+            "editor" when EditorTab(tag)=="@ОТКРЫТИЕ"=>"preview",
+            "home" or "artist" or "photo" or "songs" or "studio" or "track" or "formats" or "rules" or "contest" or "tools"=>s.Result,
+            _=>""
+        };
+    }
+}
+
+// The rehearsal never moves the reading cursor or modifies recorded takes.
+// Context failures have provenance. A skipped dependent step points to the
+// first failed opener rather than becoming a separate "not found" error.
 internal sealed class RehearsalPlan {
-    enum Outcome { Pending, Stopped, Passed, Skipped }
+    enum Outcome { Pending, Stopped, Passed, Skipped, Blocked }
+    sealed class Trace {
+        public Outcome Result;
+        public string Number,Reason="",Before="",After="",Found="",Evidence="",Image="",BlockedBy="";
+        public int Attempts,Interventions,Recoveries;
+        public bool Already,ManuallyCompleted,Clicked,Capture;
+        public long Time;
+        public Stopwatch Clock;
+        public void Begin()=>Clock??=Stopwatch.StartNew();
+        public void End(){
+            if(Clock==null)return;
+            Time+=Clock.ElapsedMilliseconds;Clock=null;
+        }
+    }
     readonly Cue[] steps;
-    readonly Outcome[] results;
-    readonly string[] reasons;
+    readonly Trace[] traces;
+    readonly Dictionary<string,string> blocked=new(StringComparer.Ordinal);
     readonly int start;
     int position;
-
     public RehearsalPlan(IReadOnlyList<Cue> cues,int fromIndex=0){
         ArgumentNullException.ThrowIfNull(cues);
         if(fromIndex<0||fromIndex>cues.Count)throw new ArgumentOutOfRangeException(nameof(fromIndex));
         start=fromIndex;
         var indices=new List<int>();
-        for(int i=start;i<cues.Count;i++)
-            if(cues[i].Screen||!string.IsNullOrWhiteSpace(cues[i].Action))indices.Add(i);
+        var rows=new List<Trace>();
+        int manual=0,auto=0;
+        for(int i=0;i<cues.Count;i++){
+            if(!cues[i].Screen&&string.IsNullOrWhiteSpace(cues[i].Action))continue;
+            var number=cues[i].Screen?$"Р{++manual}":(++auto).ToString("000");
+            if(i<start)continue;
+            indices.Add(i);rows.Add(new(){Number=number});
+        }
         Indices=indices.AsReadOnly();
         steps=indices.Select(i=>cues[i]).ToArray();
         ManualTotal=steps.Count(c=>c.Screen);
         Total=steps.Length-ManualTotal;
-        results=new Outcome[steps.Length];
-        reasons=new string[steps.Length];
+        traces=rows.ToArray();
     }
     public IReadOnlyList<int> Indices {get;}
     public int Total {get;}
     public int ManualTotal {get;}
     public int Verified {get;private set;}
     public int Skipped {get;private set;}
+    public int Blocked {get;private set;}
     public int ManualDone {get;private set;}
     public int ManualSkipped=>position-Verified-Skipped-ManualDone;
     public int Number=>Verified+Skipped+(Current is {Screen:false}?1:0);
@@ -37,64 +117,198 @@ internal sealed class RehearsalPlan {
     public bool AllButtons=>Finished&&Total>0&&Verified==Total&&Skipped==0;
     public int Index=>Finished?-1:Indices[position];
     public Cue Current=>Finished?null:steps[position];
+    Trace Row=>traces[position];
+    public string Id=>Finished?"":Row.Number;
+    public string LastStatus=>position==0?"":Status(steps[position-1],traces[position-1]);
+    public string LastReason=>position==0?"":traces[position-1].Reason;
+    public bool Clicked=>!Finished&&Row.Clicked;
+    public string Manual=>Current?.Screen==true?ManualInfo(Current).Label:"";
+    public bool ManualRequired=>Current?.Screen==true&&ManualInfo(Current).Required;
 
+    // All manual actions remain manual, even when the script describes a
+    // purchase. Flags only decide whether a dry run can pass the scene.
+    static (string Label,bool Required) ManualInfo(Cue c){
+        string title=c.Section.Split('|').Last().Trim();
+        bool Has(string flag)=>title.Contains("["+flag+"]",StringComparison.OrdinalIgnoreCase);
+        if(Has("подтверждение"))return ("Требуется участие ведущего. Платное или необратимое действие. В автопрогоне не выполняется",true);
+        if(Has("обязательно"))return ("Обязательно для продолжения",true);
+        if(Has("необязательно"))return ("Необязательно для проверки",false);
+        if(Has("подготовка"))return ("Требуется предварительная подготовка. Для проверки кнопок можно пропустить",false);
+        if(Has("ведущий"))return ("Выполняет ведущий. Для проверки кнопок можно пропустить",false);
+        return title switch{
+            "07 · Своя фотография"=>("Подготовка. Личное фото выбирает ведущий. Для палитры можно использовать доступную обложку",false),
+            "07 · Имя и пожелание"=>("Выполняет ведущий. Проверка вкладок доступна без ввода личного текста",false),
+            "08 · Визуализатор"=>("Необязательно для проверки. Прослушивание и движение в такт проверяет ведущий",false),
+            "09 · Глазами получателя"=>("Подготовка. Внешний пример открывает ведущий, затем возвращается в исходную вкладку",false),
+            "10 · Фрагмент припева"=>("Выполняет ведущий. Для сравнения макетов можно оставить исходный интервал",false),
+            "12 · Оригинал"=>("Выполняет ведущий. Прослушивание исходника не проверяется автоматически",false),
+            "12 · Студийный вокал"=>("Выполняет ведущий. Только прослушивание, полную обработку не заказывать",false),
+            "12 · Полные версии"=>("Подготовка. Для сравнения нужна сохранённая копия. Можно пропустить для инструментала. Закрой сравнение и вернись в «Песни»",false),
+            "14 · Имя файла"=>("Подготовка. Папку и имя файла показывает ведущий, затем возвращается в Chrome",false),
+            _=>("Требуется участие ведущего. Зависимость не указана",true)
+        };
+    }
+    public void BeginStep(){if(!Finished)Row.Begin();}
+    public void Page(string name){
+        if(Finished||string.IsNullOrWhiteSpace(name))return;
+        if(Row.Before.Length==0)Row.Before=name;
+        Row.After=name;
+    }
+    public void Observe(RehearsalObservation o){
+        if(Finished||o==null)return;
+        var r=Row;
+        Page(o.Before);Page(o.After);
+        r.Found=o.Found??"";r.Evidence=o.Evidence??"";
+        r.Attempts+=Math.Max(0,o.Attempts);
+        r.Clicked|=o.Clicked;r.Already=o.Already;r.Capture|=o.Capture;
+        if(o.Recovered)r.Recoveries++;
+    }
+    public void Image(string filename){
+        if(!Finished)Row.Image=filename;
+    }
+    public void ConfirmClick(){
+        if(!Finished&&Row.Clicked){
+            Row.Already=false;
+            Row.Evidence="Результат отправленного нажатия подтверждён при повторной проверке";
+        }
+    }
+    public void Intervention(){if(!Finished)Row.Interventions++;}
+    public void Recovered(bool completed){
+        if(Finished)return;
+        Row.Recoveries++;
+        if(completed){
+            Row.ManuallyCompleted=true;Row.Already=true;
+            Row.Evidence="При повторной проверке цель уже достигнута. Команда не повторялась";
+        }
+    }
+    public string Blocker(){
+        if(Finished||Current.Screen||Current.Action is "@ПЕСНИ" or "@ГЛАВНАЯ")return "";
+        var parent=ChromeDemo.RehearsalParent(Current.Action);
+        if(blocked.TryGetValue("manual",out var manual))return manual;
+        if(blocked.TryGetValue(parent,out var direct))return direct;
+        // A script can omit the tab step and rely on the dispatcher to open it.
+        // An unavailable editor still blocks the choice within that tab.
+        string required=parent switch{
+            "rules"=>"contest",
+            "formats"=>"track",
+            "track" or "studio"=>"songs",
+            "preview"=>"editor",
+            _ when parent.StartsWith('@')=>"editor",
+            _=>""
+        };
+        return blocked.GetValueOrDefault(required)??"";
+    }
+    public void Block(string source){
+        if(Finished||Current.Screen||source==""||source!=Blocker())throw new InvalidOperationException("Неверная зависимость.");
+        Row.BlockedBy=source;
+        Advance(false,"");
+    }
+    void Transition(bool passed){
+        if(Current.Screen){
+            if(!passed&&ManualRequired)blocked.TryAdd("manual",Id);
+            return;
+        }
+        var context=ChromeDemo.RehearsalContext(Current.Action);
+        if(context is "home" or "songs")blocked.Clear();
+        if(context=="editor")foreach(var tab in blocked.Keys.Where(k=>k.StartsWith('@')||k=="preview").ToArray())blocked.Remove(tab);
+        if(context=="contest"&&Current.Action=="@ФОТОКОНКУРС")blocked.Remove("rules");
+        if(context.Length==0)return;
+        if(passed)blocked.Remove(context);
+        else blocked[context]=Row.BlockedBy.Length>0?Row.BlockedBy:Id;
+    }
     public void Advance(bool passed,string note){
         if(Finished)throw new InvalidOperationException("Прогон завершён.");
+        Row.End();
         if(Current.Screen){if(passed)ManualDone++;}
         else if(passed)Verified++;
         else Skipped++;
-        results[position]=passed?Outcome.Passed:Outcome.Skipped;
-        reasons[position]=passed?null:Category(note)??reasons[position];
+        Transition(passed);
+        if(Row.BlockedBy!=""){
+            Row.Result=Outcome.Blocked;Blocked++;
+            Row.Reason="Недоступна подготовка на шаге "+Row.BlockedBy;
+        }else{
+            Row.Result=passed?Outcome.Passed:Outcome.Skipped;
+            if(passed)Row.Reason="";
+            else if(Row.Reason=="")Row.Reason=Category(note)??"Пропуск по выбору ведущего";
+        }
         position++;
     }
     public void Problem(string reason){
         if(Finished)return;
-        results[position]=Outcome.Stopped;
-        reasons[position]=Category(reason);
+        Row.End();Row.Result=Outcome.Stopped;
+        Row.Reason=Category(reason)??(Row.Clicked?"Результат не подтверждён":"Требуется участие ведущего");
     }
-    // UIA captions, errors and learned paths can include a title, account
-    // name or private URL. Only output fixed categories to the report.
+    // Arbitrary UIA errors can contain a title, account name or private URL.
+    // Never copy exception text into a diagnostic file.
     static string Category(string reason){
         if(string.IsNullOrWhiteSpace(reason))return null;
-        bool Contains(string part)=>reason.Contains(part,StringComparison.OrdinalIgnoreCase);
-        if(Contains("F8")||Contains("остановлено"))return "Остановлено вручную";
-        if(Contains("время ожидания")||Contains("тайм-аут"))return "Истекло время ожидания";
-        if(Contains("Нажатие выполнено"))return "Нажатие без подтверждения результата";
-        if(Contains("несколько совпадений")||Contains("неоднознач"))return "Несколько совпадений";
-        if(Contains("не вижу")||Contains("не найден")||Contains("отсутствует"))return "Цель не найдена";
-        if(Contains("мышь")||Contains("указатель"))return "Проверь указатель";
-        if(Contains("окно")||Contains("экран")||Contains("вкладк"))return "Проверь окно Chrome";
-        if(Contains("уже открыт"))return "Раздел уже открыт";
+        bool Has(string part)=>reason.Contains(part,StringComparison.OrdinalIgnoreCase);
+        if(Has("F8")||Has("остановлено вручную"))return "Остановлено вручную";
+        if(Has("время ожидания")||Has("тайм-аут")||Has("превышено время"))return "Превышено время ожидания";
+        if(Has("Нажатие выполнено")||Has("результат не подтвержд")||Has("без подтверждения"))return "Результат не подтверждён";
+        if(Has("несколько")||Has("неоднознач")||Has("одинаков")||Has("совпадений"))return "Неоднозначная цель";
+        if(Has("недоступ")||Has("неактив")||Has("заблокирован")||Has("нет элемента в этом аккаунте"))return "Элемент недоступен";
+        if(Has("не вижу")||Has("не найден")||Has("отсутствует"))return "Цель не найдена";
+        if(Has("мышь")||Has("указатель")||Has("управление"))return "Требуется участие ведущего. Проверь указатель";
+        if(Has("окно")||Has("экран")||Has("вкладк")||Has("раздел")||Has("страниц"))return "Требуется участие ведущего. Проверь окно Chrome";
+        if(Has("ручная сцена"))return "Ручные остановки выключены, сцена необязательна для проверки кнопок";
+        if(Has("вручную"))return "Пропуск по выбору ведущего";
         return null;
     }
-    static string Label(Cue cue){
-        if(cue.Screen)return "Ручное действие";
-        if(TextTools.RouteTag(cue.Action))return "@МАРШРУТ";
-        if(TextTools.HoverTag(cue.Action))return "@ПОКАЗАТЬ";
-        return ChromeDemo.Tags.Contains(cue.Action)?ChromeDemo.Describe(cue.Action)+"   "+cue.Action:"Неизвестная команда";
+    static string Status(Cue cue,Trace row){
+        if(row.Result==Outcome.Pending)return "Не проверено";
+        if(row.Result==Outcome.Stopped)return "Остановка";
+        if(row.Result==Outcome.Blocked)return "Заблокировано предыдущей ошибкой";
+        if(cue.Screen)return row.Result==Outcome.Passed?"Ручное действие выполнено":"Ручное действие пропущено";
+        if(row.Result==Outcome.Skipped)return row.Reason.StartsWith("Пропуск")?"Пропуск":row.Reason;
+        if(row.Already)return "Уже выполнено";
+        var type=ChromeDemo.RehearsalSpec(cue.Action).Type;
+        return type switch{"Клик"=>"Клик подтверждён","Наведение"=>"Наведение выполнено",_=>"Успешно выполнено"};
     }
-    public string Report(){
+    static string Tag(Cue cue)=>cue.Screen?"ЭКРАН":TextTools.RouteTag(cue.Action)?"@МАРШРУТ":
+        TextTools.HoverTag(cue.Action)?"@ПОКАЗАТЬ":ChromeDemo.Tags.Contains(cue.Action)?cue.Action:"Неизвестная команда";
+
+    public string Report(bool includeText=false){
         var text=new StringBuilder("Суфлёр   /   Автопрогон в Chrome\r\n");
         text.AppendLine(DateTime.Now.ToString("dd.MM.yyyy  HH:mm"));
-        if(start>0)text.AppendLine($"Проверка с реплики {start+1}. Ранее расположенные действия не входят в итог.");
-        text.AppendLine($"Проверено {Verified} из {Total}   ·   Пропущено {Skipped}   ·   Осталось {Total-Verified-Skipped}");
-        text.AppendLine($"Вручную выполнено {ManualDone} из {ManualTotal}   ·   Пропущено {ManualSkipped}").AppendLine();
-        int auto=0,manual=0;
+        if(start>0)text.AppendLine($"Проверка с реплики {start+1}. Номера шагов относятся ко всему проекту.");
+        text.AppendLine($"Проверено {Verified} из {Total}   ·   Пропущено {Skipped}   ·   Из них заблокировано {Blocked}   ·   Осталось {Total-Verified-Skipped}");
+        text.AppendLine($"Вручную выполнено {ManualDone} из {ManualTotal}   ·   Пропущено {ManualSkipped}");
+        text.AppendLine($"Ручных вмешательств {traces.Sum(r=>r.Interventions)}   ·   Восстановлений {traces.Sum(r=>r.Recoveries)}   ·   Цель достигнута при ручном управлении {traces.Count(r=>r.ManuallyCompleted)}");
+        text.AppendLine(includeText?"В отчёте есть текст сценария. Проверь его перед отправкой.":"Тексты реплик скрыты. Сверяй их по номерам с исходным проектом.");
+        if(traces.Any(r=>r.Capture))text.AppendLine("Снимки хранятся отдельно в личной папке Суфлёра. Поля ввода, личные окна и неизвестные цели не снимаются.");
+        text.AppendLine();
+        static string Known(string s)=>string.IsNullOrWhiteSpace(s)?"—":s;
         for(int i=0;i<steps.Length;i++){
-            var cue=steps[i];
-            string number=cue.Screen?$"Р{++manual}":(++auto).ToString("000");
-            string status=results[i] switch{
-                Outcome.Passed=>cue.Screen?"Вручную":"Проверено",
-                Outcome.Skipped=>"Пропуск",
-                Outcome.Stopped=>"Остановка",
-                _=>"Не проверено"
-            };
-            text.Append($"{number}   {status}   /   Реплика {Indices[i]+1}   /   {Label(cue)}");
-            if(reasons[i]!=null)text.Append("   ·   ").Append(reasons[i]);
+            var c=steps[i];var r=traces[i];
+            var status=Status(c,r);
+            var (kind,name,expected)=c.Screen?("Вручную","Шаг ведущего",ManualInfo(c).Label):ChromeDemo.RehearsalSpec(c.Action);
+            text.AppendLine($"{r.Number}   {status}   /   Реплика {Indices[i]+1}   /   {kind} · {name}   {Tag(c)}");
+            if(includeText)text.AppendLine("    Текст — "+c.Text.Replace('\r',' ').Replace('\n',' '));
+            text.AppendLine($"    Страницы — {Known(r.Before)} → {Known(r.After)}   ·   Попыток {r.Attempts}   ·   {r.Time+(r.Clock?.ElapsedMilliseconds??0)} мс");
+            text.AppendLine("    Ожидалось — "+expected);
+            text.AppendLine(r.Found.Length>0?"    Элемент найден — "+r.Found:"    Найденный элемент — нет сведений");
+            text.AppendLine("    Итог — "+(r.Result is Outcome.Blocked or Outcome.Pending?status:r.Evidence.Length>0?r.Evidence:status));
+            if(r.Reason.Length>0)text.AppendLine("    Причина — "+r.Reason);
+            if(r.Result is Outcome.Stopped or Outcome.Skipped){
+                if(c.Action=="@СТУДИЯ_МУЗЫКА")
+                    text.AppendLine("    Требуется участие ведущего. Закрой сравнение. Проверь «Песни», фильтр «Минуса», уникальное имя инструментала и наличие «Улучшить звучание» на исходной записи.");
+                if(c.Action=="@МОИ_РАБОТЫ")
+                    text.AppendLine("    Проверь, открыт ли приём работ и доступен ли выбор собственных изображений.");
+                if(c.Action is "@БИЛЕТ" or "@НЕОН")
+                    text.AppendLine("    Проверь вкладку «Дизайн» на странице песни и отметку выбранного макета.");
+                if(c.Screen&&ManualInfo(c).Required)
+                    text.AppendLine("    Требуется участие ведущего. Зависимые команды не проверены.");
+            }
+            if(r.Interventions+r.Recoveries>0)
+                text.AppendLine($"    Ручных вмешательств {r.Interventions}   ·   Восстановлений {r.Recoveries}"+(r.ManuallyCompleted?"   ·   Действие выполнено вручную, повтор исключён":""));
+            if(r.Image!="")text.AppendLine("    Локальный снимок — "+r.Image);
+            else if(r.Capture&&r.Result is Outcome.Stopped or Outcome.Skipped)text.AppendLine("    Снимок не сохранён. Безопасный фрагмент недоступен.");
             text.AppendLine();
         }
         return text.ToString();
     }
+
     public static void Check(Action<bool,string> check){
         const string secret="Личный трек";
         var cues=TextTools.Parse("Вступление.\nПереходим к песням.\n@ПЕСНИ\n## ЭКРАН | "+secret+
@@ -117,5 +331,42 @@ internal sealed class RehearsalPlan {
         check(tail.Total==3&&tail.ManualDone==1&&tail.AllButtons&&tail.Indices[0]==2,"partial rehearsal preserves original cue numbers");
         var empty=new RehearsalPlan(cues,cues.Count);
         check(empty.Finished&&!empty.AllButtons,"no successful empty rehearsal");
+        static RehearsalPlan Example(params string[] tags)=>new(tags.Select(t=>new Cue{Action=t,Text="Личный трек"}).ToList());
+        var studio=Example("@СТУДИЯ_МУЗЫКА","@ВЫДЕЛИТЬ_МАСТЕРИНГ","@ЗАКРЫТЬ_СТУДИЮ","@ГЛАВНАЯ");
+        studio.BeginStep();studio.Observe(new(){Before="/webapp/songs",After="/webapp/songs",Attempts=2});
+        studio.Problem("Не вижу "+secret);
+        studio.Advance(false,"Пропущено вручную");
+        check(studio.Blocker()=="001","failed instrumental studio blocks preset");
+        studio.Block(studio.Blocker());
+        check(studio.Blocker()=="001","failed instrumental studio blocks close with original cause");
+        studio.Block(studio.Blocker());
+        check(studio.Blocker()==""&&studio.Blocked==2&&studio.Skipped==3,"independent navigation survives studio failure");
+        studio.Observe(new(){Already=true,Before="/webapp/",After="/webapp/",Evidence="Состояние подтверждено"});
+        studio.Advance(true,"");
+        check(studio.Verified==1&&studio.Report().Contains("Уже выполнено")&&studio.Report().Contains("Попыток 2")&&
+            studio.Report().Contains("Цель не найдена")&&!studio.Report().Contains(secret)&&studio.Report(true).Contains(secret),
+            "already open is success, failure reason survives skip and script export requires consent");
+        var indirect=Example("@СТРАНИЦА_ПЕСНИ","@НЕОН");
+        indirect.Advance(false,"Не найден");
+        check(indirect.Blocker()=="001","an implicit tab still requires a confirmed editor");
+        var design=Example("@ДИЗАЙН","@БИЛЕТ","@СТРОКИ","@НЕОН");
+        design.Advance(true,"");design.Advance(false,"Нажатие выполнено");
+        check(design.Blocker()==""&&design.Report().Contains("Результат не подтверждён"),"failed style does not poison sibling options");
+        var editor=Example("@ТРЕК","@ПОДЕЛИТЬСЯ","@СТРАНИЦА_ПЕСНИ","@ДИЗАЙН","@БИЛЕТ","@ПЕСНИ");
+        editor.Advance(false,"Не найден");
+        for(int j=0;j<4;j++){
+            check(editor.Blocker()=="001","dependent editor opening preserves first error "+j);
+            editor.Block(editor.Blocker());
+        }
+        check(editor.Blocker()==""&&editor.Blocked==4,"new independent songs section releases chain");
+        var mandatory=new RehearsalPlan(TextTools.Parse("## ЭКРАН | [обязательно] Проверка\nСделай.\n## ГОЛОС | Тест\nДальше\n@ФОТО\nСнова\n@ПЕСНИ"));
+        check(mandatory.ManualRequired,"manual preconditions stop the rehearsal by default");
+        mandatory.Advance(false,"");mandatory.Block(mandatory.Blocker());
+        check(mandatory.Blocker()==""&&mandatory.Blocked==1&&mandatory.Report().Contains("шаге Р1"),
+            "skipped manual prerequisite labels dependent command unverified");
+        var full=new RehearsalPlan(TextTools.Parse("## ЭКРАН | 12 · Полные версии\nСравни.\n## ГОЛОС | Звук\nСтудия\n@СТУДИЯ_МУЗЫКА"));
+        check(!full.ManualRequired&&full.Manual.Contains("копия"),"saved comparison is optional before original instrumental");
+        full.Advance(false,"");full.Intervention();full.Recovered(true);full.Advance(true,"");
+        check(full.AllButtons&&full.ManualSkipped==1&&full.Report().Contains("повтор исключён"),"manual takeover counts an existing result once");
     }
 }

@@ -108,6 +108,25 @@ static partial class ChromeDemo {
         return left.Right<right.Left&&Math.Abs(left.Top-right.Top)<Math.Max(left.Height,right.Height)
             &&!Search(editor,By(E.NameProperty,"К оформлению"),token).Any(Visible);
     }
+    static bool DesignContext(Page page,E item,string label,CancellationToken token){
+        if(!ContextOf(page,item,"",out var editor)||editor==null||!Css(item,"thumb"))return false;
+        string route=Route(page.Url);
+        if(route is not ("simple" or "story"))return false;
+        if(!ActiveOption(OneTarget(page,Steps["@ДИЗАЙН"].Match,"",token)))return false;
+        // The miniature preceding its visible caption can expose a song
+        // title, lyric, and playback position in the accessible button name.
+        // Match by complete, ordered set of labels, never by index alone.
+        string[] expected=route=="story"?["Клип","Строки","Винил"]:["Винил","Билет","Строки","Неон"];
+        var buttons=Search(editor,By(E.ControlTypeProperty,ControlType.Button),token).Where(b=>Css(b,"thumb")).Take(5).ToArray();
+        if(buttons.Length!=expected.Length)return false;
+        for(int i=0;i<buttons.Length;i++){
+            var e=buttons[i];
+            if(!OptionLabel(e.Current.Name,expected[i],true)&&
+               !Search(e,By(E.ControlTypeProperty,ControlType.Text),token).Any(t=>CleanLabel(t.Current.Name)==expected[i]))return false;
+            if(Same(item,e)!=(expected[i]==label))return false;
+        }
+        return expected.Contains(label);
+    }
     static bool Eligible(Page page,E item,Rule r,CancellationToken token){
         var type=item.Current.ControlType;
         if(type==ControlType.Document||type==ControlType.Window&&r.Kind!="any")return false;
@@ -133,11 +152,11 @@ static partial class ChromeDemo {
         if(r.Kind=="option"){
             bool thumb=Css(item,"thumb");
             return type==ControlType.Button&&editor!=null&&(thumb||Css(item,"chip"))
-                &&r.Names.Any(n=>OptionLabel(raw,n,thumb));
+                &&r.Names.Any(n=>thumb?DesignContext(page,item,n,token):OptionLabel(raw,n,false));
         }
         if(r.Names.Length==0){
             if(r.Id=="")return false;
-        }else if(!r.Names.Any(n=>AcceptedCaption(n,raw,r.Prefix||r.Kind=="share")))return false;
+        }else if(r.Css=="opt"?!PresetCaption(raw,r):!r.Names.Any(n=>AcceptedCaption(n,raw,r.Prefix||r.Kind=="share")))return false;
         if(r.Kind!="any"&&item.Current.AutomationId is ("edSave" or "edPreview" or "edDelete" or "stCreate" or "apPubSwitch"
             or "apCreateBtn" or "apAddTrack" or "stDeleteLink" or "stRetryLink" or "stCopyLink" or "lmCopyBtn"
             or "stSaveGallery" or "stDownloadFile" or "stOpenLink"))return false;
@@ -169,12 +188,17 @@ static partial class ChromeDemo {
         if(r.Id!="")filter=By(E.AutomationIdProperty,r.Id.TrimStart('#'));
         else if(r.Kind=="editorBack")filter=new AndCondition(By(E.ControlTypeProperty,ControlType.Button),By(E.NameProperty,""));
         else if(r.Names.Length==0)yield break;
+        else if(r.Css=="opt")filter=By(E.ControlTypeProperty,ControlType.Button);
         else if(r.Kind is "option" or "share"||r.Prefix)
             filter=r.Kind is "heading" or "any"?Condition.TrueCondition:
                 By(E.ControlTypeProperty,r.Kind=="link"?ControlType.Hyperlink:r.Kind=="text"?ControlType.Text:ControlType.Button);
         else filter=ByNames(r.Names);
         foreach(var item in Search(page.Document,filter,token)){
-            if((r.Kind is "option" or "share"||r.Prefix)&&r.Names.Length>0&&!r.Names.Any(n=>
+            if(r.Css=="opt"&&!PresetCaption(item.Current.Name,r))continue;
+            if(r.Css=="thumb"&&(!Css(item,"thumb")||
+                !r.Names.Any(n=>OptionLabel(item.Current.Name,n,true)||
+                    Search(item,By(E.NameProperty,n),token).Any(e=>e.Current.ControlType==ControlType.Text))))continue;
+            if(r.Css!="thumb"&&(r.Kind is "option" or "share"||r.Prefix)&&r.Names.Length>0&&!r.Names.Any(n=>
                 r.Kind=="option"?CleanLabel(item.Current.Name).EndsWith(n,StringComparison.Ordinal):
                 AcceptedCaption(n,item.Current.Name,true)))continue;
             if(Eligible(page,item,r,token))yield return item;
@@ -293,9 +317,21 @@ static partial class ChromeDemo {
         var bounds=item.Current.BoundingRectangle;
         bounds.Intersect(page.Document.Current.BoundingRectangle);
         if(bounds.IsEmpty||bounds.Width<2||bounds.Height<2)return null;
-        var pt=new XY((int)Math.Floor(bounds.Left+bounds.Width/2),(int)Math.Floor(bounds.Top+bounds.Height/2));
-        if(MonitorFromPoint(pt,0).ToInt64()!=monitor)return null;
-        return new Target(page,item,item.Current.Name,pt);
+        // Prefer the caption strip below a live miniature. If part of the
+        // horizontal rail is clipped, probe the same button at other insets.
+        // Each point must hit the target itself or a genuine descendant.
+        bool thumbnail=EditorUrl(page.Url)&&Css(item,"thumb");
+        var center=new XY((int)Math.Floor(bounds.Left+bounds.Width/2),(int)Math.Floor(bounds.Top+bounds.Height/2));
+        if(MonitorFromPoint(center,0).ToInt64()!=monitor)return null;
+        var target=new Target(page,item,item.Current.Name,center);
+        if(thumbnail){
+            foreach(var (x,y) in new[]{(.5,.9),(.5,.5),(.24,.88),(.76,.88)}){
+                var point=new XY((int)(bounds.Left+bounds.Width*x),(int)(bounds.Top+bounds.Height*y));
+                var probe=target with{Pt=point};
+                if(MonitorFromPoint(point,0).ToInt64()==monitor&&AtPoint(probe,false))return probe;
+            }
+        }
+        return target;
     }
     static Target Find(Page page,Rule r,string track,long monitor,bool scroll,CancellationToken token){
         token.ThrowIfCancellationRequested();
@@ -312,6 +348,7 @@ static partial class ChromeDemo {
         if(!item.TryGetCurrentPattern(ScrollItemPattern.Pattern,out var obj))return null;
         token.ThrowIfCancellationRequested();
         if(!Allowed(Value(page.Document),out var before)||before!=page.Url||!ContextOf(page,item,"",out _))return null;
+        GuardInput(page);PresenterControl.Check();token.ThrowIfCancellationRequested();
         ((ScrollItemPattern)obj).ScrollIntoView();
         for(int i=0;i<5;i++){
             token.WaitHandle.WaitOne(85);token.ThrowIfCancellationRequested();

@@ -195,6 +195,7 @@ static partial class ChromeDemo {
             !matched.TryGetCurrentPattern(ScrollItemPattern.Pattern,out var pattern))return null;
         token.ThrowIfCancellationRequested();
         if(!StillSeen(page,matched,key))return null;
+        GuardInput(page);PresenterControl.Check();token.ThrowIfCancellationRequested();
         ((ScrollItemPattern)pattern).ScrollIntoView();
         for(int i=0;i<5;i++){
             token.WaitHandle.WaitOne(85);token.ThrowIfCancellationRequested();

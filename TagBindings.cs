@@ -59,7 +59,7 @@ static partial class ChromeDemo {
             if(tab!=""&&state.Contains(" · ")&&state!=section+" · "+Steps[tab].Label)continue;
             // A thumbnail may contain the user's song title. Never identify
             // arbitrary captured text solely by a common final word.
-            if(r.Names.Length==0?r.Id!="":r.Names.Any(n=>
+            if(r.Css=="opt"?PresetCaption(item.Label,r):r.Names.Length==0?r.Id!="":r.Names.Any(n=>
                 AcceptedCaption(n,item.Label,r.Prefix||r.Kind=="share")||
                 r.Kind=="option"&&r.Css=="chip"&&OptionLabel(item.Label,n,false)))
                 yield return tag;

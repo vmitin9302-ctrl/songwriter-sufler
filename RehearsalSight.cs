@@ -44,6 +44,9 @@ internal sealed class RehearsalSight:IDisposable {
     // Retain the previous landing point through multi-hop routes, including
     // intervals where Chrome is loading a page or re-rendering a menu.
     (int x,int y)? last;
+    // A presenter may have changed the active song during an interruption.
+    // The next step must prove identity again; never steer back to 'last'.
+    internal void DropAnchor(){last=null;song=null;format=null;}
     internal static void Before(int x,int y){
         var current=scope.Value;
         if(current==null)return;

@@ -44,6 +44,7 @@ sealed partial class AppWindow {
     }
     void Disarm(){
         CancelMovement();plan=null;knownPanels=null;
+        StopPresenter();
         if(hook!=null){
             UnregisterHotKey(hook.Handle,HotkeyId);
             hook.RemoveHook(StopKey);hook=null;
@@ -69,6 +70,8 @@ sealed partial class AppWindow {
         var source=HwndSource.FromHwnd(handle);
         if(source==null||!RegisterHotKey(handle,HotkeyId,0x4000,0x77))return false;
         hook=source;hook.AddHook(StopKey);
+        presenterLease=PresenterControl.Begin(handle,PresenterMoved);
+        checkedAt=PresenterControl.Revision;
         plan=next;lastDisplay=plan.Display.Handle;
         trackName=plan.Track;instrumentName=plan.Instrument;
         PaintPlan();
@@ -244,7 +247,7 @@ sealed partial class AppWindow {
                 "Проверь «Фотоконкурс» на главной, треки в «Песнях» и сохранённую обработку. В FocuSee выбери экран Chrome.":"Говори «Давай ещё раз» для повтора. Видимость кнопок проверяется на месте.",14,Gold,true),
             T("Для знакомых инструментов суфлёр сам откроет главное меню и «Все функции». В редакторе он может выбрать вкладку перед настройкой.",13,Muted),
             new ScrollViewer{Content=group,MaxHeight=90,VerticalScrollBarVisibility=ScrollBarVisibility.Auto},jumpToFirst));
-        Add(T("Суфлёр нажимает кнопки навигации и меняет макет без сохранения. При выходе из редактора несохранённый пример пропадёт. Скрой личные данные заранее. Не двигай мышь во время переходов. F8 — стоп.",14,Muted));
+        Add(T("Суфлёр нажимает кнопки навигации и меняет макет без сохранения. При выходе из редактора несохранённый пример пропадёт. Скрой личные данные заранее. В любой момент возьми мышь. Продолжай читать после ручного действия. F8 — стоп.",14,Muted));
         Put(layout,new ScrollViewer{Content=area,VerticalScrollBarVisibility=ScrollBarVisibility.Auto});
         if(d.ShowDialog()==true&&plan!=null){
             if(standalone){ButtonConsole();return;}
@@ -259,48 +262,86 @@ sealed partial class AppWindow {
         if(!ScriptPlan||project==null||move!=null||cues[line].Action=="")return;
         int current=line;
         var cue=cues[current];
-        var sessionPlan=plan;
-        var lease=PauseForChrome(resume&&current+1<cues.Count&&!cues[current+1].Screen);
+        var live=plan;
+        var observed=new RehearsalObservation();
+        long stamp=PresenterControl.Revision;
+        string selected=SelectedTrack(live,cue.Action);
+        var lease=PauseForChrome(resume);
         using var cts=new CancellationTokenSource(TimeSpan.FromSeconds(TextTools.RouteTag(cue.Action)?135:48));
         move=cts;PaintPlan();
         go.Content="Остановить";
-        status.Text=stageStatus.Text="MiniSkydive   ·   "+Description(cue.Action);
-        feedback.Text="Отпусти мышь. F8 остановит показ.";
+        SayState("Автоматический показ",Description(cue.Action));
         try{
-            if(!MiniSkydive.Displays().Contains(sessionPlan.Display))
+            if(!MiniSkydive.Displays().Contains(live.Display))
                 throw new IOException("Изменилось расположение мониторов. Открой «Показ в Chrome» ещё раз.");
-            string selected=cue.Action is "@ИНСТРУМЕНТАЛ" or "@СТУДИЯ_МУЗЫКА"?sessionPlan.Instrument:sessionPlan.Track;
-            string result;
-            if(cue.Action=="@МОИ_РЕЛИЗЫ_НАВЕСТИ"&&Winter(project)&&
-                await ChromeDemo.OptionalReleasesMissing(sessionPlan.Window,cts.Token))
-                result="Пункта «Мои релизы» нет. Объясни путь словами.";
-            else using(MiniSkydive.Prepare())result=await ChromeDemo.RunAsync(cue.Action,selected,sessionPlan.Window,cts.Token);
-            if(move!=cts||plan!=sessionPlan)return;
+            // Only the explicit manual button itself causes a fresh raw-input
+            // event. Wait for its release, never for an old spoken command.
+            if(!resume&&!PresenterControl.Ready){
+                await Task.Delay(PresenterControl.QuietMs+40,cts.Token);
+                if(stamp!=PresenterControl.Revision)throw new IOException(PresenterControl.PauseHint);
+            }
+            using var watch=PresenterControl.Watch(cts);
             cts.Token.ThrowIfCancellationRequested();
+            bool needsCheck=checkedAt!=stamp||pendingResult!=null;
+            bool completed=false;
+            if(needsCheck){
+                SayState("Проверка состояния");
+                bool sent=pendingResult is {Clicked:true} old&&old.At==current;
+                string state=await ChromeDemo.ResumeCheckAsync(cue.Action,selected,live.Window,sent,cts.Token);
+                cts.Token.ThrowIfCancellationRequested();
+                completed=state=="done";
+                if(!completed&&!CanResume(state,sent))throw new IOException(state);
+            }
+            SayState("Автоматический показ",Description(cue.Action));
+            string result;
+            if(completed)result="Действие уже выполнено.";
+            else if(cue.Action=="@МОИ_РЕЛИЗЫ_НАВЕСТИ"&&Winter(project)&&
+                await ChromeDemo.OptionalReleasesMissing(live.Window,cts.Token))
+                result="Пункта «Мои релизы» нет. Объясни путь словами.";
+            else using(MiniSkydive.Prepare())result=await ChromeDemo.RunAsync(cue.Action,selected,live.Window,cts.Token,observed);
+            if(move!=cts||plan!=live)return;
+            cts.Token.ThrowIfCancellationRequested();
+            checkedAt=stamp;pendingResult=null;
+            Finish(result);
+            Learn(live);
+        }catch(Exception e){
+            if(move!=cts||plan!=live)return;
+            bool manual=observed.Intervened||stamp!=PresenterControl.Revision||!PresenterControl.Ready;
+            var reason=manual?PresenterControl.PauseHint:e is OperationCanceledException?"Время ожидания вышло. Проверь окно Chrome.":e.Message;
+            pendingResult=new(current,observed.Clicked||pendingResult is {Clicked:true} old&&old.At==current,reason);
+            if(resume){
+                // The line was genuinely spoken. Keep its outcome separately;
+                // no deferred command or timer is allowed to reissue it.
+                Finish(reason);
+                if(plan==live){
+                    SayState(manual?"Ручное управление":"Требуется действие ведущего",reason);
+                    if(manual&&!settling)InspectAfterInput();
+                }
+            }else{
+                move=null;Jump(current);
+                SayState("Требуется действие ведущего",reason);
+            }
+        }finally{DiscardCarry(lease);}
+        void Finish(string result){
             move=null;
             if(current+1<cues.Count){
-                Jump(current+1,keepCarry:lease!=null);
+                if(resume){AdvanceLive(current+1,lease);lease=null;}
+                else Jump(current+1);
                 if(result.StartsWith("Пункта «Мои релизы»")){tip.Text=result;tip.Visibility=Visibility.Visible;}
                 previousCue=current;lastEnd=DateTime.UtcNow;
-                Learn(sessionPlan);
-                if(resume&&!cues[line].Screen){ ResumeReading(lease);lease=null; }
-                else feedback.Text=result;
+                if(!resume)feedback.Text=result;
+            }else if(pendingResult!=null){
+                // Keep the last cue available for manual verification.
+                Jump(current,keepCarry:lease!=null);
+                if(resume){ResumeReading(lease);lease=null;}
+                SayState("Требуется действие ведущего",result);
             }else{
                 Disarm();PaintPlan();complete=true;go.Content="Ещё раз";
                 status.Text=stageStatus.Text="Показ завершён";feedback.Text=result;
             }
-        }catch(Exception e){
-            if(move!=cts||plan!=sessionPlan)return;
-            move=null;
-            Jump(current);
-            var reason=e is OperationCanceledException?"Время ожидания вышло. Проверь окно Chrome.":e.Message;
-            status.Text="Показ на паузе";
-            feedback.ToolTip=feedback.Text=reason+"  ·  → пропустить";
-            stageStatus.Text="Пауза   ·   "+reason;
-            if(!full)tip.Text=reason+"   ·   Нажми → после ручного перехода или повтори реплику.";
-            tip.Visibility=Visibility.Visible;
-        }finally{DiscardCarry(lease);}
+        }
     }
+
     void CheckDirector(Action<bool,string> check){
         check(!Winter(null),"standalone button control without project");
         const string DemoScript="Открою раздел с песнями.\n@ПЕСНИ\nВыбираю эту песню.\n@ТРЕК\nПокажу три варианта.\n@ПОДЕЛИТЬСЯ\n## ЭКРАН | Завершение\nГотово";

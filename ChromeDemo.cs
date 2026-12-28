@@ -174,6 +174,7 @@ static partial class ChromeDemo {
             if(target==null||!await Inspect(()=>AtPoint(target,false),token))throw new IOException("Кнопка недоступна. Открой этот экран и обнови карту.");
             KeepMouse(initial);
             RehearsalSight.Before(initial.X,initial.Y);
+            PresenterControl.Check();token.ThrowIfCancellationRequested();
             await MiniSkydive.AimFromAsync(initial.X,initial.Y,target.Pt.X,target.Pt.Y,token);
             await ShowLanding(target,false,token);
             if(!await Inspect(()=>Chrome(target.Page.H,monitor,target.Page.Pid)&&FocusOk(target.Page.H)&&ReadCurrent(target.Page)&&AtPoint(target,true),token))
@@ -200,7 +201,9 @@ static partial class ChromeDemo {
         if(!FocusOk(target.Page.H)||GetAncestor(WindowFromPoint(target.Pt),2)!=target.Page.H)
             throw new IOException("Окно изменилось. Нажатие отменено.");
         token.ThrowIfCancellationRequested();
+        GuardInput(target.Page);PresenterControl.Check();token.ThrowIfCancellationRequested();
         var n=SendInput(2,pair,Marshal.SizeOf<Packet>());
+        if(n>0)TraceClick();
         if(n==1)SendInput(1,[pair[1]],Marshal.SizeOf<Packet>());
         if(n!=2)throw new IOException("Windows не приняла нажатие. Проверь права Chrome и суфлёра.");
     }
@@ -242,6 +245,7 @@ static partial class ChromeDemo {
         if(step.Result=="studio"&&Has(page,"Студийный звук"))throw new IOException("Сначала закрой открытую студию.");
         if((step.Result=="studioClosed"||step.Match.Css=="opt")&&(!Has(page,"Студийный звук")||!Has(page,"Позиция в отрывке")))
             throw new IOException("Открой бесплатное сравнение фрагмента.");
+        if(step.Result=="studioClosed"||step.Match.Css=="opt")RequireStudioOwner(page,token);
         if(step.Result=="dismiss"&&!MatchesTrack(page,track,token))throw new IOException("Меню не принадлежит выбранной песне.");
     }
     public static Task<string> RunAsync(string action,string track,Binding b,CancellationToken token)=>
@@ -257,11 +261,14 @@ static partial class ChromeDemo {
             var current=Current(b,true);
             if(current==null||!FocusOk(b.H))throw new IOException("Проверь окно Сонграйтера в Chrome.");
             if(origin!=null&&!SamePage(current,origin))throw new IOException("Страница сменилась.");
+            GuardInput(current);
+            if(Steps.TryGetValue(action,out var active)&&AlreadyDone(current,active,track,token))return Array.Empty<string>();
             var path=Plan(current.Url,action);
             // Already in the requested tool panel. Clicking the tab a second time
             // can toggle a preview or reset a selection. Never click in that case.
-            if(path.Length==1&&EditorUrl(current.Url)&&Steps.TryGetValue(action,out var option)&&
-               OneTarget(current,option.Match,track,token)!=null)return Array.Empty<string>();
+            if(path.Length==1&&EditorUrl(current.Url)&&Steps.ContainsKey(action)&&
+               (ActiveOption(OneTarget(current,Steps[path[0]].Match,"",token))||
+                path[0]=="@ОТКРЫТИЕ"&&GiftPreview(current)))return Array.Empty<string>();
             return path;
         },token).ConfigureAwait(false);
         foreach(var next in prerequisites){
@@ -269,7 +276,6 @@ static partial class ChromeDemo {
             await RunOne(next,track,b,token,false,origin,mouse:anchor).ConfigureAwait(false);
             anchor=MouseAnchor();
             origin=null;
-            await Task.Delay(170,token).ConfigureAwait(false);
         }
         return await RunOne(action,track,b,token,false,origin,finish:true,mouse:anchor).ConfigureAwait(false);
     }
@@ -296,6 +302,7 @@ static partial class ChromeDemo {
             if(hint==null||hint.Tag!=action||hint.Window!=b||pointOnly||retake)hint=null;
             else Interlocked.CompareExchange(ref predicted,null,hint);
             var watch=Stopwatch.StartNew();
+            bool retried=false;
             do{
                 token.ThrowIfCancellationRequested();
                 try{
@@ -306,25 +313,34 @@ static partial class ChromeDemo {
                         if(page==null)return (false,(Target)null);
                         origin??=page;
                         if(!SamePage(page,origin))throw new IOException("Страница сменилась. Команда отменена.");
-                        if(!pointOnly&&step.Result is "home" or "songs" or "tools"&&IsExpected(page,step))return (true,(Target)null);
+                        GuardInput(page);
+                        if(!pointOnly&&AlreadyDone(page,step,track,token))return (true,(Target)null);
                         var resolved=Adapt(step,page);
                         CheckStep(resolved,page,track,token);
                         if(retake&&!QuietForReturn(page,token))throw new IOException("Закрой меню вручную.");
                         var prepared=Prepared(hint,b,page,resolved.Match,track,token);
                         if(prepared!=null)return (false,prepared);
                         var t=Find(page,resolved.Match,track,b.Monitor,true,token);
+                        if(t!=null)RequireTrackMode(page,resolved,track,token);
                         return (false,t!=null&&AtPoint(t,false)?t:null);
                     },token).ConfigureAwait(false);
-                    if(found.Item1)return "Раздел уже открыт.";
+                    if(found.Item1){
+                        RememberStudio(origin,step,track);
+                        TraceAlready(action);
+                        RehearsalSight.Confirmed(action,track);
+                        return "Уже выполнено · "+step.Label;
+                    }
                     target=found.Item2;
                 }catch(Exception e) when(Transient(e)){}
                 if(target!=null)break;
                 hint=null;
-                await Task.Delay(130,token).ConfigureAwait(false);
-            }while(watch.ElapsedMilliseconds<3500);
-            if(target==null)throw new IOException($"Не вижу «{step.Label}». Проверь страницу, название и видимость окна.");
+                if(!retried&&watch.ElapsedMilliseconds>=1500){retried=true;TraceRetry();}
+                await Task.Delay(watch.ElapsedMilliseconds<500?70:160,token).ConfigureAwait(false);
+            }while(watch.ElapsedMilliseconds<(step.Match.Kind=="sound"?7000:4500));
+            if(target==null)throw new IOException(await Inspect(()=>MissingReason(Current(b),action,step,track,token),token).ConfigureAwait(false));
+            TraceFound(action,target);
             target=await VerifyAndAct(target,initial,step,track,b,spoken,retake,token).ConfigureAwait(false);
-            if(!step.Click)return "Указатель на «"+step.Label+"».";
+            if(!step.Click){TraceSuccess(action,target.Page);return "Указатель на «"+step.Label+"».";}
             watch.Restart();
             do{
                 // Chrome can publish a new address before its hit-testing tree
@@ -335,13 +351,15 @@ static partial class ChromeDemo {
                     var resultPage=await Inspect(()=>{
                         var p=Current(b);
                         if(!FocusOk(b.H))throw new IOException("Нажатие выполнено. Окно сменилось, проверь результат.");
-                        return IsExpected(p,step)&&Confirmed(p,step,target,token)?p:null;
+                        return IsExpected(p,step)&&Confirmed(p,step,target,track,token)?p:null;
                     },token).ConfigureAwait(false);
                     if(resultPage!=null){
                         if(!finish||RehearsalSight.Active)KeepMouse(target.Pt);
                         if(Route(target.Page.Url)=="home"&&CompactScreens.Contains(Route(resultPage.Url))){compactSource=resultPage;compactViaHub=false;}
                         else if(!SamePage(resultPage,target.Page))compactSource=null;
                         token.ThrowIfCancellationRequested();
+                        RememberStudio(resultPage,step,track);
+                        TraceSuccess(action,resultPage);
                         RehearsalSight.Confirmed(action,track);
                         if(step.Result=="track")activeTrack=target;
                         else if(step.Result is "home" or "songs" or "formats" or "dismiss")activeTrack=null;
@@ -359,7 +377,7 @@ static partial class ChromeDemo {
         finally{Busy.Release();}
     }
     public static void Check(Action<bool,string> check){
-        CheckPreview(check);
+        CheckPreview(check);CheckResultLogic(check);
         CheckSpokenCatalog(check);CheckSpokenRoutes(check);ButtonListener.Check(check);
         CheckFind(check);CheckTagBindings(check);CheckWalk(check);CheckTrails(check);CheckPanels(check);CheckPlans(check);CheckGuide(check);LearnedMap.Check(check);
         check(Marshal.SizeOf<Packet>()==40,"x64 SendInput packet");
