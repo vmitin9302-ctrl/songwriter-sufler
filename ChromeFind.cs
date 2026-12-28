@@ -331,7 +331,11 @@ static partial class ChromeDemo {
         if(GetAncestor(WindowFromPoint(p),2)!=t.Page.H||!Visible(t.Item)||
             !t.Item.Current.BoundingRectangle.Contains(p.Point)||!t.Page.Document.Current.BoundingRectangle.Contains(p.Point))return false;
         var hit=E.FromPoint(p.Point);
-        return hit!=null&&Within(hit,t.Item,true);
+        bool matched=hit!=null&&Within(hit,t.Item,true);
+#if BROWSER_CHECK
+        if(!matched&&testRoot!=null)System.IO.File.AppendAllText("smoke.txt",$"HIT {t.Name} at {p.X},{p.Y} vs {hit?.Current.ControlType.ProgrammaticName} {hit?.Current.Name} {hit?.Current.BoundingRectangle} cursor={cursor}\n");
+#endif
+        return matched;
     }
     static void CheckFind(Action<bool,string> check){
         check(AcceptedCaption("Фотоконкурс","Фотоконкурс ›",true)

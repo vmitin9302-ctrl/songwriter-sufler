@@ -233,11 +233,32 @@ static partial class ChromeDemo {
         return true;
     }
 
-    static bool BlankAt(Page page,Binding b,XY p){
+    // Asking Chromium to hit-test empty space can cache the whole document
+    // as a hit. Use a fresh read-only layout snapshot for parking only.
+    static bool BlankAt(Page page,Binding b,XY p,CancellationToken token){
         if(MonitorFromPoint(p,0).ToInt64()!=b.Monitor||GetAncestor(WindowFromPoint(p),2)!=b.H||
            !page.Document.Current.BoundingRectangle.Contains(p.Point))return false;
-        var hit=E.FromPoint(p.Point);
-        return hit!=null&&Same(hit,page.Document);
+        var request=ScanRequest();
+        request.TreeFilter=Condition.TrueCondition;
+        var root=page.Document.GetUpdatedCache(request);
+        int count=0;
+        bool Clear(E parent,int depth){
+            token.ThrowIfCancellationRequested();
+            if(depth>48||++count>4000)return false;
+            var children=parent.CachedChildren;
+            if(children==null)return true;
+            foreach(E node in children){
+                if(node.Cached.ControlType==ControlType.Window)return false;
+                var rect=node.Cached.BoundingRectangle;
+                if(!rect.IsEmpty&&!node.Cached.IsOffscreen){
+                    rect.Inflate(14,14);
+                    if(rect.Contains(p.Point))return false;
+                }
+                if(!Clear(node,depth+1))return false;
+            }
+            return true;
+        }
+        return Clear(root,0)&&count>2;
     }
     static async Task RestPointer(Binding b,Target clicked,Page page,Step step,CancellationToken token){
         // Only after the final, verified navigation click. Stay on a local,
@@ -254,10 +275,10 @@ static partial class ChromeDemo {
                 int dir=from.X<box.Left+box.Width/2?-1:1;
                 foreach(int dx in new[]{dir*90,-dir*90,dir*148,-dir*148}){
                     token.ThrowIfCancellationRequested();
-                    var p=new XY(from.X+dx,from.Y+34);
-                    if(!box.Contains(p.Point)||!BlankAt(page,b,p))continue;
-                    if(!BlankAt(page,b,new XY(p.X-9,p.Y-9))||!BlankAt(page,b,new XY(p.X+9,p.Y+9)))continue;
-                    if(!HandsOff()||!Near(from,MouseAnchor())||!ReadCurrent(page)||!FocusOk(b.H)||!BlankAt(page,b,p))return null;
+                    var p=new XY(from.X+dx,from.Y+20);
+                    if(!box.Contains(p.Point))continue;
+                    if(!BlankAt(page,b,p,token))return null;
+                    if(!HandsOff()||!Near(from,MouseAnchor())||!ReadCurrent(page)||!FocusOk(b.H))return null;
                     return p;
                 }
                 return null;
