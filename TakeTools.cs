@@ -4,6 +4,8 @@ namespace Studio;
 static class TakeTools {
     internal static bool Vocal(string tag)=>tag is "@ТРЕК" or "@СТУДИЯ_ВОКАЛ" or "@УЛУЧШИТЬ_ЗВУЧАНИЕ";
     internal static bool Instrument(string tag)=>tag is "@ИНСТРУМЕНТАЛ" or "@СТУДИЯ_МУЗЫКА";
+    internal static bool Literal(string expected,string heard)=>
+        Lex(expected).SequenceEqual(Lex(heard))&& !heard.Contains("[unk]");
     internal static bool Retake(string raw)=>Clean(raw) is "давай еще раз" or "повторим дубль";
     public static string Clean(string raw)=>Regex.Replace(raw.ToLowerInvariant().Replace('ё','е').Trim().TrimEnd('.','!'),@"\s+"," ");
     public static bool Veto(string raw)=>Regex.IsMatch(Clean(raw),@"\b(нет|не|стоп|отбой|погоди|подожди|отмена|отмени|стой|отменить|пауза|остановись|ошибся)\b");

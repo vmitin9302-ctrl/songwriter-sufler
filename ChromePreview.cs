@@ -66,6 +66,12 @@ static partial class ChromeDemo {
 
     sealed record Passage(Binding Window,string Tag,Uri Source,Page Result,long Created);
     static Passage lastPassage;
+    [System.Diagnostics.Conditional("BROWSER_CHECK")]
+    static void RetakeTrace(string message){
+#if BROWSER_CHECK
+        if(testRoot!=null)File.AppendAllText("smoke.txt","RETAKE "+message+Environment.NewLine);
+#endif
+    }
     static string ReverseLink(Uri from,Uri to){
         if(!SameOriginRoute(from)||!SameOriginRoute(to)||from.Query!=""||to.Query!="")return "";
         var origin=from.AbsolutePath.TrimEnd('/');
@@ -81,10 +87,14 @@ static partial class ChromeDemo {
         bool IdleSearch(E e)=>SongsPage(page.Url.AbsolutePath)&&e.Current.ControlType==ControlType.Edit&&
             !e.Current.IsPassword&&!e.Current.HasKeyboardFocus&&e.Current.AutomationId=="searchInput"&&
             Css(e,"search-input")&&!controls.Any(c=>c.Id=="searchClear"&&c.Shown);
-        return controls.Count>0&&!HasModal(controls)&&!Has(page,"Студийный звук")&&
-            !Search(page.Document,new OrCondition(By(E.IsPasswordProperty,true),By(E.ControlTypeProperty,ControlType.Edit),
+        if(controls.Count==0||HasModal(controls)||Has(page,"Студийный звук")){
+            RetakeTrace("blocked by modal or empty scan");return false;
+        }
+        var blocked=Search(page.Document,new OrCondition(By(E.IsPasswordProperty,true),By(E.ControlTypeProperty,ControlType.Edit),
                 By(E.ControlTypeProperty,ControlType.Window),By(E.ControlTypeProperty,ControlType.Menu)),token)
-                .Any(e=>Visible(e)&&!IdleSearch(e));
+                .FirstOrDefault(e=>Visible(e)&&!IdleSearch(e));
+        if(blocked!=null)RetakeTrace("blocked by "+blocked.Current.ControlType.ProgrammaticName);
+        return blocked==null;
     }
     static bool CanReadHere(Page page,Binding window,string action,string track,CancellationToken token){
         if(!Steps.TryGetValue(action,out var step)||page==null||!FocusOk(window.H))return false;
@@ -104,20 +114,29 @@ static partial class ChromeDemo {
             var anchor=MouseAnchor();
             var prior=Volatile.Read(ref lastPassage);
             var start=await Inspect(()=>MustStay(window,""),token).ConfigureAwait(false);
+            RetakeTrace($"start={Route(start.Url)} tag={action} prior={prior?.Tag} same window={prior?.Window==window}");
             if(prior!=null&&prior.Window==window&&prior.Tag==action&&Environment.TickCount64-prior.Created<180000&&
                await Inspect(()=>SamePage(start,prior.Result),token).ConfigureAwait(false)){
                 string back=ReverseLink(prior.Source,start.Url);
+                RetakeTrace("reverse link "+back);
                 if(back==""&&start.Url!=prior.Source)return false;
                 if(back!=""){
-                    if(!await Inspect(()=>QuietForReturn(start,token)&&CanReadHere(start,window,back,"",token),token).ConfigureAwait(false))return false;
+                    // The link can still be mounting or be partially clipped.
+                    // RunOne waits for the unique validated target, scrolls only
+                    // that element, and repeats the draft guard before input.
+                    // An extra one-shot hit test here can reject a valid link.
+                    if(!await Inspect(()=>QuietForReturn(start,token),token).ConfigureAwait(false))return false;
                     KeepMouse(anchor);
                     using var pointer=MiniSkydive.Prepare();
                     await RunOne(back,"",window,token,false,start,retake:true,mouse:anchor).ConfigureAwait(false);
                     start=await Inspect(()=>MustStay(window,prior.Source.PathAndQuery),token).ConfigureAwait(false);
+                    RetakeTrace("arrived at "+Route(start.Url));
                 }
             }
-            return await Inspect(()=>SamePage(start,Current(window))&&CanReadHere(start,window,action,track,token),token).ConfigureAwait(false);
-        }catch(Exception ex) when(Unavailable(ex)){return false;}
+            bool ready=await Inspect(()=>SamePage(start,Current(window))&&CanReadHere(start,window,action,track,token),token).ConfigureAwait(false);
+            RetakeTrace("ready="+ready);
+            return ready;
+        }catch(Exception ex) when(Unavailable(ex)){RetakeTrace(ex.ToString());return false;}
     }
     static XY MouseAnchor(){
         if(!GetPhysicalCursorPos(out var here))throw new IOException("Не удалось проверить положение указателя.");

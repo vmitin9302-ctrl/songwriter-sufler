@@ -87,12 +87,16 @@ sealed partial class AppWindow {
     void ProcessSpeech(Voice source,string raw,bool final,byte[] audio){
         if(source!=voice||!ready||blocked||project==null)return;
         if(!string.IsNullOrWhiteSpace(raw))revision++;
-        int pos=confirmed,at=line;
+        int pos=confirmed;
+        int index=Array.BinarySearch(ends,confirmed);
+        int at=first+Math.Min(ends.Length-1,index<0?~index:index+1);
         if(final&&TakeTools.Retake(raw)&&!TakeTools.Retake(cues[line].Text)){
             RepeatCue();return;
         }
-        if(final&&ArmedTag!=""&&confirmed>=commandBoundary&&TakeTools.Veto(raw)&&TakeTools.Clean(raw)!=TakeTools.Clean(cues[line].Text)){
+        if(final&&ArmedTag!=""&&confirmed>=commandBoundary&&TakeTools.Veto(raw)&&!TakeTools.Literal(cues[at].Text,raw)){
             vetoUntil=Environment.TickCount64+2000;
+            aligner.Reset();confirmed=commandBoundary;RestoreConfirmed();
+            feedback.Text="Переход отменён. Подожди две секунды и начни реплику с начала.";return;
         }else if(final&&ArmedTag!=""&&confirmed==commandBoundary&&Environment.TickCount64<vetoUntil){
             aligner.Reset();RestoreConfirmed();feedback.Text="Отмена. Подожди две секунды перед следующей командой.";return;
         }
@@ -145,6 +149,7 @@ sealed partial class AppWindow {
     }
     async void RepeatCue(){
         if(project==null||voice==null||move!=null||blocked)return;
+        if(pending!=confirmed)RestoreConfirmed();
         int target=line;
         if(confirmed==basis&&previousCue==line-1&&previousCue>=0&&!cues[previousCue].Screen&&
            (DateTime.UtcNow-lastEnd).TotalSeconds<12)target=previousCue;

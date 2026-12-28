@@ -386,7 +386,12 @@ sealed partial class AppWindow:Window {
             Remember(line,Math.Clamp(confirmed-basis,0,words.Count-1));
         }
         if(final&&confirmed==tokens.Length){
-            if(voice!=null&&EndOfCommand(final)){RunStep(true);return;}
+            if(voice!=null&&EndOfCommand(final)){
+                if(Environment.TickCount64<vetoUntil){
+                    aligner.Reset();confirmed=commandBoundary;RestoreConfirmed();feedback.Text="Команда отменена.";return;
+                }
+                RunStep(true);return;
+            }
             if(voice!=null&&limit<cues.Count){
                 int next=limit;
                 Jump(next);
