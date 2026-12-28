@@ -114,6 +114,10 @@ static class SpeechChecks {
         Read("skip a modifier before the final word","Давайте проверим наш микрофон",-1,"давайте проверим микрофон");
         Read("keep a missing negative","Я сегодня не согласен",2,"я сегодня согласен");
         Read("play in Russian","Нажимаю Play",-1,"нажимаю плэй");
+        Read("telegram inflection and skipped adjective","В Телеграме у нас есть свой чат для общения",-1,"телеграмме у нас есть чат для общения");
+        Read("inflected verb across pause","Вписываете новый текст",-1,"вписывает","е новый текст");
+        Read("do not complete a partial verb","Всё проработано",1,"все проработан");
+        Read("complete inflected verb","Всё проработано",-1,"все проработан о");
         Read("a single future word cannot pull text",example,0,"работает");
         Read("no unique return","Начнём сегодня мы открываем студию потом мы открываем студию звука",1,"начнём мы открываем студию");
         Read("late unrelated pair",example,0,"новая студия");
