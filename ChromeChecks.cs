@@ -3,6 +3,7 @@ using System.Windows.Automation;
 using System.Diagnostics;
 using System.IO;
 using System.Text;
+using System.Text.RegularExpressions;
 
 namespace Studio;
 // This file is excluded from the installed binary. Only inspect our fixture
@@ -66,10 +67,12 @@ static partial class ChromeDemo {
                 reports.Add(d);
                 Log($"WALK {d.Index}/{d.Total} {d.Title} {d.Status}");
             },token);
-            if(result.Opened!=4||result.Total!=5||!result.Missed.SequenceEqual([Steps["@СТЕМЫ"].Label]))
+            if(result.Opened<4||result.Total<5||result.Opened>=result.Total||
+                !result.Missed.SequenceEqual([Steps["@СТЕМЫ"].Label]))
                 throw new IOException("Walk must read home and three destinations, skipping missing stems.");
-            if(!reports.Select(d=>d.Index).Distinct().SequenceEqual(Enumerable.Range(1,5))||
-                !reports.Select(d=>d.Index).SequenceEqual(reports.Select(d=>d.Index).Order())||reports.Any(d=>d.Total!=5))
+            var progress=reports.Select(d=>d.Index).ToArray();
+            if(progress.Distinct().Count()<5||progress.First()!=1||!progress.SequenceEqual(progress.Order())||
+                reports.Any(d=>d.Index>d.Total||d.Total<1)||reports[^1].Index!=reports[^1].Total)
                 throw new IOException("Walk progress incomplete or out of order.");
             var rows=reports.Where(d=>d.Controls!=null).SelectMany(d=>d.Controls).ToList();
             if(!new[]{"/webapp/","/webapp/songs","/webapp/create","/webapp/split"}.All(p=>rows.Any(e=>e.Path==p))
@@ -78,6 +81,8 @@ static partial class ChromeDemo {
                 throw new IOException("Walk missed a screen, preset or song creation menu.");
             await Inspect(()=>MustStay(b,"/webapp/"),token);
             Log("Chrome automatic navigation, walk progress, menus, missing stop and cancellation OK");
+            await CheckDeepWalk(b,reports,rows,token);
+            Log("Chrome nested disclosures, tab, help link cycle, saved route, verified hover and no unsafe clicks OK");
             string[] sequence=("ФОТО_AI ФОТОКОНКУРС МОИ_РАБОТЫ ПРАВИЛА ДАТЫ ПРОГРЕСС ПОДТВЕРЖДЕНИЕ ЧЕСТНОСТЬ РЕЙТИНГ КОНКУРС_НАЗАД СОЗДАТЬ_КАРТИНКУ "+
                 "КВАДРАТ МОДЕЛЬ ШАБЛОНЫ ОПИСАНИЕ ГЛАВНАЯ ФОТОКОНКУРС ЗАКРЫТЬ_КОНКУРС БЫСТРЫЙ_ДОСТУП АРТИСТ ПРОФИЛЬ ТРЕКИ_АРТИСТА ОТКРЫТЬ_СТРАНИЦУ "+
                 "ПЕСНИ ТРЕК СКАЧАТЬ_НАВЕСТИ ЗАКРЫТЬ_МЕНЮ ТРЕК ПОДЕЛИТЬСЯ НАВЕСТИ_ПОДАРОК НАВЕСТИ_СТОРИС НАВЕСТИ_СТРАНИЦА ПОДАРОК "+
@@ -115,6 +120,60 @@ static partial class ChromeDemo {
             }
             try{profile.Delete(true);}catch(IOException){}catch(UnauthorizedAccessException){}
         }
+    }
+
+    static async Task CheckDeepWalk(Binding b,List<Discovery> reports,List<Seen> rows,CancellationToken token){
+        const string path="/webapp/create", label="Проверить пример";
+        // /create and /create?mode=instrumental share a path and DOM. Use
+        // the route leading from the song tile, never an identically named control.
+        bool MainRoute(Seen e)=>TrailTitle(e).Contains(Steps["@СОЗДАТЬ_ПЕСНЮ"].Label,StringComparison.OrdinalIgnoreCase);
+        var states=reports.Where(d=>d.Controls?.Any(e=>e.Path==path&&MainRoute(e))==true).Select(d=>d.Controls).ToList();
+        bool HasButton(List<Seen> state,string id,string name)=>state.Any(e=>e.Id==id&&e.Label==name&&e.Enabled);
+        if(states.Count<4||!HasButton(states[0],"sectionsButton","Разделы")||
+            !HasButton(states[0],"payButton","Оплатить")||!HasButton(states[0],"deleteButton","Удалить")||
+            states[0].Any(e=>e.Id is "hintsTab" or "detailsButton" or "checkExample" or "manualLink"))
+            throw new IOException("Create page did not start with collapsed sections and both click traps.");
+        int tabs=states.FindIndex(s=>HasButton(s,"overviewTab","Обзор")&&HasButton(s,"hintsTab","Подсказки"));
+        int hints=states.FindIndex(s=>HasButton(s,"detailsButton","Подробнее"));
+        int details=states.FindIndex(s=>HasButton(s,"checkExample",label));
+        if(tabs<1||hints<=tabs||details<=hints||!states[details].Any(e=>e.Id=="manualLink"&&e.Label=="Справка"&&e.Kind=="Ссылка"))
+            throw new IOException("Missing nested tab or disclosure state on create page.");
+        var item=states[details].Single(e=>e.Id=="checkExample"&&MainRoute(e));
+        var title=TrailTitle(item);
+        var tag=TrailTag(item);
+        if(string.IsNullOrEmpty(item.Trail)||!Regex.IsMatch(tag,@"\A@МАРШРУТ [0-9A-F]{16}\z")||
+            title.Contains(label)||!new[]{"Главная","Разделы","Подсказки","Подробнее"}.All(s=>title.Contains(s,StringComparison.OrdinalIgnoreCase)))
+            throw new IOException("Nested target lacks its replay tag or readable route.");
+        const string helpPath="/webapp/help";
+        var help=reports.Where(d=>d.Controls?.Any(e=>e.Path==helpPath)==true).ToList();
+        if(help.Count!=1||!help[0].Controls.Any(e=>e.Kind=="Ссылка"&&e.Label=="Справка")||
+            !help[0].Controls.Any(e=>e.Kind=="Ссылка"&&e.Label=="Главная"))
+            throw new IOException("Help must be read just once despite the self-link.");
+        var contents=help[0].Controls.Single(e=>e.Path==helpPath&&e.Label=="Оглавление"&&e.Kind=="Кнопка");
+        var helpTitle=TrailTitle(contents);
+        if(!MainRoute(contents)||string.IsNullOrEmpty(contents.Trail)||helpTitle.Contains(contents.Label)||
+            !new[]{"Главная","Разделы","Подсказки","Подробнее","Справка"}.All(s=>helpTitle.Contains(s,StringComparison.OrdinalIgnoreCase))||
+            helpTitle.IndexOf("Справка",StringComparison.OrdinalIgnoreCase)<helpTitle.IndexOf("Подробнее",StringComparison.OrdinalIgnoreCase))
+            throw new IOException("Help target lost the route through the nested link.");
+        var dir=Directory.CreateTempSubdirectory("SuflerReplay-");
+        Seen saved;
+        try{
+            new LearnedMap(dir.FullName).Save(rows);
+            saved=new LearnedMap(dir.FullName).Load().FirstOrDefault(e=>e.Path==path&&e.Id==item.Id&&e.Label==label&&e.Trail==item.Trail);
+            if(saved==null||saved.Shown||TrailTag(saved)!=tag||TrailTitle(saved)!=title)
+                throw new IOException("Saved map lost a nested control, its route or stable tag.");
+        }finally{dir.Delete(true);}
+        await ReplayBoundAsync(b,saved,"",token);
+        await Task.Delay(240,token);
+        var hovering=await Inspect(()=>{
+            var page=MustStay(b,path);
+            var target=Find(page,new Rule([label],Id:"checkExample"),"",b.Monitor,false,token);
+            return target!=null&&AtPoint(target,true);
+        },token);
+        if(!hovering)throw new IOException("Replay did not leave the real pointer over the nested button.");
+        await RunAsync("@ГЛАВНАЯ","",b,token);
+        await Task.Delay(220,token);
+        await Inspect(()=>MustStay(b,"/webapp/"),token);
     }
 }
 #endif

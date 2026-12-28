@@ -19,14 +19,24 @@ sealed partial class AppWindow {
     static MapKey MapId(Seen item,int occurrence=0)=>
         new(item.Path.TrimEnd('/'),item.State,item.Kind,item.Label,item.Id,occurrence);
     readonly Dictionary<MapKey,Seen> siteMemory=new();
+    static int MapDepth(string path)=>path switch{null=>int.MaxValue,""=>0,_=>1+path.Count(c=>c=='>')};
+    static void MergeMap(Dictionary<MapKey,Seen> into,Seen item){
+        var id=MapId(item);
+        // A manual reading knows about the live element only. Keep a learned
+        // route in the catalogue, never transfer UIA identity to a copy.
+        if(item.Trail==null&&into.TryGetValue(id,out var old)&&old.Trail!=null)
+            item=item with{Trail=old.Trail};
+        into[id]=item;
+    }
     void RememberMap(List<Seen> items){
-        foreach(var item in items)siteMemory[MapId(item)]=item;
+        foreach(var item in items)MergeMap(siteMemory,item);
     }
     sealed record MapRow(MapKey Key,Seen Item,string Section,string Status){
         public string Name=>Item.Label;
         public string Detail=>Section+"    ·    "+Item.Path;
         public string Role=>Item.Kind;
-        public string Hint=>Name+"\n"+Detail+(Item.Id==""?"":"\n"+Item.Id);
+        public string Hint=>Name+"\n"+Detail+(Item.Id==""?"":"\n"+Item.Id)+
+            (Item.Trail==null?"":"\n"+ChromeDemo.TrailTitle(Item));
     }
 
     // Only realized rows get controls, even when the whole handbook is visible.
@@ -106,8 +116,9 @@ sealed partial class AppWindow {
         var disk=new Dictionary<MapKey,Seen>();
         bool mapError=false;
         try{
-            foreach(var row in learned.Load())disk[MapId(row)]=row;
-            foreach(var pair in disk)siteMemory.TryAdd(pair.Key,pair.Value);
+            foreach(var row in learned.Load())MergeMap(disk,row);
+            foreach(var (key,item) in disk)
+                if(!siteMemory.TryGetValue(key,out var current)||current.Trail==null)MergeMap(siteMemory,item);
         }catch(IOException e){mapError=true;warning=e.Message;}
         string Section(Seen item)=>item.State!=""?item.State:
             pages.GetValueOrDefault(item.Path.TrimEnd('/'),item.Path);
@@ -152,11 +163,16 @@ sealed partial class AppWindow {
         var count=T("",13,Gold,true);Trim(count);
         var report=T("",13,Muted);Trim(report);
         var heading=T("Карта Сонграйтера",24,Paper,true);Trim(heading);
-        var help=T("Открой главную easysong.ru/webapp в отдельной вкладке. «Изучить сайт» само пройдёт по доступным разделам. Для редакторов можно указать одну песню.",14,Muted);
+        var help=T("Открой главную easysong.ru/webapp в Chrome и нажми «Изучить сайт». Затем выбери «Вся карта», найди цель и нажми «Пройти путь».",14,Muted);
         var walkTrack=Input("");
         walkTrack.FontSize=14;walkTrack.MinHeight=34;walkTrack.Padding=new Thickness(8,5,8,5);
-        walkTrack.ToolTip="Необязательно. Точное название своей песни для просмотра меню и вкладок оформления.";
-        AutomationProperties.SetName(walkTrack,"Песня для просмотра редакторов");
+        walkTrack.ToolTip="Необязательно. Введи точное название своей песни для просмотра меню и оформления. Студию звука можно включить отдельно.";
+        AutomationProperties.SetName(walkTrack,"Песня для просмотра редакторов и студии");
+        const string studioNotice="Студия подготовит бесплатный фрагмент. Воспроизведение и заказ обработки не запускаются.";
+        var studio=new CheckBox{Content="Студия звука",Foreground=Paper,VerticalAlignment=VerticalAlignment.Center,
+            VerticalContentAlignment=VerticalAlignment.Center,FontSize=14,Margin=new Thickness(8,4,8,4),
+            IsChecked=false,IsEnabled=false,ToolTip="Введи название песни и включи, чтобы изучить студию. "+studioNotice};
+        ToolTipService.SetShowOnDisabled(studio,true);
         var progress=new ProgressBar{Minimum=0,Maximum=1,Height=4,Foreground=Gold,Background=Soft,Visibility=Visibility.Collapsed,Margin=new Thickness(4)};
         var table=MapList();
         AutomationProperties.SetName(table,"Элементы Сонграйтера");
@@ -164,6 +180,8 @@ sealed partial class AppWindow {
         empty.Margin=new Thickness(24);empty.IsHitTestVisible=false;
         var label=T("",14,Green,true);Trim(label);
         var detail=T("",13,Muted);Trim(detail);
+        var routeTitle=T("",14,Gold,true);Trim(routeTitle);
+        routeTitle.LineHeight=20;routeTitle.MaxHeight=40;
         var history=new MapKey?[3];
         var savedSection=new string[3];
         var savedKind=new string[3];
@@ -175,11 +193,11 @@ sealed partial class AppWindow {
         CancellationTokenSource scanning=null;
         var timer=new DispatcherTimer(DispatcherPriority.Background){Interval=TimeSpan.FromSeconds(3)};
         CancellationTokenSource session=null,point=null;
-        string tag="";
+        string tag="",marker="";
         CancellationTokenSource walk=null;
-        Button start=null,stop=null,aim=null,copy=null,clear=null,explore=null,export=null,saveMap=null;
+        Button start=null,stop=null,aim=null,copy=null,clear=null,explore=null,export=null,saveMap=null,replay=null,copyRoute=null;
+        DockPanel routePanel=null;
         var savedInfo=T("",13,Green,true);Trim(savedInfo);
-        string missing="";
         void Saved(){
             savedInfo.Text=mapError?"Карту не удалось открыть":disk.Count>0?$"На этом ПК  ·  {disk.Count} элементов":"Сохранённой карты пока нет";
         }
@@ -194,24 +212,40 @@ sealed partial class AppWindow {
             var row=table.SelectedItem as MapRow;
             var target=Current(row);
             tag=row==null?"":ChromeDemo.TagFor(target??row.Item)??"";
+            var route=mode==1?row?.Item:null;
+            string path=route?.Trail==null?"":ChromeDemo.TrailTitle(route);
+            string candidate=path==""?"":ChromeDemo.TrailTag(route);
+            marker=candidate!=""&&disk.TryGetValue(row.Key,out var persisted)&&
+                candidate==ChromeDemo.TrailTag(persisted)&&!mapError?candidate:"";
+            routePanel.Visibility=mode==1?Visibility.Visible:Visibility.Collapsed;
+            routeTitle.Text=route==null?"Выбери цель для перехода с главной":
+                path==""?"Путь пока неизвестен. Нажми «Изучить сайт».":path+" → "+route.Label;
+            replay.IsEnabled=walk==null&&point==null&&screen.SelectedIndex>=0&&candidate!="";
+            copyRoute.IsEnabled=walk==null&&marker!="";
+            replay.ToolTip=candidate==""?"Для этой цели нет доступного маршрута.":routeTitle.Text+"\nС главной до цели, без нажатия на неё.";
+            copyRoute.ToolTip=marker!=""?marker+"\nCtrl + Shift + C   ·   Наведение по голосу с главной":
+                candidate==""?"Для этого элемента нет метки маршрута.":
+                "Доступно для сохранённых маршрутов. Нажми «Запомнить». Поля ввода и личные данные отфильтровываются.";
             label.Text=row==null?"Выбери элемент в списке":tag==""?"Для этого элемента нет метки":tag;
             detail.Text=tag.StartsWith("@ПОКАЗАТЬ ",StringComparison.Ordinal)
                 ?"Метка содержит подпись элемента. Проверь её перед вставкой в сценарий."
                 :row==null?"Ctrl + F — поиск. Ctrl + C — скопировать метку. Esc — закрыть карту."
                 :tag!=""?ChromeDemo.Describe(tag)+"   ·   Вставь под репликой.":"Можно навести указатель на доступный элемент в Chrome.";
+            label.ToolTip=label.Text+"\n"+detail.Text;
             copy.IsEnabled=tag!=""&&walk==null;
             screen.IsEnabled=walk==null;walkTrack.IsEnabled=walk==null;
+            studio.IsEnabled=walk==null&&!string.IsNullOrWhiteSpace(walkTrack.Text);
             explore.IsEnabled=walk==null&&point==null&&screen.SelectedIndex>=0&&!mapError;
             export.IsEnabled=walk==null;
             saveMap.IsEnabled=walk==null&&!mapError&&siteMemory.Count>0;
-            aim.IsEnabled=target?.Enabled==true&&point==null;
+            aim.IsEnabled=walk==null&&target?.Enabled==true&&point==null;
             ToolTipService.SetShowOnDisabled(aim,true);
             aim.ToolTip=mode==2?"Чтобы навести, считай окно Chrome и выбери элемент в нём."
                 :mode==1&&row!=null&&multiplicity.GetValueOrDefault(row.Key)>1?"Есть несколько совпадений. Выбери конкретную строку в «Окно Chrome»."
                 :target==null?"Элемент должен быть в последнем просмотре Chrome.":"Указатель переместится без нажатия. Если нужно, Chrome прокрутит страницу.";
             start.IsEnabled=screen.SelectedIndex>=0&&session==null&&point==null&&walk==null;
             stop.IsEnabled=session!=null||point!=null||walk!=null;
-            clear.IsEnabled=walk==null&&(mapError||siteMemory.Count>0||session!=null);
+            clear.IsEnabled=walk==null&&point==null&&(mapError||siteMemory.Count>0||session!=null);
         }
         static void Choices(ComboBox box,string first,IEnumerable<string> options,string selected){
             var names=options.Distinct().OrderBy(s=>s,StringComparer.CurrentCultureIgnoreCase).Prepend(first).ToList();
@@ -239,7 +273,7 @@ sealed partial class AppWindow {
                     }
                     string state="Справочник";
                     if(mode!=2){
-                        state=disk.ContainsKey(key)?"Сохранено":"В памяти";
+                        state=disk.ContainsKey(key)?item.Trail!=null?"Есть путь":"Сохранено":"В памяти";
                         if(live.TryGetValue(key,out var latest))
                             state=mode==1&&multiplicity[key]>1?$"В окне · {multiplicity[key]}":!latest.Enabled?"Недоступно":latest.Shown?"На экране":"Вне экрана";
                     }
@@ -332,18 +366,23 @@ sealed partial class AppWindow {
                 point=null;if(!closed)Selection();
             }
         }
-        void Copy(){
-            if(tag=="")return;
-            try{Clipboard.SetText(tag);Info("Метка скопирована. Вставь её после реплики.",Green);}
+        void Copy(bool route){
+            string value=route?marker:tag;
+            if(walk!=null||value=="")return;
+            try{
+                Clipboard.SetText(value);
+                Info(route?"Маршрут скопирован. Вставь под репликой. Начало на главной, в конце только наведение.":"Метка скопирована. Вставь её после реплики.",Green);
+            }
             catch(System.Runtime.InteropServices.ExternalException){Info("Буфер обмена занят. Попробуй ещё раз.",Gold);}
         }
         void Persist(IEnumerable<Seen> items){
             if(mapError)throw new IOException("Сначала проверь прежний файл карты.");
             var union=new Dictionary<MapKey,Seen>(disk);
-            foreach(var item in items)union[MapId(item)]=item;
+            foreach(var item in items)MergeMap(union,item);
             learned.Save(union.Values);
+            var saved=learned.Load();
             disk.Clear();
-            foreach(var item in learned.Load())disk[MapId(item)]=item;
+            foreach(var item in saved)MergeMap(disk,item);
             Saved();
         }
         void SaveNow(){
@@ -360,71 +399,146 @@ sealed partial class AppWindow {
                 Info("Готово. Добавь этот файл в базу знаний своего GPT. Автоматической отправки нет.",Green);
             }catch(Exception e){Info(e.Message,Gold);}
         }
-        async void Walk(){
-            if(walk!=null||point!=null||closed||screen.SelectedIndex<0||mapError)return;
-            var chosen=screens[screen.SelectedIndex];
-            string track=walkTrack.Text.Trim();
-            string text="Сохрани черновики и открой главную Сонграйтера в отдельной вкладке Chrome. Останови запись FocuSee.\n\n"+
-                "Суфлёр будет нажимать кнопки навигации на мониторе "+chosen.Name+" и увидит доступные тебе разделы, включая песни и медиа. Не двигай мышь. Сайт может показывать личные данные."+
-                (track==""?" Редакторы трека будут пропущены.":" Будут открыты меню и редакторы выбранной песни без сохранения.")+
-                "\n\nПодписи элементов могут содержать названия треков. Карта шифруется для этой учётной записи Windows и остаётся на этом ПК. F8 остановит обход. Начать?";
-            if(MessageBox.Show(window,text,"Изучение Сонграйтера",MessageBoxButton.YesNo,MessageBoxImage.Information)!=MessageBoxResult.Yes)return;
+        void CancelNavigation(){
+            if(walk==null||walk.IsCancellationRequested)return;
+            Info("Останавливаю переходы в Chrome…",Gold);
+            walk.Cancel();
+        }
+        // Walking and replaying share one exclusive controller. Never move
+        // the cursor if the stop key could not be registered.
+        async Task WithStopKey(MiniSkydive.Display chosen,bool exploring,Func<CancellationToken,Task> run){
+            if(closed||walk!=null||point!=null)return;
             var handle=new WindowInteropHelper(window).Handle;
             var sourceHook=HwndSource.FromHwnd(handle);
             const int stopId=0x53F6;
             if(sourceHook==null||!RegisterHotKey(handle,stopId,0x4000,0x77)){
-                Info("F8 занята другой программой. Освободи её для остановки обхода.",Gold);return;
+                Info("F8 занята другой программой. Освободи её для экстренной остановки.",Gold);return;
             }
-            using var cancel=new CancellationTokenSource(TimeSpan.FromMinutes(14));
+            using var cancel=new CancellationTokenSource();
             nint OnKey(nint w,int msg,nint id,nint arg,ref bool handled){
-                if(msg==0x0312&&id==stopId){cancel.Cancel();handled=true;}return 0;
-            }
-            sourceHook.AddHook(OnKey);
-            Halt();walk=cancel;lastDisplay=chosen.Handle;
-            missing="";source.SelectedIndex=1;search.Clear();savedSection[1]=savedKind[1]=null;
-            progress.Visibility=Visibility.Visible;progress.Value=0;
-            Refresh(true);Info("Подключаюсь к главной странице. F8 — остановить.",Green);
-            string last="Подключение";
-            int before=disk.Count;
-            void Show(ChromeDemo.Discovery d){
-                void Apply(){
-                    if(closed||walk!=cancel||cancel.IsCancellationRequested)return;
-                    last=d.Title;
-                    progress.Maximum=d.Total;progress.Value=d.Index;
-                    if(d.Controls!=null){
-                        RememberMap(d.Controls);
-                        Persist(d.Controls);
-                        Refresh(true);
-                    }
-                    Info($"{d.Index} / {d.Total}   ·   {last}   ·   {d.Status}   ·   F8 стоп",Gold);
-                }
-                if(window.Dispatcher.CheckAccess())Apply();
-                else window.Dispatcher.Invoke(Apply);
+                if(msg==0x0312&&id==stopId){CancelNavigation();handled=true;}return 0;
             }
             try{
-                var binding=await ChromeDemo.ConnectAsync(chosen.Handle,true,cancel.Token);
-                var summary=await ChromeDemo.ExploreAsync(binding,track,Show,cancel.Token);
-                if(closed)return;
-                missing=string.Join("\n",summary.Missed);
-                string note=$"Открыто {summary.Opened} из {summary.Total}. Новых записей — {Math.Max(0,disk.Count-before)}. Пропущено — {summary.Missed.Count}.";
-                Info(note,Green);
-                MessageBox.Show(window,note+"\nСохранено на этом ПК — "+disk.Count+". Для новых сценариев нажми «Для GPT»."+
-                    (missing==""?"":"\n\nПропущены или недоступны\n"+missing)+
-                    (track==""?"\n\nРедакторы трека пропущены без названия песни.":""),
-                    "Изучение завершено",MessageBoxButton.OK,MessageBoxImage.Information);
-            }catch(OperationCanceledException){if(!closed)Info("Остановлено. Уже изученные экраны сохранены.",Gold);}
-            catch(Exception e){if(!closed)Info(last+"  ·  "+e.Message,Gold);}
-            finally{
+                sourceHook.AddHook(OnKey);
+                Halt();walk=cancel;lastDisplay=chosen.Handle;
+                progress.Value=0;progress.IsIndeterminate=true;progress.Visibility=Visibility.Visible;
+                Refresh(true);
+                if(!MiniSkydive.Displays().Contains(chosen)){
+                    Info("Список мониторов изменился. Закрой карту и открой её заново.",Gold);return;
+                }
+                await run(cancel.Token);
+            }catch(OperationCanceledException){
+                if(!closed)Info(exploring?"Изучение остановлено. В разделе «Вся карта» остались сохранённые шаги.":
+                    "Переход остановлен. Для повтора открой главную в Chrome.",Gold);
+            }catch(Exception e){
+                if(!closed)Info(e.Message,Gold);
+            }finally{
                 UnregisterHotKey(handle,stopId);
                 if(!sourceHook.IsDisposed)sourceHook.RemoveHook(OnKey);
                 walk=null;
-                if(!closed){progress.Visibility=Visibility.Collapsed;Refresh(true);}
+                if(!closed){progress.Visibility=Visibility.Collapsed;progress.IsIndeterminate=false;Refresh(true);}
             }
+        }
+        async void Replay(){
+            if(closed||walk!=null||point!=null||mode!=1||screen.SelectedIndex<0||table.SelectedItem is not MapRow row)return;
+            var item=row.Item;
+            string path=ChromeDemo.TrailTitle(item);
+            if(path==""||ChromeDemo.TrailTag(item)=="")return;
+            var chosen=screens[screen.SelectedIndex];
+            string track=walkTrack.Text.Trim();
+            bool withStudio=item.Trail?.Contains("@СТУДИЯ_ВОКАЛ",StringComparison.Ordinal)==true;
+            if(withStudio&&track==""){Info("Для перехода в студию укажи точное название песни.",Gold);walkTrack.Focus();return;}
+            string text=$"На мониторе {chosen.Name} открой главную Сонграйтера в Chrome. Сохрани черновики и не перекрывай окно.\n\n"+
+                path+" → "+item.Label+"\n\nСуфлёр нажмёт кнопки переходов по этому пути. На конечную цель он только наведёт курсор. "+
+                "На экране могут появиться личные данные. Во время перехода не двигай мышь. Остановка — F8."+
+                (withStudio?"\n\n"+studioNotice:"")+"\n\nПройти путь?";
+            if(MessageBox.Show(window,text,"Переход к элементу",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)!=MessageBoxResult.Yes)return;
+            await WithStopKey(chosen,false,async token=>{
+                Info("F8 — остановить   ·   Иду к цели «"+item.Label+"» по изученному пути…",Green);
+                string result=await ChromeDemo.ReplayAsync(chosen.Handle,item,track,token);
+                token.ThrowIfCancellationRequested();
+                if(!closed)Info(string.IsNullOrWhiteSpace(result)?"Указатель на цели. Кнопка не нажата.":result,Green);
+            });
+        }
+        async void Walk(){
+            if(walk!=null||point!=null||closed||screen.SelectedIndex<0||mapError)return;
+            var chosen=screens[screen.SelectedIndex];
+            string track=walkTrack.Text.Trim();
+            bool includeStudio=track!=""&&studio.IsChecked==true;
+            string text="Сохрани черновики и открой главную Сонграйтера в отдельной вкладке Chrome. Останови запись FocuSee.\n\n"+
+                "Суфлёр будет нажимать кнопки навигации на мониторе "+chosen.Name+", раскрывать меню и вкладки. Список экранов может увеличиваться по мере изучения. Не двигай мышь. Сайт может показывать личные данные."+
+                (track==""?" Редакторы трека будут пропущены.":" Будут открыты меню и редакторы выбранной песни без сохранения.")+
+                (includeStudio?"\n\n"+studioNotice:"")+
+                "\n\nПодписи могут содержать названия треков. Суфлёр сохраняет карту по мере изучения и шифрует её для этой учётной записи Windows. Остановка — F8. Начать?";
+            if(MessageBox.Show(window,text,"Изучение Сонграйтера",MessageBoxButton.YesNo,MessageBoxImage.Information,MessageBoxResult.No)!=MessageBoxResult.Yes)return;
+            ChromeDemo.WalkSummary summary=null;
+            await WithStopKey(chosen,true,async token=>{
+                source.SelectedIndex=1;search.Clear();savedSection[1]=savedKind[1]=null;
+                Refresh(true);Info("F8 — остановить   ·   Подключаюсь к главной странице…",Green);
+                var visited=new Dictionary<MapKey,int>();
+                string last="Подключение";
+                void Show(ChromeDemo.Discovery d){
+                    void Apply(){
+                        if(closed||token.IsCancellationRequested)return;
+                        last=d.Title;
+                        progress.IsIndeterminate=d.Total<=0;
+                        progress.Maximum=Math.Max(1,Math.Max(d.Total,d.Index));
+                        progress.Value=Math.Max(0,d.Index);
+                        if(d.Controls is {Count:>0}){
+                            // Prefer the first fresh route over an old one. If
+                            // the same state is reached again, keep the shortest.
+                            var updates=new List<Seen>();
+                            foreach(var item in d.Controls){
+                                var key=MapId(item);
+                                int depth=MapDepth(item.Trail);
+                                if(visited.TryGetValue(key,out int prior)&&prior<=depth)continue;
+                                visited[key]=depth;
+                                updates.Add(item);
+                            }
+                            if(updates.Count>0){
+                                RememberMap(updates);
+                                Persist(updates);
+                                Refresh(true);
+                            }
+                        }
+                        Info($"F8 — стоп   ·   Экран {d.Index} из {d.Total} известных   ·   {last}   ·   {d.Status}",Gold);
+                    }
+                    if(window.Dispatcher.CheckAccess())Apply();
+                    else window.Dispatcher.Invoke(Apply);
+                }
+                try{
+                    var binding=await ChromeDemo.ConnectAsync(chosen.Handle,true,token);
+                    var done=await ChromeDemo.ExploreAsync(binding,track,Show,token,includeStudio);
+                    token.ThrowIfCancellationRequested();
+                    summary=done;
+                }catch(OperationCanceledException){throw;}
+                catch(Exception e){
+                    if(!closed)Info("Изучение прервано   ·   "+e.Message+"   ·   "+last,Gold);
+                }
+            });
+            if(closed||summary==null)return;
+            string note=$"Прочитано экранов {summary.Opened} из {summary.Total} известных. Пропущено путей — {summary.Missed.Count}.";
+            bool partial=summary.Missed.Count!=0||summary.Opened<summary.Total;
+            Info(note,partial?Gold:Green);
+            string message=note+"\nСохранено элементов на этом ПК — "+disk.Count+". Выбери цель в разделе «Вся карта» или нажми «Для GPT»."+
+                (track==""?"\nРедакторы трека пропущены без названия песни.":"");
+            if(partial){
+                var dialog=Dialog("Результаты изучения",640,470);
+                dialog.Owner=window;dialog.Background=Twilight;
+                var layout=new DockPanel{Margin=new Thickness(18)};
+                dialog.Content=layout;
+                Put(layout,T(message,15,Paper,true));
+                Put(layout,T("Недоступные пути. Проверь вход в Chrome и доступ к разделам.",14,Gold));
+                Put(layout,Command("Закрыть",dialog.Close),Dock.Bottom);
+                Put(layout,new ScrollViewer{Content=T(string.Join("\n",summary.Missed),14),VerticalScrollBarVisibility=ScrollBarVisibility.Auto});
+                dialog.PreviewKeyDown+=(_,e)=>{if(e.Key==Key.Escape){e.Handled=true;dialog.Close();}};
+                dialog.ShowDialog();
+            }else MessageBox.Show(window,message,"Изучение завершено",MessageBoxButton.OK,MessageBoxImage.Information);
         }
         void Clear(){
             if(walk!=null)return;
-            if(MessageBox.Show(window,"Удалить сохранённую карту и очистить память просмотра? Проекты и справочник останутся.","Карта приложения",
-                MessageBoxButton.YesNo,MessageBoxImage.Question)!=MessageBoxResult.Yes)return;
+            if(MessageBox.Show(window,"Удалить сохранённую карту и очистить память просмотра? Метки @МАРШРУТ перестанут работать без карты. Проекты и справочник останутся.","Карта приложения",
+                MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)!=MessageBoxResult.Yes)return;
             try{learned.Clear();disk.Clear();mapError=false;Saved();}
             catch(IOException e){Info(e.Message,Gold);return;}
             Halt();siteMemory.Clear();history[0]=history[1]=null;
@@ -432,11 +546,11 @@ sealed partial class AppWindow {
             Refresh(true);Info("Память карты очищена. Справочник сохранён.");
         }
         explore=Command("Изучить сайт",Walk,true,"Автоматически открыть разделы и сохранить карту");
-        export=Command("Для GPT",Guide,false,"Сохранить список команд без личных подписей");
+        export=Command("Для GPT",Guide,false,"Сохранить команды и маршруты с публичными подписями");
         saveMap=Command("Запомнить",SaveNow,false,"Сохранить элементы текущего сеанса на этом ПК");
         start=Command("Считать окно Chrome",Begin,false);
         stop=Command("Остановить",()=>{
-            if(walk!=null){walk.Cancel();return;}
+            if(walk!=null){CancelNavigation();return;}
             if(mode==0&&table.SelectedItem is MapRow selected){
                 history[1]=MapId(selected.Item);
                 savedSection[1]=savedSection[0];savedKind[1]=savedKind[0];
@@ -446,39 +560,54 @@ sealed partial class AppWindow {
             else Refresh(true);
             Info("Просмотр остановлен. Нажми «Запомнить», чтобы сохранить находки на этом ПК.");
         });
-        aim=Command("Навести",Point,true);
-        copy=Command("Копировать метку",Copy,false,"Ctrl + C");
-        clear=Command("Очистить",Clear,false,"Остановить просмотр и очистить данные из памяти");
+        aim=Command("Навести",Point);
+        copy=Command("Копировать метку",()=>Copy(false),false,"Ctrl + C   ·   Действие под репликой");
+        replay=Command("Пройти путь",Replay,true);
+        copyRoute=Command("Копировать маршрут",()=>Copy(true));
+        ToolTipService.SetShowOnDisabled(replay,true);
+        ToolTipService.SetShowOnDisabled(copyRoute,true);
+        clear=Command("Очистить",Clear,false,"Остановить просмотр и удалить карту с этого ПК");
         var reset=Command("Сбросить",()=>{
             savedSection[mode]=savedKind[mode]=null;search.Clear();Refresh(true);
         },false,"Сбросить фильтры и поиск");
         var close=Command("Закрыть",window.Close,false,"Esc");
         var top=new DockPanel();
-        Put(top,close,Dock.Right);Put(top,export,Dock.Right);Put(top,heading);Put(root,top);
+        Put(top,close,Dock.Right);Put(top,export,Dock.Right);Put(top,savedInfo,Dock.Right);Put(top,heading);Put(root,top);
         var toolbar=new DockPanel();
         Put(toolbar,stop,Dock.Right);Put(toolbar,explore,Dock.Right);Put(toolbar,start,Dock.Right);Put(toolbar,screen);
         var titleRow=new DockPanel();
-        Put(titleRow,T("Песня для редакторов",13,Muted),Dock.Left);
-        Put(titleRow,savedInfo,Dock.Right);Put(titleRow,walkTrack);
+        var songLabel=T("Песня для редакторов",13,Muted);
+        Put(titleRow,songLabel,Dock.Left);
+        Put(titleRow,studio,Dock.Right);Put(titleRow,walkTrack);
         var find=new DockPanel();
         Put(find,reset,Dock.Right);Put(find,T("Поиск",14,Gold,true),Dock.Left);Put(find,search);
         var filters=Columns((source,1),(section,1.24),(kind,.87));
         var panel=Card(Stack(toolbar,titleRow,help,progress),10);Put(root,panel);
         Put(root,filters);Put(root,find);Put(root,count);
-        var actions=new DockPanel();
+        routePanel=new DockPanel();
+        Put(routePanel,copyRoute,Dock.Right);Put(routePanel,replay,Dock.Right);Put(routePanel,routeTitle);
+        var actions=new DockPanel{LastChildFill=false};
         Put(actions,clear,Dock.Right);Put(actions,saveMap,Dock.Right);Put(actions,aim,Dock.Left);Put(actions,copy,Dock.Left);
-        var footer=Stack(label,detail,actions,report);
+        var footer=Stack(routePanel,label,detail,actions,report);
         Put(root,footer,Dock.Bottom);
         var center=new Grid();center.Children.Add(table);center.Children.Add(empty);
         Put(root,center);
         void Compact(){
-            bool small=window.ActualHeight<620||window.ActualWidth<670;
+            bool small=window.ActualHeight<680||window.ActualWidth<740;
+            bool shortWindow=window.ActualHeight<515;
             help.Visibility=small?Visibility.Collapsed:Visibility.Visible;
+            routeTitle.TextWrapping=shortWindow?TextWrapping.NoWrap:TextWrapping.Wrap;
+            detail.Visibility=small?Visibility.Collapsed:Visibility.Visible;
+            count.Visibility=shortWindow?Visibility.Collapsed:Visibility.Visible;
             heading.FontSize=small?18:24;
+            foreach(var t in new[]{routeTitle,report,label})
+                t.Margin=small?new Thickness(4,2,4,2):new Thickness(4,5,6,5);
             panel.Padding=new Thickness(small?3:10);
             root.Margin=new Thickness(small?5:14,small?2:10,small?5:14,small?2:10);
             savedInfo.Visibility=small?Visibility.Collapsed:Visibility.Visible;
-            foreach(var b in new[]{start,stop,aim,copy,clear,reset,close,export,explore,saveMap}){
+            songLabel.Text=small?"Название песни":"Песня для редакторов";
+            studio.FontSize=small?12:14;
+            foreach(var b in new[]{start,stop,aim,copy,clear,reset,close,export,explore,saveMap,replay,copyRoute}){
                 b.Padding=small?new Thickness(8,4,8,4):new Thickness(12,7,12,7);
                 b.FontSize=small?12:14;b.MinHeight=small?29:35;
             }
@@ -487,6 +616,10 @@ sealed partial class AppWindow {
         window.Loaded+=(_,_)=>{Compact();search.Focus();};
         timer.Tick+=async(_,_)=>await Scan();
         screen.SelectionChanged+=(_,_)=>{Halt();Refresh(true);Info("Выбран другой монитор. Нажми «Считать окно Chrome».");};
+        walkTrack.TextChanged+=(_,_)=>{
+            studio.IsChecked=false;
+            studio.IsEnabled=walk==null&&!string.IsNullOrWhiteSpace(walkTrack.Text);
+        };
         source.SelectionChanged+=(_,_)=>{mode=source.SelectedIndex;Refresh(true);};
         section.SelectionChanged+=(_,_)=>{if(!refreshing){savedSection[mode]=section.SelectedIndex>0?(string)section.SelectedItem:null;Refresh();}};
         kind.SelectionChanged+=(_,_)=>{if(!refreshing){savedKind[mode]=kind.SelectedIndex>0?(string)kind.SelectedItem:null;Refresh();}};
@@ -497,11 +630,15 @@ sealed partial class AppWindow {
             Selection();
         };
         window.PreviewKeyDown+=(_,e)=>{
-            if(e.Key==Key.Escape){e.Handled=true;if(walk!=null)walk.Cancel();else window.Close();return;}
+            if(e.Key==Key.Escape){e.Handled=true;if(walk!=null)CancelNavigation();else window.Close();return;}
             if(walk!=null)return;
+            if(e.Key==Key.C&&Keyboard.Modifiers==(ModifierKeys.Control|ModifierKeys.Shift)&&marker!=""){
+                e.Handled=true;Copy(true);return;
+            }
             if(Keyboard.Modifiers!=ModifierKeys.Control)return;
             if(e.Key==Key.F){e.Handled=true;search.Focus();search.SelectAll();}
-            if(e.Key==Key.C&&tag!=""&&(!search.IsKeyboardFocusWithin||search.SelectionLength==0)){e.Handled=true;Copy();}
+            if(e.Key==Key.C&&tag!=""&&(!search.IsKeyboardFocusWithin||search.SelectionLength==0)
+                &&(!walkTrack.IsKeyboardFocusWithin||walkTrack.SelectionLength==0)){e.Handled=true;Copy(false);}
         };
         window.Closing+=(_,_)=>{closed=true;walk?.Cancel();Halt();};
         Refresh(true);

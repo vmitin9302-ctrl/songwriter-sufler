@@ -4,7 +4,7 @@ namespace Studio;
 static partial class ChromeDemo {
     sealed record Step(string Label,string Routes,Rule Match,bool Click=false,string Result="");
     static readonly Dictionary<string,Step> Steps=BuildSteps();
-    public static string Describe(string name)=>TextTools.HoverTag(name)?"Навести · "+name.Split('|')[^1].Trim():Steps.TryGetValue(name,out var s)?
+    public static string Describe(string name)=>TextTools.RouteTag(name)?DescribeTrail(name):TextTools.HoverTag(name)?"Навести · "+name.Split('|')[^1].Trim():Steps.TryGetValue(name,out var s)?
         (s.Click?"Открыть · ":"Навести · ")+s.Label:"";
     public static IEnumerable<string> Tags=>Steps.Keys;
     static Dictionary<string,Step> BuildSteps(){

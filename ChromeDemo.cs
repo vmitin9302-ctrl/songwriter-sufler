@@ -28,7 +28,7 @@ static partial class ChromeDemo {
         if(testRoot!=null&&Uri.TryCreate(value,UriKind.Absolute,out var local)&&local.IsFile&&!local.IsUnc&&local.Host==""
             &&Path.GetDirectoryName(local.LocalPath)==testRoot&&Path.GetExtension(local.LocalPath)==".html"){
             var name=Path.GetFileNameWithoutExtension(local.LocalPath);
-            if(name is not ("home" or "artist" or "songs" or "photo" or "share-editor" or "story-editor" or "create" or "split" or "voice-clone"))return false;
+            if(name is not ("home" or "artist" or "songs" or "photo" or "share-editor" or "story-editor" or "create" or "split" or "voice-clone" or "help"))return false;
             value="https://easysong.ru/webapp/"+(name=="home"?"":name)+local.Query;
         }
 #endif
@@ -39,7 +39,7 @@ static partial class ChromeDemo {
     }
     static bool Allowed(string value,out Uri uri){
         if(!ReadAllowed(value,out uri)||uri.Fragment!="")return false;
-        if(KnownRoute(uri))return true;
+        if(KnownRoute(uri)||StudyRoute(uri))return true;
         return uri.AbsolutePath.TrimEnd('/') switch{
             "/webapp" or "/webapp/songs" or "/webapp/artist" or "/webapp/voice-clone" or "/webapp/photo-styles" or "/webapp/video-hub"=>uri.Query=="",
             "/webapp/photo"=>uri.Query=="?contest=1",
@@ -234,6 +234,7 @@ static partial class ChromeDemo {
     }
     static Step Adapt(Step s,Page page){
         var route=Route(page.Url);
+        if(s.Result=="home"&&StudyRoute(page.Url)&&route is not ("publish" or "releases"))return s;
         if(!s.Routes.Split(' ').Contains(route))throw new IOException("Открыт другой раздел. Перейди к нужной части обзора.");
         if(s.Result=="songs"&&EditorUrl(page.Url))return s with{Match=new Rule([],"editorBack")};
         return s;
@@ -249,6 +250,10 @@ static partial class ChromeDemo {
         if(step.Result=="dismiss"&&!MatchesTrack(page,track,token))throw new IOException("Меню не принадлежит выбранной песне.");
     }
     public static async Task<string> RunAsync(string action,string track,Binding b,CancellationToken token){
+        if(TextTools.RouteTag(action)){
+            var item=await Task.Run(()=>ResolveTrail(action),token).ConfigureAwait(false);
+            return await ReplayBoundAsync(b,item,track,token).ConfigureAwait(false);
+        }
         if(!TextTools.HoverTag(action)&&!Steps.ContainsKey(action))throw new IOException("Неизвестная метка.");
         var prerequisites=await Inspect(()=>{
             var current=Current(b,true);
@@ -340,7 +345,7 @@ static partial class ChromeDemo {
         finally{Busy.Release();}
     }
     public static void Check(Action<bool,string> check){
-        CheckFind(check);CheckWalk(check);CheckPlans(check);CheckGuide(check);LearnedMap.Check(check);
+        CheckFind(check);CheckWalk(check);CheckTrails(check);CheckPanels(check);CheckPlans(check);CheckGuide(check);LearnedMap.Check(check);
         check(Marshal.SizeOf<Packet>()==40,"x64 SendInput packet");
         check(Allowed("https://easysong.ru/webapp/songs",out _),"songs navigation");
         check(Allowed("https://easysong.ru/webapp/photo?contest=1",out _)&&

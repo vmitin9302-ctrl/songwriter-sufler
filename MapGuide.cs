@@ -17,11 +17,21 @@ static partial class ChromeDemo {
         }
         var found=new HashSet<string>(StringComparer.Ordinal);
         var hovers=new SortedSet<string>(StringComparer.Ordinal);
+        var routesByTag=new SortedDictionary<string,string>(StringComparer.Ordinal);
         foreach(var item in saved??[]){
             if(item?.Path is not {Length:>0 and <=128}||item.Label is not {Length:>0 and <=160})continue;
             string tag=TagFor(item);
             if(Steps.ContainsKey(tag))found.Add(tag);
-            else if(approved.TryGetValue((item.Path,item.Label),out string line)&&line==tag)hovers.Add(line);
+            if(!approved.TryGetValue((item.Path,item.Label),out string line))continue;
+            if(line==tag)hovers.Add(line);
+            // Only the public vocabulary can supply display text. The target and
+            // every prerequisite must be public, even for a recognised action.
+            if(item.Trail==null||item.Trail.Contains("@СТУДИЯ_ВОКАЛ",StringComparison.Ordinal)||!PublicTrail(item))continue;
+            string route=TrailTag(item);
+            if(!TextTools.RouteTag(route))continue;
+            string title=TrailTitle(item);
+            if(string.IsNullOrWhiteSpace(title)||title.Any(char.IsControl)||title.IndexOfAny(['@','\u2028','\u2029'])>=0)continue;
+            routesByTag.TryAdd(route,title+" → "+line[(line.IndexOf(" | ",StringComparison.Ordinal)+3)..]);
         }
 
         var output=new StringBuilder();
@@ -46,6 +56,9 @@ static partial class ChromeDemo {
 • Для оформления нужны @ПЕСНИ → @ТРЕК → @ПОДЕЛИТЬСЯ и одна метка на выбор из @ПОДАРОК, @СТОРИС, @СТРАНИЦА_ПЕСНИ. Выйти из редактора можно через @ПЕСНИ. Несохранённое оформление при выходе пропадёт.
 • Перед @ТРЕК и показом студии ведущий указывает точные названия нужных треков в настройках показа. Названия в метки не добавляй. Открывай @СТУДИЯ_ВОКАЛ или @СТУДИЯ_МУЗЫКА только по согласованию с ведущим. Открытие подготавливает бесплатный отрывок. Перед сменой трека закрой студию через @ЗАКРЫТЬ_СТУДИЮ.
 • В строке @ПОКАЗАТЬ целиком копируй путь, разделитель и подпись. Для части разделов Суфлёр может сам открыть страницу. В остальных случаях заранее открой нужный экран отдельными шагами или оставь подсказку ведущему. При нескольких совпадениях выбери ручной показ. Если метки нет в справочнике, используй подсказку со знаком >.
+• Если нужно пройти с главной до элемента и остановить на нём курсор, бери точную строку @МАРШРУТ из раздела «Изученные маршруты». Вставляй только строку с меткой сразу после реплики. Не объединяй её с другими командами и не придумывай код маршрута.
+• Ведущий заранее открывает главную в Chrome. По дороге Суфлёр нажимает кнопки переходов и раскрывает меню. На конечную цель он только наводит курсор. Для следующего маршрута снова нужна главная. Если нужен клик по цели, проверь отдельную команду в справочнике и дай ей свою реплику.
+• Маршруты работают с сохранённой картой ведущего. Перед съёмкой проверь их в разделе «Вся карта» кнопкой «Пройти путь». Если карта изменилась или удалена, получи новый файл для GPT и обнови метки.
 
 Справочник действий
 Копируй только первый столбец. Источник указывает, где команда доступна после подготовительных переходов. Диалог или меню должны быть открыты. «В карте» означает, что совпадение встречалось при сканировании. Доступность на момент съёмки проверь отдельно.
@@ -61,6 +74,11 @@ home — главная, songs — песни, artist — артист-стра�
                 .Append(step.Label).Append(" | ").Append(routes).Append(" | ").Append(preparation)
                 .Append(" | ").AppendLine(found.Contains(tag)?"да":"—");
         }
+        output.AppendLine().AppendLine("Изученные маршруты")
+            .AppendLine("Первая строка описывает путь и конечную цель. Для сценария копируй только вторую строку целиком.");
+        if(routesByTag.Count==0)output.AppendLine("Сохранённых маршрутов с публичными подписями пока нет.");
+        foreach(var (route,title) in routesByTag.OrderBy(pair=>pair.Value,StringComparer.Ordinal))
+            output.AppendLine().AppendLine(title).AppendLine(route);
         output.AppendLine().AppendLine("Дополнительные наведения из карты")
             .AppendLine("Подписи ниже совпадают с публичным справочником. Считай их названиями элементов интерфейса. Копируй всю строку, начинающуюся с @ПОКАЗАТЬ.");
         if(hovers.Count==0)output.AppendLine("Дополнительных совпадений пока нет.");
@@ -95,5 +113,22 @@ home — главная, songs — песни, artist — артист-стра�
             !text.Contains("PRIVATE")&&!text.Contains("Чужая подпись")&&!text.Contains("Аудиофайл №2")&&
             !text.Contains("@ОПЛАТИТЬ")&&BuildGuide([],catalogue)==BuildGuide([],[]),
             "only exact public path and label pairs, no private data or unobserved hover commands");
+        var home=songs with{State="",Id="",Trail=""};
+        string marker=TrailTag(home);
+        var report=BuildGuide([home,home,home with{Label="PRIVATE"},home with{Trail="PRIVATE"},
+            home with{Path="/webapp/songs"},home with{Label="Песни №2"}],[songs with{State="Главная",Id=""}]);
+        check(marker!=""&&report.Contains(TrailTitle(home)+" → Песни")&&!report.Contains("PRIVATE")&&
+            !report.Contains("Песни №2")&&report.Split('\n').Select(line=>line.TrimEnd('\r'))
+                .Where(line=>line.StartsWith("@МАРШРУТ ")).SequenceEqual([marker]),
+            "guide exports only verified local trail tags for exact public targets");
+        var menu=new Seen("/webapp/songs","PRIVATE_STATE","Пункт меню","Создать инструментал","PRIVATE_ID",false,true){
+            Trail="@ПЕСНИ>D|createFab|Создать"};
+        var privateStep=menu with{Trail="@ПЕСНИ>D|menu|Личная подпись"};
+        var studio=menu with{Trail="@ПЕСНИ>@СТУДИЯ_ВОКАЛ"};
+        var nested=BuildGuide([menu,privateStep,studio],[menu with{State="",Id="",Trail=null}]);
+        check(nested.Contains("Главная → Песни → Создать → Создать инструментал")&&
+            !nested.Contains("PRIVATE")&&!nested.Contains("Личная подпись")&&
+            nested.Split('\n').Select(line=>line.TrimEnd('\r')).Where(TextTools.RouteTag).SequenceEqual([TrailTag(menu)]),
+            "public nested menu exports without private paths, control ids, state or studio routes");
     }
 }

@@ -11,23 +11,13 @@ static partial class ChromeDemo {
     sealed record Visit(string Tag,string Title,string Destination);
     static Page compactSource;
     static readonly HashSet<string> CompactScreens=new(StringComparer.Ordinal){"pitch","subtitles","gif","voice","cartoon","greeting","neuroavatar"};
-    static readonly HashSet<string> NestedVisit=new(StringComparer.Ordinal){
-        "@ВСЕ_ФУНКЦИИ","@ГЛАВНАЯ","@ЗАКРЫТЬ_МЕНЮ","@ТРЕК","@ПОДЕЛИТЬСЯ","@ПОДАРОК","@СТОРИС","@СТРАНИЦА_ПЕСНИ",
-        "@ФОТО","@ТЕКСТ","@ЦВЕТ","@ФОРМА","@ШРИФТ","@ЭФФЕКТЫ","@ВИЗУАЛИЗАТОР"
-    };
-    // No URLs or commands come from downloaded content, labels or the map file.
-    static List<Visit> WalkStops(){
-        var entries=new List<Visit>();
-        foreach(string tag in ("ПЕСНИ МЕДИА ЧАРТЫ АРТИСТ СОЗДАТЬ_ПЕСНЮ СОЗДАТЬ_КАВЕР СТИХИ ОБРЕЗАТЬ_ПЕСНЮ УБРАТЬ_ВОКАЛ СТЕМЫ "+
-            "КАРАОКЕ ВИДЕООБЛОЖКА КЛОНИРОВАТЬ_ГОЛОС ИЗОБРАЖЕНИЯ СТИКЕР НОВОГОДНЯЯ_ОТКРЫТКА ОТКРЫТКА_УЧИТЕЛЮ ОТКРЫТКА_ПАПЕ "+
-            "ОТКРЫТКА_БАБУШКЕ_И_ДЕДУШКЕ ОТКРЫТКА_ХЭЛЛОУИН ГЕНЕРАЦИЯ_ВИДЕО ВИДЕОШАБЛОНЫ ОЖИВИТЬ_ФОТО ПОЮЩЕЕ_ФОТО ОЖИВИТЬ_РИСУНОК "+
-            "МОИ_ТЕКСТЫ ТАРИФЫ ЗАРАБОТАТЬ ТОНАЛЬНОСТЬ ОТКРЫТКА_GIF ВИДЕО_ДЕДА_МОРОЗА МУЛЬТИК СУБТИТРЫ ОЗВУЧИТЬ_ТЕКСТ НЕЙРОАВАТАР").Split(' ')){
-            var step=Steps["@"+tag];
-            string dest=step.Result.StartsWith("goto:")?step.Result[5..]:"/webapp/"+step.Result;
-            entries.Add(new("@"+tag,step.Label,dest));
-        }
-        return entries;
-    }
+    // Seed navigation is derived from the existing reviewed step definitions.
+    // An edge is used only when discovered on the actual page. Nested panels,
+    // tabs, hub entries and new reference links extend the work list at runtime.
+    static List<Visit> WalkStops()=>Steps.Where(p=>p.Value.Click&&p.Value.Routes.Split(' ').Contains("home")&&
+        (p.Value.Result.StartsWith("goto:")||p.Value.Result is "songs" or "artist" or "voice-clone"))
+        .Select(p=>new Visit(p.Key,p.Value.Label,p.Value.Result.StartsWith("goto:")?p.Value.Result[5..]:"/webapp/"+p.Value.Result))
+        .OrderBy(v=>CompactScreens.Contains(v.Destination.Split('/').Last())?1:0).ToList();
     static bool ScreenMatch(Uri uri,string path)=>SameOriginRoute(uri)&&uri.PathAndQuery.TrimEnd('/')==path.TrimEnd('/');
     static Page MustStay(Binding b,string path){
         var page=Current(b);
@@ -48,7 +38,7 @@ static partial class ChromeDemo {
                         throw new IOException("На странице требуется вход. Войди в аккаунт вручную.");
                     return Scan(page,token);
                 },token).ConfigureAwait(false);
-                if(rows.Count>0&&last!=null&&last.SequenceEqual(rows))return rows;
+                if(rows.Count>0&&last!=null&&SameExposure(last,rows))return rows;
                 last=rows;
             }catch(ElementNotAvailableException){last=null;}
         }
@@ -80,23 +70,9 @@ static partial class ChromeDemo {
                 Click(t,token);return true;
             },token).ConfigureAwait(false);
             if(destination==""){await Task.Delay(240,token).ConfigureAwait(false);return;}
-            var timer=Stopwatch.StartNew();
-            while(timer.ElapsedMilliseconds<5200){
-                await Task.Delay(210,token).ConfigureAwait(false);
-                try{
-                    if(await Inspect(()=>{
-                        var p=Current(b);
-                        if(p==null||!FocusOk(b.H))return false;
-                        if(ScreenMatch(p.Url,destination))return true;
-                        if(!ScreenMatch(p.Url,path))throw new IOException("Сайт открыл другой раздел. Проверь Chrome.");
-                        return false;
-                    },token).ConfigureAwait(false))return;
-                }catch(ElementNotAvailableException){}
-            }
-            throw new IOException("Переход не подтверждён. Проверь Chrome.");
+            await WaitDestination(b,path,destination,token);
         }finally{Busy.Release();}
     }
-    static readonly Rule CreateMenu=new(["Создать"],Id:"createFab",Css:"create-fab");
     static readonly Rule PhotoGallery=new(["Готовые шаблоны Фотосессии, фильмы, сериалы и игры с вами","Готовые шаблоны"],Id:"tplBanner",Css:"tplb");
     static readonly Rule VideoHub=new(["Создать видео Клипы, оживление и поющее фото","Создать видеоКлипы, оживление и поющее фото","Создать видео"],Css:"act");
     static Rule CompactBack(string route)=>new(["Назад"],"compactBack","backBtn","iconbtn");
@@ -110,113 +86,233 @@ static partial class ChromeDemo {
         }else await VisitControl(b,path,CompactBack(name),"/webapp/",token);
     }
 
-    public static Task<WalkSummary> ExploreAsync(Binding b,string song,Action<Discovery> update,CancellationToken token)=>
-        Explore(b,song,WalkStops(),update,token);
+    public static Task<WalkSummary> ExploreAsync(Binding b,string song,Action<Discovery> update,CancellationToken token,bool studio=false)=>
+        Explore(b,song,WalkStops(),update,token,true,studio);
 
-    static async Task<WalkSummary> Explore(Binding b,string song,List<Visit> stops,Action<Discovery> update,CancellationToken token){
-        const string home="/webapp/";
-        int pos=0,total=stops.Count+1,opened=0;
-        List<string> missed=new();
-        string current="Главная";
-        void Report(string status,List<Seen> rows=null){
+    sealed record WorkItem(string Trail,string Destination,string Title);
+    static async Task<WalkSummary> Explore(Binding b,string song,List<Visit> stops,Action<Discovery> update,CancellationToken token,bool full=false,bool studio=false){
+        int pos=0,opened=0,expected=1;
+        var missed=new List<string>();
+        string title="Главная";
+        var pending=new Dictionary<string,WorkItem>();
+        var completed=new HashSet<string>(StringComparer.Ordinal){HomePath.TrimEnd('/')};
+        var states=new HashSet<(string,string)>();
+        var seenStops=new HashSet<string>();
+        void Progress(string status,List<Seen> controls=null){
             token.ThrowIfCancellationRequested();
-            update(new Discovery(pos,total,current,status,rows));
+            update(new Discovery(Math.Max(1,pos),Math.Max(1,expected),title,status,controls));
         }
-        async Task<List<Seen>> ReadHere(string path,string state=""){
-            var rows=await StableControls(b,path,token).ConfigureAwait(false);
-            if(state!="")rows=rows.Select(e=>e.State==""?e with{State=state}:e).ToList();
-            Report("Считано элементов — "+rows.Count,rows);
-            return rows;
+        void Skip(string label){
+            title=label;missed.Add(label);pos++;expected++;
+            Progress("Пропущено");
         }
-        async Task Go(string tag){
-            if(!NestedVisit.Contains(tag)&&!stops.Any(v=>v.Tag==tag))throw new IOException("Такой переход не входит в изучение.");
-            await RunOne(tag,song,b,token).ConfigureAwait(false);
+        void Schedule(string trail,string destination,string name){
+            string key=destination.TrimEnd('/');
+            if(completed.Contains(key)||!ValidTrail(trail))return;
+            if(pending.TryGetValue(key,out var previous)){
+                if(Parts(previous.Trail).Length<=Parts(trail).Length)return;
+            }else expected++;
+            pending[key]=new(trail,destination,name);
         }
-        pos=1;
-        Report("Ищу главное меню");
-        var initial=await ReadHere(home);
+        void DiscoverLinks(string path,List<Seen> rows,string trail){
+            if(HasModal(rows)||EditorUrl(new Uri("https://easysong.ru"+path))||trail.Contains("@СТУДИЯ_ВОКАЛ"))return;
+            foreach(var row in rows){
+                if(Capability(row) is {Group:"link"} link)
+                    Schedule(Push(trail,link.Key),link.Destination,row.Label);
+            }
+            if(!full)return;
+            foreach(var jump in ExtraJumps(path)){
+                if(!rows.Any(r=>OnScreen(r,jump.Control)))continue;
+                Schedule(Push(trail,jump.Edge),jump.Destination,EdgeTitle(jump.Edge));
+            }
+            // A top-level button may be revealed by a nested menu. Save that
+            // real path, even if a given build doesn't show its usual shortcut.
+            if(path.TrimEnd('/')=="/webapp"){
+                foreach(var s in stops.Where(s=>!seenStops.Contains(s.Tag)&&rows.Any(e=>OnScreen(e,Steps[s.Tag].Match)&&((Steps[s.Tag].Match.Kind=="link")==(e.Kind=="Ссылка"))))){
+                    seenStops.Add(s.Tag);
+                    Schedule(Push(trail,s.Tag),s.Destination,s.Title);
+                }
+            }
+        }
+        static string Identity(Seen row)=>string.Join("\t",row.Kind,row.Id,row.Label,row.State);
+        async Task Examine(string path,string trail,List<Seen> rows,string caption,bool extra,string context="",HashSet<string> parent=null,int depth=0){
+            token.ThrowIfCancellationRequested();
+            string fingerprint=Signature(rows);
+            // Screen state, including selected tabs, matters even when the URL is unchanged.
+            if(!states.Add((path,context+"\n"+fingerprint))){if(!extra)expected--;return;}
+            title=caption;pos++;if(extra)expected++;
+            if(rows.Count==0){missed.Add(caption);Progress("Нет доступных элементов");return;}
+            opened++;
+            var counts=rows.GroupBy(Identity).ToDictionary(g=>g.Key,g=>g.Count());
+            bool modal=HasModal(rows);
+            var mapped=rows.Select(e=>{
+                bool shared=parent?.Contains(Identity(e))==true;
+                string state=e.State!=""?e.State:shared?"":context;
+                // Keep visible duplicates in reports, but do not assign a
+                // route which would land on an ambiguous or occluded control.
+                bool unique=counts[Identity(e)]==1&&!e.Label.EndsWith('…')&&e.Enabled;
+                if(modal&&e.State=="")unique=false;
+                return e with{State=state,Trail=unique?trail:null};
+            }).ToList();
+            Progress("Найдено элементов — "+rows.Count,mapped);
+            if(depth>=24||Parts(trail).Length>=30){missed.Add(caption+" · очень глубокая вложенность");return;}
+            DiscoverLinks(path,rows,trail);
+            if(HasModal(rows)||EditorUrl(new Uri("https://easysong.ru"+path))||trail.Contains("@СТУДИЯ_ВОКАЛ"))return;
+            var baseline=rows.Select(Identity).ToHashSet();
+            var controls=rows.Where(r=>parent?.Contains(Identity(r))!=true&&Capability(r) is {Open:false,Destination:""}&&
+                counts[Identity(r)]==1).ToArray();
+            foreach(var candidate in controls){
+                token.ThrowIfCancellationRequested();
+                var action=Capability(candidate);
+                if(Parts(trail).Contains(action.Key)||FindPanel(rows,action.Key)==null)continue;
+                var tab=action.Group.StartsWith("tab:");
+                string restore=action.Key;
+                if(tab){
+                    var selected=rows.Where(e=>Capability(e) is {Open:true} q&&q.Group==action.Group).ToArray();
+                    if(selected.Length!=1)continue;
+                    restore=Capability(selected[0]).Key;
+                }
+                string nextTrail=Push(trail,action.Key);
+                if(!ValidTrail(nextTrail))continue;
+                title=caption+" → "+candidate.Label;
+                Progress("Открываю вложенное меню");
+                if(!await ClickPanel(b,path,action.Key,action.Group,false,token)){
+                    Skip(caption+" → "+candidate.Label);continue;
+                }
+                var next=await StableControls(b,path,token);
+                if(fingerprint==Signature(next)){
+                    Skip(caption+" → "+candidate.Label+" · нет подтверждения");continue;
+                }
+                if(tab&&Capability(FindPanel(next,action.Key))?.Open!=true)
+                    throw new IOException("Не удалось проверить выбранную вкладку.");
+                string label=context==""?candidate.Label:context+" · "+candidate.Label;
+                if(label.Length>96)label=candidate.Label;
+                await Examine(path,nextTrail,next,candidate.Label,true,label,baseline,depth+1);
+                // Restore only a menu we opened, on the very same screen.
+                var check=await Inspect(()=>Scan(MustStay(b,path),token),token);
+                if(Signature(check)==fingerprint)continue;
+                if(!await ClickPanel(b,path,restore,action.Group,true,token))
+                    throw new IOException("Не удалось вернуться из меню «"+candidate.Label+"». Проверь вкладку.");
+                var back=await StableControls(b,path,token);
+                if(tab&&Capability(FindPanel(back,restore))?.Open!=true||
+                    !tab&&Capability(FindPanel(back,restore,true))?.Open==true)
+                    throw new IOException("Не удалось подтвердить возврат из меню «"+candidate.Label+"».");
+            }
+            if(full&&path=="/webapp/video"&&rows.Any(r=>OnScreen(r,HelpOpen))&&parent==null){
+                await VisitControl(b,path,HelpOpen,"",token);
+                var help=await StableControls(b,path,token);
+                if(!help.Any(r=>OnScreen(r,HelpClose)))throw new IOException("Не вижу подсказку по описанию.");
+                await Examine(path,Push(trail,"+help"),help,"Подсказка по описанию",true,"Подсказка по описанию",baseline,depth+1);
+                await VisitControl(b,path,HelpClose,"",token);
+            }
+        }
+        async Task ExploreTrack(string path,string trail){
+            if(!SafeTitle(song))return;
+            if(!await Inspect(()=>TrackItem(MustStay(b,path),song,"track",token)!=null,token)){
+                Skip("Не нашёл песню для редакторов");return;
+            }
+            if(studio){
+                const string open="@СТУДИЯ_ВОКАЛ";
+                if(await Available(b,path,Steps[open].Match,token,song)){
+                    await RunOne(open,song,b,token);
+                    await Examine(path,Push(trail,open),await StableControls(b,path,token),"Студия звука",true,"Студия звука");
+                    await RunOne("@ЗАКРЫТЬ_СТУДИЮ",song,b,token);
+                }else Skip("Студия звука");
+            }
+            var menu=Push(trail,"@ТРЕК");
+            var picker=Push(menu,"@ПОДЕЛИТЬСЯ");
+            foreach(string format in new[]{"@ПОДАРОК","@СТОРИС","@СТРАНИЦА_ПЕСНИ"}){
+                title=Steps[format].Label;Progress("Проверяю оформление");
+                await RunOne("@ТРЕК",song,b,token);
+                var actions=await StableControls(b,path,token);
+                await Examine(path,menu,actions,"Действия с треком",true,TrackCaption);
+                if(!await Available(b,path,Steps["@ПОДЕЛИТЬСЯ"].Match,token,song)){
+                    await RunOne("@ЗАКРЫТЬ_МЕНЮ",song,b,token);Skip("Меню оформления");break;
+                }
+                await RunOne("@ПОДЕЛИТЬСЯ",song,b,token);
+                var choices=await StableControls(b,path,token);
+                await Examine(path,picker,choices,"Как поделиться песней",true,"Как поделиться песней");
+                if(!choices.Any(x=>x.Enabled&&x.Id==Steps[format].Match.Id)){
+                    await VisitControl(b,path,new(["Отмена"],Id:"scCancel"),"",token);
+                    Skip(Steps[format].Label);continue;
+                }
+                await RunOne(format,song,b,token);
+                string editor=await Inspect(()=>MustStay(b,"").Url.PathAndQuery,token);
+                string openedEditor=Push(picker,format);
+                await Examine(editor,openedEditor,await StableControls(b,editor,token),Steps[format].Label,true,Steps[format].Label);
+                foreach(var (tab,step) in Steps.Where(e=>e.Value.Result=="tab"&&e.Value.Routes.Split(' ').Contains(Steps[format].Result))){
+                    if(!await Available(b,editor,step.Match,token))continue;
+                    await RunOne(tab,song,b,token);
+                    await Examine(editor,Push(openedEditor,tab),await StableControls(b,editor,token),step.Label,true,Steps[format].Label+" · "+step.Label);
+                }
+                await RunOne("@ПЕСНИ",song,b,token);
+                await StableControls(b,path,token);
+            }
+        }
+
+        Progress("Изучаю главное меню");
+        var initial=await StableControls(b,HomePath,token);
         if(!initial.Any(e=>e.Id is "toolsToggleBtn" or "createSongBtn"))throw new IOException("Открой главную страницу Сонграйтера после входа.");
-        opened++;
-        var menu=new List<Seen>(initial);
+        var expanded=initial;
+        var homeKeys=initial.Select(Identity).ToHashSet();
+        // Ask the live UI first. A known link absent from a user's account
+        // is a missing edge, not permission to navigate by a fabricated URL.
+        void Seed(List<Seen> rows,bool tools){
+            foreach(var stop in stops){
+                if(seenStops.Contains(stop.Tag)||UnderTools(stop.Tag)!=tools)continue;
+                var rule=Steps[stop.Tag].Match;
+                if(!rows.Any(e=>OnScreen(e,rule)&&((rule.Kind=="link")==(e.Kind=="Ссылка"))))continue;
+                seenStops.Add(stop.Tag);
+                Schedule(tools?"@ВСЕ_ФУНКЦИИ>"+stop.Tag:stop.Tag,stop.Destination,stop.Title);
+            }
+        }
+        Seed(initial,false);
+        await Examine(HomePath,"",initial,"Главная",false);
         if(initial.Any(e=>e.Id=="toolsToggleBtn"&&e.Enabled)){
-            await Go("@ВСЕ_ФУНКЦИИ");
-            menu=await ReadHere(home);
+            await RunOne("@ВСЕ_ФУНКЦИИ","",b,token);
+            expanded=await StableControls(b,HomePath,token);
+            Seed(expanded,true);
+            await Examine(HomePath,"@ВСЕ_ФУНКЦИИ",expanded,"Все функции",true,"Все функции",homeKeys);
         }
-        var visible=stops.Where(s=>menu.Any(e=>OnScreen(e,Steps[s.Tag].Match))).ToArray();
-        foreach(var stop in stops){
-            current=stop.Title;pos++;
+        foreach(var stop in stops.Where(s=>!seenStops.Contains(s.Tag)&&!pending.ContainsKey(s.Destination.TrimEnd('/'))))
+            Skip(stop.Title);
+        while(pending.Count>0){
             token.ThrowIfCancellationRequested();
-            if(!visible.Contains(stop)){
-                missed.Add(stop.Title);Report("Нет доступной кнопки");continue;
+            var (key,job)=pending.MinBy(e=>Parts(e.Value.Trail).Length);
+            pending.Remove(key);
+            if(!completed.Add(key)){expected--;continue;}
+            title=job.Title;
+            Progress("Открываю раздел");
+            await Inspect(()=>MustStay(b,HomePath),token);
+            try{
+                string path=await Follow(b,job.Trail,song,token);
+                await Inspect(()=>MustStay(b,job.Destination),token);
+                var rows=await StableControls(b,path,token);
+                string preset=path.Contains('?')?job.Title:"";
+                await Examine(path,job.Trail,rows,job.Title,false,preset);
+                if(job.Destination=="/webapp/songs")await ExploreTrack(path,job.Trail);
+                title=job.Title;Progress("Возвращаюсь на главную");
+                await Inspect(()=>MustStay(b,path),token);
+                await BackHome(b,path,token);
+            }catch(IOException e)when(!token.IsCancellationRequested&&e.Message.StartsWith("Не вижу «")){
+                // We can skip a vanished navigation option only when Chrome
+                // stayed at home. Never try to recover an unverified transition.
+                await Inspect(()=>MustStay(b,HomePath),token);
+                missed.Add(job.Title+" · "+e.Message);pos++;Progress("Вход изменился");
             }
-            Report("Открываю раздел");
-            await Inspect(()=>MustStay(b,home),token);
-            if(UnderTools(stop.Tag))await Go("@ВСЕ_ФУНКЦИИ");
-            if(!await Available(b,home,Steps[stop.Tag].Match,token)){
-                missed.Add(stop.Title);Report("Сейчас недоступно");continue;
-            }
-            await Go(stop.Tag);
-            string path=stop.Destination;
-            string context=path.Contains('?')?stop.Title:"";
-            var controls=await ReadHere(path,context);
-            if(controls.Count>0)opened++;else missed.Add(stop.Title);
-            if(stop.Tag=="@ПЕСНИ"){
-                if(controls.Any(x=>x.Id=="createFab"&&x.Enabled)&&await Available(b,path,CreateMenu,token)){
-                    if(!controls.Any(e=>e.Label=="Создать инструментал"&&e.Kind=="Пункт меню")){
-                        await VisitControl(b,path,CreateMenu,"",token);
-                        await ReadHere(path);
-                        await VisitControl(b,path,CreateMenu,"",token);
-                    }
-                }
-                if(SafeTitle(song)){
-                    foreach(var format in new[]{"@ПОДАРОК","@СТОРИС","@СТРАНИЦА_ПЕСНИ"}){
-                        Report("Проверяю формат · "+Steps[format].Label);
-                        if(!await Inspect(()=>TrackItem(MustStay(b,path),song,"track",token)!=null,token)){
-                            missed.Add("Не нашёл песню для редакторов");break;
-                        }
-                        await Go("@ТРЕК");await ReadHere(path);
-                        if(!await Available(b,path,Steps["@ПОДЕЛИТЬСЯ"].Match,token,song)){
-                            await Go("@ЗАКРЫТЬ_МЕНЮ");missed.Add("Меню оформления");break;
-                        }
-                        await Go("@ПОДЕЛИТЬСЯ");var choices=await ReadHere(path);
-                        if(!choices.Any(x=>x.Enabled&&x.Id==Steps[format].Match.Id)){
-                            await VisitControl(b,path,new(["Отмена"],Id:"scCancel"),"",token);
-                            missed.Add(Steps[format].Label);continue;
-                        }
-                        await Go(format);
-                        string editor=await Inspect(()=>MustStay(b,"").Url.PathAndQuery,token);
-                        await ReadHere(editor);
-                        foreach(string tab in new[]{"@ЦВЕТ","@ФОТО","@ТЕКСТ","@ЭФФЕКТЫ","@ФОРМА","@ШРИФТ","@ВИЗУАЛИЗАТОР"}){
-                            if(!await Available(b,editor,Steps[tab].Match,token))continue;
-                            await Go(tab);await ReadHere(editor);
-                        }
-                        await Go("@ПЕСНИ");await ReadHere(path);
-                    }
-                }
-            }else if(stop.Tag=="@ИЗОБРАЖЕНИЯ"&&await Available(b,path,PhotoGallery,token)){
-                await VisitControl(b,path,PhotoGallery,"/webapp/photo-styles",token);
-                path="/webapp/photo-styles";await ReadHere(path);
-            }else if(stop.Tag=="@МЕДИА"&&await Available(b,path,VideoHub,token)){
-                await VisitControl(b,path,VideoHub,"/webapp/video-hub",token);
-                path="/webapp/video-hub";await ReadHere(path);
-            }
-            Report("Возвращаюсь на главную");
-            await Inspect(()=>MustStay(b,path),token);
-            await Go("@ГЛАВНАЯ");
-            await Task.Delay(440,token).ConfigureAwait(false);
         }
-        return new WalkSummary(opened,total,missed);
+        Progress("Изучение завершено");
+        return new WalkSummary(opened,expected,missed);
     }
     static void CheckWalk(Action<bool,string> check){
         var stops=WalkStops();
-        check(stops.Count>30&&stops.Select(s=>s.Destination).Distinct().Count()==stops.Count&&stops.All(v=>{
-            var s=Steps[v.Tag];
-            return s.Click&&s.Routes.Split(' ').Contains("home")&&Allowed("https://easysong.ru"+v.Destination,out _)
-               &&(s.Result.StartsWith("goto:")||s.Result is "songs" or "artist" or "voice-clone");
-        }),"walk limited to reviewed navigation routes");
-        check(NestedVisit.All(k=>Steps[k].Click&&Steps[k].Result is "home" or "songs" or "track" or "formats" or "dismiss"
-            or "tools" or "tab" or "gift" or "story" or "simple")&&
-            !stops.Any(x=>x.Destination.Contains("song_id")||x.Destination.Contains("publish")||x.Destination.Contains("payment")),
-            "walk never invokes a paid, file, playback or generation action");
+        check(stops.Count>30&&stops.All(v=>StudyTag(v.Tag)&&Allowed("https://easysong.ru"+v.Destination,out _))&&
+            !stops.Any(x=>x.Destination.Contains("song_id")||x.Destination.Contains("payment")),
+            "walk seeds only known navigation without account parameters");
+        check(ExtraJumps("/webapp/songs").All(j=>j.Edge=="+instrument")&&
+            ExtraJumps("/webapp/video-hub").All(j=>ValidEdge(j.Edge))&&
+            !StudyRoute(new Uri("https://easysong.ru/webapp/create?mode=instrumental&pay=1"))&&
+            !StudyRoute(new Uri("https://easysong.ru/webapp/releases?id=5"))&&
+            !StudyRoute(new Uri("https://easysong.ru/webapp/help#pay")),"restricted hub and nested page routes");
     }
 }

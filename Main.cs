@@ -73,7 +73,7 @@ sealed partial class AppWindow:Window {
     void Note(string s)=>MessageBox.Show(this,s,"Суфлёр",MessageBoxButton.OK,MessageBoxImage.Information);
     bool Ask(string s)=>MessageBox.Show(this,s,"Суфлёр",MessageBoxButton.YesNo,MessageBoxImage.Question)==MessageBoxResult.Yes;
     AppWindow(Library data,bool test=false){
-        db=data;smoke=test;Title="Суфлёр   /   Сонграйтер     ·     4.1.0";Width=1220;Height=845;
+        db=data;smoke=test;Title="Суфлёр   /   Сонграйтер     ·     4.2.0";Width=1220;Height=845;
         MinWidth=850;MinHeight=570;Background=Ink;Foreground=Paper;FontFamily=StudioFont;UseLayoutRounding=true;
         WindowStartupLocation=WindowStartupLocation.CenterScreen;
         if(SystemParameters.WorkArea.Height<Height||SystemParameters.WorkArea.Width<Width)WindowState=WindowState.Maximized;
@@ -123,7 +123,7 @@ sealed partial class AppWindow:Window {
         if(project!=null)Save();
         project=null;editing=false;
         root=new DockPanel{Margin=new Thickness(30,22,30,19)};
-        var brand=Stack(T("СОНГРАЙТЕР   /   СУФЛЁР",18,Gold,true),T("СТУДИЯ     4.1.0",11,Muted,true));
+        var brand=Stack(T("СОНГРАЙТЕР   /   СУФЛЁР",18,Gold,true),T("СТУДИЯ     4.2.0",11,Muted,true));
         var top=new DockPanel{Margin=new Thickness(3,0,3,16)};
         Put(top,Row(B("＋ Новый проект",()=>Edit(null),true),B("Микрофон",()=>Settings(true)),B("Настройки",()=>Settings(false))),Dock.Right);
         Put(top,brand);Put(root,top);
@@ -665,7 +665,7 @@ sealed partial class AppWindow:Window {
         try{
 #if BROWSER_CHECK
             if(browser){
-                using var limit=new CancellationTokenSource(TimeSpan.FromSeconds(295));
+                using var limit=new CancellationTokenSource(TimeSpan.FromSeconds(425));
                 string result=ChromeDemo.TestBrowserAsync(limit.Token).GetAwaiter().GetResult();
                 File.AppendAllText("smoke.txt",result);
                 return 0;
@@ -686,4 +686,3 @@ sealed partial class AppWindow:Window {
         }
     }
 }
-

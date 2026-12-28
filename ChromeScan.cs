@@ -5,7 +5,10 @@ using E=System.Windows.Automation.AutomationElement;
 namespace Studio;
 
 static partial class ChromeDemo {
-    public sealed record Seen(string Path,string State,string Kind,string Label,string Id,bool Shown,bool Enabled);
+    public sealed record Seen(string Path,string State,string Kind,string Label,string Id,bool Shown,bool Enabled){
+        // null is a read-only observation, "" is the verified home screen.
+        public string Trail {get;init;}
+    }
 
     // The UI owns the lifetime of the catalogue. Keep no persisted browser
     // state, URL parameters, field values, text excerpts or element handles.
@@ -41,6 +44,7 @@ static partial class ChromeDemo {
         var request=new CacheRequest { TreeScope=TreeScope.Subtree,TreeFilter=new OrCondition(filters.ToArray()) };
         foreach(var p in new[]{E.ControlTypeProperty,E.AutomationIdProperty,E.NameProperty,E.ClassNameProperty,
             E.RuntimeIdProperty,E.IsEnabledProperty,E.IsOffscreenProperty,E.IsPasswordProperty,
+            ExpandCollapsePattern.ExpandCollapseStateProperty,SelectionItemPattern.IsSelectedProperty,
             E.BoundingRectangleProperty,E.IsInvokePatternAvailableProperty,E.IsTogglePatternAvailableProperty,
             E.IsExpandCollapsePatternAvailableProperty,E.IsSelectionItemPatternAvailableProperty})request.Add(p);
         return request;
@@ -66,10 +70,10 @@ static partial class ChromeDemo {
         if(!ReadCurrent(page))return new();
         var root=page.Document.GetUpdatedCache(ScanRequest());
         int[] docId=page.Document.GetRuntimeId();
-        var found=new List<(E Element,string Kind,string Section)>();
+        var found=new List<(E Element,string Kind,string Section,string Group)>();
         string selected="";
         int inspected=0;
-        void Visit(E parent,string section,int depth,bool editor,bool frame){
+        void Visit(E parent,string section,int depth,bool editor,bool frame,string tabs=""){ 
             if(depth>48||found.Count>=ScanLimit||inspected>=20000)return;
             var children=parent.CachedChildren;
             if(children==null)return;
@@ -106,17 +110,18 @@ static partial class ChromeDemo {
                         if(editor&&(e.Cached.ClassName??"").Split(' ').Contains("selected")&&
                             name is "Дизайн" or "Открытие" or "Текст" or "Цвет" or "Фото" or "Шрифт" or "Эффекты" or "Форма" or "Визуализатор")
                             selected=name;
-                        found.Add((e,kind,state));
+                        found.Add((e,kind,state,tabs));
                     }
                 }
-                Visit(e,state,depth+1,editor,false);
+                Visit(e,state,depth+1,editor,false,type==ControlType.Tab?
+                    "list"+string.Join(".",e.GetCachedPropertyValue(E.RuntimeIdProperty) as int[]??[]):tabs);
             }
         }
         Visit(root,"",0,false,false);
         if(!ReadCurrent(page))return new();
         List<Seen> result=new(found.Count);
         int anonymous=0;
-        foreach(var (el,kind,section) in found){
+        foreach(var (el,kind,section,group) in found){
             token.ThrowIfCancellationRequested();
             string id=el.Cached.AutomationId??"";
             string raw=el.Cached.Name??"";
@@ -128,6 +133,7 @@ static partial class ChromeDemo {
             var entry=new Seen(page.Url.AbsolutePath,state,kind,label,id,ScanVisible(el),el.Cached.IsEnabled);
             if(el.GetCachedPropertyValue(E.RuntimeIdProperty) is int[] runtime&&runtime.Length>0)
                 ScanKeys.Add(entry,new ScanKey(page.H,page.Pid,docId,runtime,el.Cached.ControlType,raw,id));
+            CacheNavigation(entry,el,group);
             result.Add(entry);
         }
         return result;

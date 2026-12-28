@@ -9,7 +9,7 @@ namespace Studio;
 // Explicitly invoked by the map UI only. The projects, backups and JSON export
 // have no reference to this file. ProtectedData ships in Microsoft.WindowsDesktop.App.
 internal sealed class LearnedMap(string folder) {
-    const int MaxRows=10000,MaxBytes=20*1024*1024;
+    const int MaxRows=25000,MaxBytes=20*1024*1024;
     readonly string file=Path.Combine(folder,"chrome-map.dat");
     static readonly byte[] Purpose="Songwriter.Sufler.ChromeMap.1"u8.ToArray();
     static readonly Regex Route=new(@"\A/webapp(?:/[a-z][a-z0-9_-]{0,45}){0,4}/?\z",RegexOptions.CultureInvariant);
@@ -23,6 +23,7 @@ internal sealed class LearnedMap(string folder) {
         @"(?:user|account|client|session)[_-]?id|[a-z0-9_+=/-]{28,}|\d{4,}",
         RegexOptions.IgnoreCase|RegexOptions.CultureInvariant);
     static bool Private(string s)=>Sensitive.IsMatch(s)||s.Count(char.IsDigit)>=6;
+    internal static bool SafeCaption(string text)=>text is {Length:>0 and <=90}&&!Private(text)&&text.IndexOfAny(['>','<','|','@',':','\u2028','\u2029'])<0;
     static bool Keep(Seen e){
         if(e==null||e.Path is not {Length:>0 and <=128}||!Route.IsMatch(e.Path)||
            e.State is not {Length:<=96}||e.Label is not {Length:>0 and <=160}||
@@ -42,7 +43,10 @@ internal sealed class LearnedMap(string folder) {
         foreach(var e in items){
             if(!Keep(e))continue;
             string id=e.Id is {Length:>0 and <=64}&&Identifier.IsMatch(e.Id)&&!Private(e.Id)?e.Id:"";
-            rows[(e.Path.TrimEnd('/'),e.State,e.Kind,e.Label,id)]=new Seen(e.Path,e.State,e.Kind,e.Label,id,false,e.Enabled);
+            var key=(e.Path.TrimEnd('/'),e.State,e.Kind,e.Label,id);
+            string trail=ChromeDemo.ValidTrail(e.Trail)?e.Trail:null;
+            if(trail==null&&rows.TryGetValue(key,out var old))trail=old.Trail;
+            rows[key]=new Seen(e.Path,e.State,e.Kind,e.Label,id,false,e.Enabled){Trail=trail};
             if(rows.Count>=MaxRows)break;
         }
         return rows.Values.ToList();

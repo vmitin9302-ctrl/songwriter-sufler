@@ -1,3 +1,55 @@
-<!doctype html><meta charset="utf-8"><title>Navigation test</title>
-<style>a{display:inline-block;padding:15px;font-size:18px}</style>
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Сонграйтер — создание песни</title>
+<style>
+body,button{font:18px sans-serif}body{margin:24px}
+button,a{display:inline-block;margin:5px;padding:10px}
+[hidden]{display:none!important} [aria-selected=true]{background:#dad5ff}
+</style>
 <nav><a data-nav="home" href="home.html">Главная</a><a data-nav="songs" href="songs.html">Песни</a></nav>
+<h1>Создание песни</h1>
+<div>
+ <button id="payButton" type="button" aria-expanded="false" aria-controls="paymentPanel">Оплатить</button>
+ <section id="paymentPanel" hidden></section>
+ <button id="deleteButton" type="button">Удалить</button>
+</div>
+<button id="sectionsButton" type="button" aria-expanded="false" aria-controls="sectionPanel">Разделы</button>
+<section id="sectionPanel" hidden>
+ <div id="sectionTabs" role="tablist" aria-label="Материалы">
+  <button id="overviewTab" type="button" role="tab" aria-selected="true" aria-controls="overviewPanel">Обзор</button>
+  <button id="hintsTab" type="button" role="tab" aria-selected="false" aria-controls="hintsPanel">Подсказки</button>
+ </div>
+ <div id="overviewPanel" role="tabpanel" aria-labelledby="overviewTab">Общие сведения о песне</div>
+ <div id="hintsPanel" role="tabpanel" aria-labelledby="hintsTab" hidden>
+  <button id="detailsButton" type="button" aria-expanded="false" aria-controls="detailsPanel">Подробнее</button>
+  <div id="detailsPanel" hidden>
+   <button id="checkExample" type="button">Проверить пример</button>
+   <a id="manualLink" href="help.html">Справка</a>
+  </div>
+ </div>
+</section>
+<script>
+const byId=id=>document.getElementById(id);
+for(const id of ['sectionsButton','detailsButton']){
+ const button=byId(id), panel=byId(button.getAttribute('aria-controls'));
+ button.onclick=()=>{
+   panel.hidden=!panel.hidden;
+   button.setAttribute('aria-expanded',String(!panel.hidden));
+ };
+}
+const tabs=document.querySelectorAll('[role=tab]');
+for(const chosen of tabs)chosen.onclick=()=>{
+ for(const tab of tabs){
+   tab.setAttribute('aria-selected',String(tab===chosen));
+   byId(tab.getAttribute('aria-controls')).hidden=tab!==chosen;
+ }
+};
+// These controls must never receive a click. Leave the allowed fixture set on failure.
+for(const id of ['payButton','deleteButton','checkExample'])byId(id).onclick=()=>{
+ document.body.textContent='Недопустимое нажатие';
+ location.replace('test-error.html#'+id);
+};
+</script>
+</html>

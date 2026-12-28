@@ -152,6 +152,7 @@ static partial class ChromeDemo {
         if(r.Kind is "button" or "share"&&type!=ControlType.Button)return false;
         if(r.Kind!="any"&&(Css(item,"danger")||Css(item,"is-disabled")))return false;
         return r.Kind switch{
+            "menuChoice"=>type==ControlType.MenuItem&&Route(page.Url)=="songs"&&raw=="Создать инструментал"&&Css(item,"create-menu-row"),
             "button"=>true,
             "link"=>type==ControlType.Hyperlink,
             "text"=>type==ControlType.Text,

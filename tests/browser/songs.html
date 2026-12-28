@@ -26,6 +26,7 @@ document.getElementById('createFab').onclick=event=>{
  menu.hidden=!menu.hidden;
  event.currentTarget.setAttribute('aria-expanded',String(!menu.hidden));
 };
+document.querySelector('[data-create="instrumental"]').onclick=()=>location.href='create.html?mode=instrumental';
 </script>
 <button class="top-tile" id="tileArtist" onclick="location.href='artist.html'">Моя артист-страница<small>Публичная страница ваших треков</small></button>
 <div id="songsList" class="songs-list">

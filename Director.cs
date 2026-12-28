@@ -175,9 +175,9 @@ sealed partial class AppWindow {
             T("Выбери тот же монитор, который записывает FocuSee. Оставь суфлёр на другом. В Chrome должна быть видна главная страница твоего аккаунта.",14,Muted),
             displays,Row(B("Открыть сайт",()=>{try{OpenSite();}catch(Exception ex){alert.Text=ex.Message;}}),
                 B("Карта приложения",()=>{d.Close();Dispatcher.InvokeAsync(ShowSiteMap);}))),12));
-        if(marked.Any(x=>x.c.Action=="@ТРЕК"||x.c.Action=="@УЛУЧШИТЬ_ЗВУЧАНИЕ"||x.c.Action is "@ИНСТРУМЕНТАЛ" or "@СТУДИЯ_МУЗЫКА" or "@СТУДИЯ_ВОКАЛ")){
+        if(marked.Any(x=>TextTools.RouteTag(x.c.Action)||x.c.Action=="@ТРЕК"||x.c.Action=="@УЛУЧШИТЬ_ЗВУЧАНИЕ"||x.c.Action is "@ИНСТРУМЕНТАЛ" or "@СТУДИЯ_МУЗЫКА" or "@СТУДИЯ_ВОКАЛ")){
             var tracks=Stack(T("2    Треки для показа",17,Gold,true),
-                T("Введи точное название своей песни. Если оставить пустым, суфлёр остановится перед выбором трека.",14,Muted),title);
+                T("Для маршрутов через меню песни впиши точное название трека. Для других разделов оставь поле пустым.",14,Muted),title);
             if(marked.Any(x=>x.c.Action is "@ИНСТРУМЕНТАЛ" or "@СТУДИЯ_МУЗЫКА")){
                 tracks.Children.Add(T("Инструментал для студии, если есть",14,Muted));tracks.Children.Add(instrument);
             }
@@ -210,7 +210,7 @@ sealed partial class AppWindow {
         var cue=cues[current];
         var sessionPlan=plan;
         Stop();
-        using var cts=new CancellationTokenSource(TimeSpan.FromSeconds(48));
+        using var cts=new CancellationTokenSource(TimeSpan.FromSeconds(TextTools.RouteTag(cue.Action)?135:48));
         move=cts;PaintPlan();
         go.Content="Остановить";
         status.Text=stageStatus.Text="MiniSkydive   ·   "+Description(cue.Action);
@@ -264,4 +264,3 @@ sealed partial class AppWindow {
         check(MiniSkydive.Installed&&File.Exists(Path.Combine(AppContext.BaseDirectory,"SiteMap.tsv")),"installed pointer and website directory");
     }
 }
-
