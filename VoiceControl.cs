@@ -7,6 +7,15 @@ namespace Studio;
 
 sealed partial class AppWindow {
     CancellationTokenSource readingChrome;
+    Action refreshConsole;
+    void RefreshSpokenScreen(){
+        if(plan is not {Spoken:true}||voice==null||probe||editing||move!=null||!PresenterControl.Ready)return;
+        if(project==null){refreshConsole?.Invoke();return;}
+        // Keep the capture and position. Never apply a queued button from
+        // the previous vocabulary after manual input changed the screen.
+        var lease=PauseForChrome(true);
+        ResumeReading(lease);
+    }
     ChromeDemo.Seen[] knownPanels;
     async Task<ChromeDemo.ButtonScreen> PrepareButtons(ShowPlan live){
         using var cts=new CancellationTokenSource(TimeSpan.FromSeconds(10));
@@ -154,7 +163,7 @@ sealed partial class AppWindow {
         }
         async void Listen(){
             if(!d.IsLoaded||plan!=live||move!=null)return;
-            Stop();int ticket=session;
+            Stop();int ticket=session;long inputStamp=PresenterControl.Revision;
             retry.IsEnabled=false;signal.Text="Проверяю кнопки…";signal.Foreground=Green;
             try{
                 var screen=await PrepareButtons(live);
@@ -163,19 +172,32 @@ sealed partial class AppWindow {
                 names.Text=press.Length==0?"На этом экране доступно только наведение.":string.Join("   ·   ",press);
                 point.Text=string.Join("   ·   ",screen.Examples(false));
                 if(point.Text=="")point.Text="Нет доступных названий для наведения.";
-                var v=new Voice(DeviceIndex(),db.Room){ProtectPlayback=db.Protect};voice=v;
+                var v=new Voice(DeviceIndex(),db.Room){EndpointId=db.DeviceId,ProtectPlayback=db.Protect};voice=v;
                 device.Text="Микрофон   ·   "+(string.IsNullOrWhiteSpace(db.Device)?"По умолчанию в Windows":db.Device);
                 device.ToolTip=device.Text;
                 v.CommandFeedback+=message=>Dispatcher.InvokeAsync(()=>{
                     if(ticket==session&&v==voice&&ready&&!blocked&&plan==live)result.Text=message;
                 });
                 v.Playback+=active=>Dispatcher.InvokeAsync(()=>{
-                    if(v!=voice)return;
-                    blocked=active;signal.Text=active?"Звучит аудио   ·   жду тишины":"Слушаю";level.Value=0;
+                    if(v!=voice||!active)return;
+                    ready=false;blocked=true;signal.Text="Звучит аудио   ·   жду тишины";level.Value=0;
                 });
-                v.Level+=x=>Dispatcher.InvokeAsync(()=>{if(v==voice)level.Value=x;});
+                v.Level+=x=>Dispatcher.InvokeAsync(()=>{if(v==voice&&ready&&!blocked)level.Value=x;});
+                v.LiveReady+=generation=>Dispatcher.InvokeAsync(()=>{
+                    if(ticket!=session||v!=voice||plan!=live||!v.LiveEpoch(generation))return;
+                    if(inputStamp!=PresenterControl.Revision||!PresenterControl.Ready){
+                        if(PresenterControl.Ready)Listen();
+                        return;
+                    }
+                    ready=true;blocked=false;level.Value=0;signal.Text="Слушаю";retry.IsEnabled=true;
+                    if(!result.Text.StartsWith("Готово")&&!result.Text.StartsWith("Указатель"))result.Text=live.Bare?"Скажи название кнопки и сделай паузу.":"Скажи «Открой Песни» и сделай паузу. Одно название без «Открой» сейчас отключено.";
+                });
                 v.Button+=(name,click,_)=>Dispatcher.InvokeAsync(()=>{
                     if(ticket!=session||v!=voice||plan!=live)return;
+                    if(inputStamp!=PresenterControl.Revision||!PresenterControl.Ready){
+                        if(PresenterControl.Ready)Listen();
+                        return;
+                    }
                     if(!ready||blocked||!v.CanDeliverButton){
                         // Playback may have invalidated this utterance after it was queued.
                         // The old decoder has finished, so restart without replaying it.
@@ -185,15 +207,13 @@ sealed partial class AppWindow {
                 });
                 v.Failed+=s=>Dispatcher.InvokeAsync(()=>{if(ticket==session&&v==voice)Pause(s);});
                 await v.Start(null,screen.Names,live.Bare);
-                if(ticket!=session||v!=voice||plan!=live)return;
-                ready=true;level.Value=0;if(!blocked)signal.Text="Слушаю";retry.IsEnabled=true;
-                if(!result.Text.StartsWith("Готово")&&!result.Text.StartsWith("Указатель"))result.Text=live.Bare?"Скажи название кнопки и сделай паузу.":"Скажи «Открой Песни» и сделай паузу. Одно название без «Открой» сейчас отключено.";
             }catch(Exception e){if(ticket==session&&plan==live)Pause(StopReason(e));}
         }
+        refreshConsole=Listen;
         closeButtons=()=>{if(d.IsVisible)d.Close();};
         d.Loaded+=(_,_)=>Listen();
         d.PreviewKeyDown+=(_,e)=>{if(e.Key==System.Windows.Input.Key.Escape){e.Handled=true;Panic();}};
         d.Closing+=(_,_)=>{closeButtons=null;Disarm();Stop();};
-        try{d.ShowDialog();}finally{closeButtons=null;Disarm();Stop();}
+        try{d.ShowDialog();}finally{refreshConsole=null;closeButtons=null;Disarm();Stop();}
     }
 }

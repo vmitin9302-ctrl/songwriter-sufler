@@ -8,6 +8,8 @@ Sufler.ico
 *.wav
 *.mp4
 *.json
+!packages.lock.json
+!global.json
 *.exe
 *.zip
 smoke*.txt

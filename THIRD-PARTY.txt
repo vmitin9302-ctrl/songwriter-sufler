@@ -45,3 +45,13 @@ PyAV 16.0.1 and the accompanying dynamically linked FFmpeg libraries:
 https://github.com/PyAV-Org/PyAV/tree/v16.0.1
 https://github.com/PyAV-Org/pyav-ffmpeg
 https://ffmpeg.org/download.html
+
+The locked Windows PyAV 16.0.1 wheel ships shared FFmpeg libraries. The
+libavcodec binary identifies its license as GNU LGPL version 3 or later.
+See Neural/LGPL-3.txt and Neural/GPL-3.txt. The libraries are dynamically
+loaded from Neural/packages/av.libs. Their interfaces are not locked to
+the supplied files. Replacement with compatible modified versions and
+reverse engineering to debug those modifications are permitted.
+FFmpeg source and build recipes are available from the sources above.
+PyAV's BSD license covers the Python binding. Bundled libraries retain
+their own license terms. See Neural/requirements-win.lock for wheel hashes.

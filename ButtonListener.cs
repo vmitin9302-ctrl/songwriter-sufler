@@ -52,6 +52,15 @@ internal sealed class ButtonListener : IDisposable {
                 foreach(var control in Controls)lines.Add(verb+" "+control);
                 foreach(var name in names)lines.Add(verb+" "+name);
             }
+            // Give a repeated verb or an audible filler its own path.
+            // Do not weaken the guards on missing words, gaps or confidence.
+            foreach(var verb in new[]{"открой","нажми","наведи"}){
+                for(int i=0;i<45;i++){
+                    lines.Add(verb+" э");
+                    lines.Add(verb+" эм");
+                    lines.Add(verb+" "+verb);
+                }
+            }
             // Model common menu links and negations explicitly so a quiet
             // "не" is less likely to be absorbed into the next word.
             foreach(var name in names){
@@ -97,6 +106,8 @@ internal sealed class ButtonListener : IDisposable {
             var parts=text.Split(' ');
             if(parts.Length>=3&&parts[0]==parts[1]&&parts[0] is "открой" or "нажми" or "наведи")
                 text=text[(parts[0].Length+1)..];
+            if(parts.Length>=3&&parts[0] is "открой" or "нажми" or "наведи"&&parts[1] is "э" or "эм")
+                text=parts[0]+" "+string.Join(" ",parts[2..]);
             string destination=intents.Match(text);
             foreach(string verb in Hover.Concat(Click)){
                 if(!text.StartsWith(verb+" ",StringComparison.Ordinal))continue;
@@ -132,6 +143,7 @@ internal sealed class ButtonListener : IDisposable {
     int length,leading,quiet,inhibit;
     // Per-command acoustic evidence in 10 ms bins. No microphone audio is saved.
     readonly List<double> energy=new(700);
+    readonly List<double> crossings=new(700);
     readonly double[] room=new double[20];
     int roomCount,roomIndex;
     double threshold=62,peak;
@@ -150,6 +162,7 @@ internal sealed class ButtonListener : IDisposable {
         // Use the quiet interval, not a sustained vowel, to learn the room.
         // A loud intermittent fan can vary too much for the old min/max gate.
         double value=Math.Clamp(Math.Max(floor*1.75,Math.Min(top*1.28,middle*2.6)),45,2400);
+        if(attack.Count>0)return;
         if(length==0||blocked)threshold=value;
         else if(peak<Math.Max(540,1.65*middle)||peak<Math.Max(1000,threshold*1.6)&&top<1.9*middle)
             threshold=Math.Max(threshold,value);
@@ -161,10 +174,13 @@ internal sealed class ButtonListener : IDisposable {
             double total=0;
             foreach(double a in bin)total+=a*a;
             energy.Add(Math.Sqrt(total/bin.Length));
+            int changes=0;
+            for(int j=1;j<bin.Length;j++)if((bin[j]<0)!=(bin[j-1]<0))changes++;
+            crossings.Add((double)changes/bin.Length);
         }
     }
     bool blocked;
-    internal bool IsDeciding=>length!=0&&!blocked;
+    internal bool IsDeciding=>attack.Count!=0||length!=0&&!blocked;
     public string Phrase {get;private set;}="";
     public ButtonListener(RussianModel model,string[] names,bool bare=false){
         this.model=model;
@@ -203,6 +219,26 @@ internal sealed class ButtonListener : IDisposable {
         }
         return true;
     }
+    // Confirm a separated, short broadband noise burst. A voiced syllable
+    // or an unknown token must still veto the whole utterance.
+    double VerifiedEnd(JsonElement result,Command cmd,double end){
+        if(cmd.Bare||cmd.Name==null||!result.TryGetProperty("result",out var words)||words.GetArrayLength()==0)return end;
+        var last=words[words.GetArrayLength()-1];
+        double finish=last.GetProperty("end").GetDouble();
+        if(end-finish is <=.105 or >.46||words.EnumerateArray().Any(w=>w.GetProperty("conf").GetDouble()<.94))return end;
+        int a=(int)Math.Ceiling((finish+.09)*100), b=energy.Count-1;
+        double floor=Math.Max(75,threshold);
+        while(b>a&&energy[b]<=floor)b--;
+        if(a+3>=b||energy[a]>floor||energy[a+1]>floor)return end;
+        while(a<b&&energy[a]<=floor)a++;
+        if(b-a is <8 or >25)return end;
+        // Only the first and last bins may straddle a burst edge.
+        for(int i=a;i<=b;i++){
+            if(energy[i]>.12*peak||energy[i]<=floor)return end;
+            if(i>a&&i<b&&(crossings[i] is <.36 or >.64))return end;
+        }
+        return finish;
+    }
     // One worker owns both Feed and Dispose. Input is filtered mono PCM in
     // 40 ms packets, the same buffers that continue to the script decoder.
     public void Feed(byte[] pcm,Action<string,bool> recognized){
@@ -230,7 +266,59 @@ internal sealed class ButtonListener : IDisposable {
         Process(pcm,rms,recognized);
     }
     bool calibrated;
+    // Estimate a single strong room reflection from differentiated speech.
+    // Reject ambiguous lags, repetitive tones and weak correlations.
+    const int First=Rate/40,Last=Rate/10;
+    readonly List<byte[]> attack=new();
+    readonly short[] delay=new short[Last+1];
+    int lag,index;double echo;
+    void EstimateEcho(){
+        lag=index=0;echo=0;
+        var data=attack.SelectMany(b=>MemoryMarshal.Cast<byte,short>(b.AsSpan()).ToArray()).ToArray();
+        if(data.Length<=Last+1)return;
+        var f=new float[data.Length-1];double total=0;
+        for(int i=0;i<f.Length;i++){f[i]=data[i+1]-data[i];total+=f[i]*f[i];}
+        double a=total,b=total,best=.40,runner=0;
+        for(int k=1;k<=Last;k++){
+            a-=f[^k]*f[^k];b-=f[k-1]*f[k-1];
+            if(k<First||Math.Min(a,b)<1e6)continue;
+            var dot=0d;
+            for(int j=0;j<f.Length-k;j++)dot+=f[j]*f[j+k];
+            double similarity=dot/Math.Sqrt(a*b);
+            if(similarity>best){runner=best;best=similarity;lag=k;echo=dot/a;}
+            else runner=Math.Max(runner,similarity);
+        }
+        if(runner>.87*best||echo is <.36 or >.8)lag=0;
+        Array.Clear(delay);
+    }
     void Process(byte[] pcm,double rms,Action<string,bool> recognized){
+        if(attack.Count>0||(length==0&&rms>threshold)){
+            attack.Add(pcm);
+            if(attack.Count<10)return;
+            EstimateEcho();
+            foreach(var part in attack)Correct(part,recognized);
+            attack.Clear();
+            return;
+        }
+        Correct(pcm,recognized);
+    }
+    void Correct(byte[] pcm,Action<string,bool> recognized){
+        if(lag>0){
+            pcm=pcm.ToArray();
+            var samples=MemoryMarshal.Cast<byte,short>(pcm.AsSpan());
+            for(int i=0;i<samples.Length;i++){
+                short raw=samples[i];
+                samples[i]=(short)Math.Clamp(raw-echo*delay[index],short.MinValue,short.MaxValue);
+                delay[index]=raw;
+                index=(index+1)%lag;
+            }
+        }
+        var data=MemoryMarshal.Cast<byte,short>(pcm.AsSpan());
+        double sum=0;
+        foreach(double n in data)sum+=n*n;
+        ProcessClean(pcm,Math.Sqrt(sum/data.Length),recognized);
+    }
+    void ProcessClean(byte[] pcm,double rms,Action<string,bool> recognized){
         var samples=MemoryMarshal.Cast<byte,short>(pcm.AsSpan());
         bool voice=rms>threshold;
         if(length==0){
@@ -240,7 +328,7 @@ internal sealed class ButtonListener : IDisposable {
                 return;
             }
             blocked=inhibit>0;
-            energy.Clear();peak=0;notified=false;
+            energy.Clear();crossings.Clear();peak=0;notified=false;
             leading=previous?.Length/2??0;
             if(!blocked){
                 if(decoder==null)Open();
@@ -268,13 +356,16 @@ internal sealed class ButtonListener : IDisposable {
             var result=doc.RootElement;
             text=result.GetProperty("text").GetString()??"";
             var cmd=commands.Match(text);
-            if(Reliable(result,cmd,(double)leading/Rate,(double)(leading+length-quiet)/Rate,energy,threshold))confirmed=cmd;
+            double end=VerifiedEnd(result,cmd,(double)(leading+length-quiet)/Rate);
+            if(Reliable(result,cmd,(double)leading/Rate,end,energy,threshold))confirmed=cmd;
             else if(length-quiet>=Rate/6){
                 string heard=text.Replace("[unk]","…").Trim();
                 if(heard.Length>90)heard=heard[..90]+"…";
                 string why=string.IsNullOrEmpty(heard)?"Речь не разобрана. Проверь выбранный микрофон.":
                     Cancel(text)&&!text.Contains("[unk]")?"Команда отменена.":
-                    cmd.Name!=null?"Не уверен в команде. Скажи её отдельно.":
+                    cmd.Name!=null&&result.TryGetProperty("result",out var ts)&&ts.GetArrayLength()>0&&end-ts[ts.GetArrayLength()-1].GetProperty("end").GetDouble()>.105?
+                        "После команды слышен звук. Убери эхо и дождись тишины.":
+                    cmd.Name!=null?"Не уверен в словах или паузе внутри команды. Скажи её отдельно.":
                     "Нет точной команды. Скажи «Открой» или «Наведи на» и название из списка.";
                 Feedback?.Invoke(heard==""?why:"Слышу «"+heard+"». "+why);
             }
@@ -284,7 +375,7 @@ internal sealed class ButtonListener : IDisposable {
         decoder?.Dispose();
         decoder=null;
         inhibit=Cancel(text)?Rate/2:0;
-        length=quiet=leading=0;peak=0;
+        length=quiet=leading=0;peak=0;lag=0;
         previous=pcm;
         if(confirmed.Name==null)return;
         Phrase=text;
@@ -304,6 +395,8 @@ internal sealed class ButtonListener : IDisposable {
         foreach(var phrase in new[]{"","песни","перейди не на песни","перейди на песни стоп","не перейди на песни","я нажми песни","не открой песни","открой не песни","стоп нажми песни",
             "нажми песни стоп","нажми песни и","нажми все","открой песни [unk]","открой песни открой песни"})
             check(commands.Match(phrase)==default,"reject incomplete or unsafe command: "+phrase);
+        check(commands.Match("открой эм песни").Click&&commands.Match("наведи э на песни")==new Command("песни",false,false)&&
+              commands.Match("открой эм не песни")==default&&commands.Match("открой э песни стоп")==default,"bounded hesitation keeps cancellation");
         var bare=new Commands(["главную","песни","песни эй ай","все","все функции","все функции раздела","медиа","медиа раздел","стоп","нет","кнопку песни"],true);
         check(bare.Match("на главную")==new Command("главную",true,true)&&bare.Match("песни").Bare&&bare.Match("все функции").Bare&&bare.Match("все")==default
             &&bare.Match("нажми все")==default&&bare.Match("медиа").Bare

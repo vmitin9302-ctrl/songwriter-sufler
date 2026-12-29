@@ -272,12 +272,39 @@ static partial class ChromeDemo {
         var result=rows.Count==0?FlatTrack(page,track,kind,token):rows.SingleOrDefault().item;
         return result!=null&&result.Current.IsEnabled&&ContextOf(page,result,"",out _)&&!Css(result,"is-disabled")?result:null;
     }
-    static bool MatchesTrack(Page page,string track,CancellationToken token){
+    // The web app reuses the dialog and its title for different songs, but
+    // rebuilds its action rows. A row identity and an uninterrupted input
+    // generation link the dialog to the exact button used to open it.
+    sealed record MenuOwner(Target Opener,string Track,long Revision,bool Formats,int[] Marker);
+    static volatile MenuOwner activeTrack;
+    internal static void ForgetMenu()=>activeTrack=null;
+    static int[] MenuMarker(Page page,bool formats,CancellationToken token){
+        if(formats){
+            if(!Has(page,"Как поделиться песней?")||Has(page,TrackCaption))return null;
+            var choice=Search(page.Document,By(E.AutomationIdProperty,"scPage"),token).Where(Visible).Take(2).ToArray();
+            return choice.Length==1?choice[0].GetRuntimeId():null;
+        }
+        if(!Has(page,TrackCaption))return null;
+        var actions=new OrCondition(By(E.ClassNameProperty,"act-row"),By(E.NameProperty,"Переименовать"),
+            ByNames(Steps["@СКАЧАТЬ_НАВЕСТИ"].Match.Names));
+        return Search(page.Document,actions,token)
+            .FirstOrDefault(e=>e.Current.ControlType==ControlType.Button&&InTrackMenu(e))?.GetRuntimeId();
+    }
+    static bool SameSelection(long revision,string selected,string requested,int[] marker,int[] current)=>
+        revision==PresenterControl.Revision&&selected==requested&&marker is {Length:>0}&&current!=null&&marker.SequenceEqual(current);
+    static bool MatchesTrack(Page page,string track,CancellationToken token,bool formats=false){
         var saved=activeTrack;
-        if(saved==null||saved.Page.H!=page.H||saved.Page.Pid!=page.Pid||saved.Page.Url!=page.Url
-            ||!Same(saved.Page.Document,page.Document)||!Has(page,TrackCaption))return false;
+        if(saved==null||saved.Formats!=formats||saved.Revision!=PresenterControl.Revision||
+           !SamePage(page,saved.Opener.Page)||saved.Track!=track)return false;
         var again=TrackItem(page,track,"track",token);
-        return again!=null&&Same(again,saved.Item);
+        return again!=null&&Same(again,saved.Opener.Item)&&
+            SameSelection(saved.Revision,saved.Track,track,saved.Marker,MenuMarker(page,formats,token))&&activeTrack==saved;
+    }
+    static MenuOwner CaptureOwner(Page page,Target clicked,string track,long revision,bool formats,CancellationToken token){
+        var opener=formats?activeTrack?.Opener:clicked;
+        var marker=MenuMarker(page,formats,token);
+        if(marker is not {Length:>0}||opener==null||!SamePage(page,opener.Page)||revision!=PresenterControl.Revision)return null;
+        return new MenuOwner(opener,track,revision,formats,marker);
     }
     static E OneTarget(Page page,Rule r,string track,CancellationToken token){
         if(r.Kind is "title" or "track" or "sound"){

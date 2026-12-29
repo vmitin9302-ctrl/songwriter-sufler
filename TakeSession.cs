@@ -63,7 +63,7 @@ sealed partial class AppWindow {
         }
     }
     void CatchText(Voice source,string raw,bool final){
-        if(!final||source!=voice||!ready||blocked||project==null||screenFrom>=0||string.IsNullOrWhiteSpace(raw))return;
+        if(!final||source!=voice||blocked||project==null||screenFrom>=0||string.IsNullOrWhiteSpace(raw))return;
         // Ignore retakes and never arm a new action from buffered syllables.
         if(TakeTools.Retake(raw)||TakeTools.Veto(raw))return;
         int safe=commandBoundary;
@@ -93,21 +93,15 @@ sealed partial class AppWindow {
         if(final&&TakeTools.Retake(raw)&&!TakeTools.Retake(cues[line].Text)){
             RepeatCue();return;
         }
-        if(final&&ArmedTag!=""&&confirmed>=commandBoundary&&TakeTools.Veto(raw)&&!TakeTools.Literal(cues[at].Text,raw)){
+        if(final&&ArmedTag!=""&&confirmed>=commandBoundary&&TakeTools.CancelScript(tokens,confirmed,raw)){
             vetoUntil=Environment.TickCount64+2000;
             aligner.Reset();confirmed=commandBoundary;RestoreConfirmed();
             feedback.Text="Переход отменён. Подожди две секунды и начни реплику с начала.";return;
         }else if(final&&ArmedTag!=""&&confirmed==commandBoundary&&Environment.TickCount64<vetoUntil){
             aligner.Reset();RestoreConfirmed();feedback.Text="Отмена. Подожди две секунды перед следующей командой.";return;
         }
-        // Only a live, complete command for the exact current target can
-        // replace a scripted line. No neural or buffered audio permission.
-        if(final&&ArmedTag!=""&&confirmed==commandBoundary&&Environment.TickCount64>=vetoUntil&&
-           IntentRu.Matches(raw,ArmedTag)){
-            previousCue=line;lastEnd=DateTime.UtcNow;
-            aligner.Reset();confirmed=pending=stable=tokens.Length;
-            RunStep(true);return;
-        }
+        // Tagged narration requires the line itself. Conversational intents
+        // belong to ButtonListener in the explicitly selected free mode.
         Hear(raw,final);
         if(!final||source!=voice||at<first||at>=limit)return;
         ReleaseScreenHint();
@@ -217,6 +211,8 @@ sealed partial class AppWindow {
         check(confirmed==5&&blocked&&line==1&&move==null,"playback drops partially spoken command");
         PlaybackChange(voice,false);
         check(!blocked&&stageStatus.Text=="Слушаю","fullscreen shows when to resume");
+        ProcessSpeech(voice,"откроем раздел песни",true,null);
+        check(confirmed==commandBoundary&&move==null,"a question is not a replacement for a tagged line");
         var prior=voice;
         var dummy=new DummyLease();handoff=dummy;
         Jump(2,keepCarry:true);

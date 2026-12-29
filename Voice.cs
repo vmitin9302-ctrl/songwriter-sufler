@@ -28,6 +28,9 @@ sealed partial class Voice : IDisposable {
     public bool ProtectPlayback {get;set;}=true;
     public string[] Hints {get;set;}
     public event Action<bool> Playback;
+    public event Action<int> LiveReady;
+    public bool LiveEpoch(int generation)=>!Inactive&&Volatile.Read(ref epoch)==generation&&Volatile.Read(ref muted)==0;
+    internal const int NeuralPcmLimit=Rate*2*20;
     public event Action<string,bool> CatchUp;
     public event Action<byte[]> Utterance;
     readonly bool improve;
@@ -41,24 +44,50 @@ sealed partial class Voice : IDisposable {
     public event Action<double> Level;
     public event Action<string> Failed;
 
-    static void AddDevice(List<string> list,string name){
-        // WinMM truncates names. Keep the old first match for saved preferences.
-        string label=name;
-        for(int n=2;list.Contains(label);n++)label=$"{name} ({n})";
-        list.Add(label);
+    // Numeric WinMM indexes change when a microphone is disconnected.
+    // Query the endpoint without opening it. Never persist a raw device path.
+    [DllImport("winmm.dll",ExactSpelling=true)]
+    static extern uint waveInMessage(nint device,uint message,nint value,nuint size);
+    static string Endpoint(int index){
+        if(!OperatingSystem.IsWindows())return "";
+        const uint getId=0x0800+17,getSize=0x0800+18; // DRV_QUERYFUNCTIONINSTANCEID(SIZE)
+        nint buffer=Marshal.AllocHGlobal(4096);
+        try{
+            if(waveInMessage(index,getSize,buffer,0)!=0)return "";
+            int size=Marshal.ReadInt32(buffer);
+            if(size is <4 or >4096||size%2!=0||waveInMessage(index,getId,buffer,(nuint)size)!=0)return "";
+            var id=Marshal.PtrToStringUni(buffer,size/2).TrimEnd('\0');
+            if(string.IsNullOrWhiteSpace(id))return "";
+            return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(id)));
+        }finally{Marshal.FreeHGlobal(buffer);}
     }
-    public static string[] Devices(){
-        var a=new List<string>{"По умолчанию"};
+    internal sealed record Input(string Label,string Name,string Id);
+    static void AddDevice(List<Input> list,string name,string id){
+        string label=name;
+        for(int n=2;list.Any(d=>d.Label==label);n++)label=$"{name} ({n})";
+        list.Add(new(label,name,id));
+    }
+    internal static Input[] Devices(){
+        var list=new List<Input>{new("По умолчанию","","")};
         int count;
-        try{count=WaveInEvent.DeviceCount;}catch{return a.ToArray();}
+        try{count=WaveInEvent.DeviceCount;}catch{return list.ToArray();}
         for(int i=0;i<count;i++){
-            // Preserve numeric IDs if one device vanishes during enumeration.
             string name;
             try{name=WaveInEvent.GetCapabilities(i).ProductName;}catch{name=null;}
-            AddDevice(a,string.IsNullOrWhiteSpace(name)?$"Вход {i+1}":name);
+            AddDevice(list,string.IsNullOrWhiteSpace(name)?$"Вход {i+1}":name,Endpoint(i));
         }
-        return a.ToArray();
+        return list.ToArray();
     }
+    internal static int ResolveDevice(Input[] list,string label,string id){
+        if(!string.IsNullOrWhiteSpace(id)){
+            int k=Array.FindIndex(list,d=>d.Id==id);
+            return k>0&&Array.FindLastIndex(list,d=>d.Id==id)==k?k:-1;
+        }
+        if(string.IsNullOrWhiteSpace(label)||label==list[0].Label)return 0;
+        int i=Array.FindIndex(list,d=>d.Label==label);
+        return i>0&&list.Count(d=>d.Name==list[i].Name)==1?i:-1;
+    }
+    public string EndpointId {get;init;}="";
     public Voice(int index,bool room){this.index=index;improve=room;}
     void Fail(string reason){
         // A disconnect may also wake the stalled reader or cause a decoder error.
@@ -111,6 +140,8 @@ sealed partial class Voice : IDisposable {
         try{
             await Task.Run(Prepare);
             if(Inactive)return;
+            if(index>=0&&EndpointId!=""&&Endpoint(index)!=EndpointId)
+                throw new IOException("Список входов изменился. Выбери микрофон заново.");
             source=(carry as Carry)?.Take();
             if(source!=null&&!source.Attach(this)){
                 source.Close();source=null;
@@ -120,6 +151,8 @@ sealed partial class Voice : IDisposable {
                 source.Start();
             }
             if(Inactive)return;
+            if(index>=0&&EndpointId!=""&&Endpoint(index)!=EndpointId)
+                throw new IOException("Вход изменился во время подключения. Выбери микрофон заново.");
             if(Volatile.Read(ref muted)!=0)Playback?.Invoke(true);
         }catch(Exception e){
             source?.Close();
@@ -155,7 +188,7 @@ sealed partial class Voice : IDisposable {
     // No queued transition audio is fed to buttons, retakes or Whisper.
     void Replay(Decoder rec,byte[][] history,Func<bool> stop){
         if(history.Length==0)return;
-        int quiet=0;
+        int quiet=0,voiced=0;
         const int pause=Rate*2*360/1000;
         bool spoke=false;
         // A stationary noise floor must not extend replay into the first
@@ -168,10 +201,12 @@ sealed partial class Voice : IDisposable {
         IEnumerable<byte[]> Bridge(){
             foreach(var pcm in history){
                 if(stop())yield break;
-                if(Energy(pcm)>threshold){quiet=0;spoke=true;}else quiet+=pcm.Length;
+                if(Energy(pcm)>threshold){quiet=0;spoke=true;voiced+=pcm.Length;}else quiet+=pcm.Length;
                 yield return pcm;
             }
-            if(!spoke||quiet>=pause)yield break;
+            // A short transient in the old buffer is not a spoken phrase.
+            // Feed the transient only to the buffered decoder.
+            if(!spoke||voiced<Rate*2*80/1000||quiet>=pause)yield break;
             // Bound the extra wait in a noisy room. At timeout only the text
             // can advance. The old and the new commands never share a decoder.
             for(int n=0;n<3000/PacketMs&&quiet<pause&&!stop();n++){
@@ -191,7 +226,12 @@ sealed partial class Voice : IDisposable {
     void Work(Decoder rec,ButtonListener buttons,string[] tokens,string[] names,bool bare){
         try{
             bool accepted=false;
-            int generation=0;
+            int generation=0,announced=-1;
+            void Ready(){
+                if(announced==generation||!LiveEpoch(generation))return;
+                announced=generation;
+                LiveReady?.Invoke(generation);
+            }
             bool Stale()=>Inactive||accepted||Volatile.Read(ref epoch)!=generation;
             bool StopNow()=>Stale()||Volatile.Read(ref muted)!=0;
             void ActionHeard(string name,bool click){
@@ -218,10 +258,14 @@ sealed partial class Voice : IDisposable {
                 if(buttons==null&&names!=null)buttons=new ButtonListener(ModelInstance.Value,names,bare);
                 if(buttons!=null&&CommandFeedback!=null)
                     buttons.Feedback=message=>{if(!StopNow())CommandFeedback?.Invoke(message);};
+                // Signal only after replay completed and both fresh decoders
+                // exist. If playback is active wait for the first unmuted PCM.
+                Ready();
                 Decode(rec,Packets(StallMs),improve,Stale,
-                    x=>{if(!StopNow())Level?.Invoke(x);},
+                    x=>{if(!StopNow()){Ready();Level?.Invoke(x);}},
                     (s,f)=>{if(!StopNow())Heard?.Invoke(s,f);},buttons,ActionHeard,
-                    Utterance==null?null:pcm=>{if(!StopNow())Utterance?.Invoke(pcm);});
+                    Utterance==null?null:pcm=>{if(!StopNow())Utterance?.Invoke(pcm);},
+                    ()=>{if(!StopNow())CommandFeedback?.Invoke("Реплика длиннее 20 секунд. Продолжаю основное распознавание.");});
             }
         }catch(Exception e){Fail(e.Message);}
         finally{rec?.Dispose();buttons?.Dispose();}
@@ -266,7 +310,7 @@ sealed partial class Voice : IDisposable {
     // Keep only one completed segment in RAM. Do not splice together chunks
     // of long speech or hand Whisper a phrase missing its beginning.
     sealed class Segment {
-        const int MaxBytes=Rate*2*30;
+        public bool Overflow=>overflow;
         readonly Queue<byte[]> data=new();
         int size;
         bool active,overflow;
@@ -276,7 +320,7 @@ sealed partial class Voice : IDisposable {
                 active=Energy(pcm)>75;
                 while(!active&&data.Count>=6)size-=data.Dequeue().Length;
             }
-            if(size+pcm.Length>MaxBytes){data.Clear();overflow=true;return;}
+            if(size+pcm.Length>NeuralPcmLimit){data.Clear();overflow=true;return;}
             data.Enqueue(pcm);size+=pcm.Length;
         }
         public byte[] Finish(){
@@ -289,7 +333,7 @@ sealed partial class Voice : IDisposable {
     }
     // The device and the Windows playback test use the same audio path.
     public static void Decode(Decoder rec,IEnumerable<byte[]> packets,bool improve,Func<bool> stoppedNow,
-        Action<double> level,Action<string,bool> heard,ButtonListener buttons=null,Action<string,bool> button=null,Action<byte[]> utterance=null){
+        Action<double> level,Action<string,bool> heard,ButtonListener buttons=null,Action<string,bool> button=null,Action<byte[]> utterance=null,Action overflow=null){
         var filter=new InputFilter();
         string last="",lastJson=null,heldFinal=null;
         Segment segment=utterance==null?null:new();
@@ -312,7 +356,7 @@ sealed partial class Voice : IDisposable {
                 Finish(heldFinal,heldPcm);heldFinal=null;heldPcm=null;
                 if(stoppedNow())break;
             }
-            segment?.Push(bytes);
+            if(segment!=null&&!segment.Overflow){segment.Push(bytes);if(segment.Overflow)overflow?.Invoke();}
             bool final=rec.AcceptWaveform(bytes,bytes.Length);
             var result=final?rec.Result():rec.PartialResult();
             if(!final&&result==lastJson)continue;
@@ -339,9 +383,17 @@ sealed partial class Voice : IDisposable {
             test.Fail("late disconnect");
             check(failures==1,"one failure per capture session");
         }
-        var names=new List<string>();
-        AddDevice(names,"USB");AddDevice(names,"USB");
-        check(names.SequenceEqual(new[]{"USB","USB (2)"}),"distinct duplicate inputs");
+        var names=new List<Input>{new("По умолчанию","","")};
+        AddDevice(names,"USB","a");AddDevice(names,"USB","b");
+        check(names[2].Label=="USB (2)"&&ResolveDevice([..names],"USB","")==-1&&
+            ResolveDevice([names[0],names[2],names[1]],"USB","a")==2&&ResolveDevice([..names],"USB","gone")==-1,
+            "duplicate names use endpoint identity, require confirmation if unknown");
+        var segment=new Segment();
+        var sample=Enumerable.Repeat((byte)8,PacketBytes).ToArray();
+        for(int i=0;i<NeuralPcmLimit/PacketBytes;i++)segment.Push(sample);
+        check(!segment.Overflow&&segment.Finish()?.Length==640000,"local neural limit includes exactly twenty seconds");
+        for(int i=0;i<=NeuralPcmLimit/PacketBytes;i++)segment.Push(sample);
+        check(segment.Overflow&&segment.Finish()==null&&!segment.Overflow,"oversize segment is skipped and reset");
         var filter=new InputFilter();
         var pcm=new byte[PacketBytes];
         check(filter.Process(pcm,true)==0,"silent level");

@@ -1,4 +1,5 @@
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Media;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -54,9 +55,32 @@ sealed partial class AppWindow:Window {
         ct.SetValue(FrameworkElement.HorizontalAlignmentProperty,new TemplateBindingExtension(Control.HorizontalContentAlignmentProperty));
         bd.AppendChild(ct);
         b.Template=new ControlTemplate(typeof(Button)){VisualTree=bd};
+        if(!string.IsNullOrWhiteSpace(title))
+            AutomationProperties.SetName(b,title is "•••" or "‹" or "›" or "↻" or "⛶"?hint??title:title);
         ButtonMotion(b,primary);
         b.Click+=(_,_)=>act();
         return b;
+    }
+    static TControl Named<TControl>(TControl control,string caption) where TControl:FrameworkElement{
+        AutomationProperties.SetName(control,caption);
+        return control;
+    }
+    // Materialize cards only when a row enters the viewport. Recycling must also
+    // release button handlers that point at the previous project.
+    sealed class ProjectList(Func<Project,FrameworkElement> card):ListBox {
+        protected override void PrepareContainerForItemOverride(DependencyObject element,object item){
+            base.PrepareContainerForItemOverride(element,item);
+            if(element is ListBoxItem row&&item is Project p){
+                row.Background=Brushes.Transparent;row.BorderThickness=new Thickness(0);
+                row.HorizontalContentAlignment=HorizontalAlignment.Stretch;
+                row.Padding=new Thickness(0);row.Content=card(p);row.Focusable=false;
+                AutomationProperties.SetName(row,p.Title);
+            }
+        }
+        protected override void ClearContainerForItemOverride(DependencyObject element,object item){
+            if(element is ListBoxItem row)row.ClearValue(ContentControl.ContentProperty);
+            base.ClearContainerForItemOverride(element,item);
+        }
     }
     static TextBox Input(string text,bool multi=false){
         return new TextBox{Text=text,AcceptsReturn=multi,TextWrapping=multi?TextWrapping.Wrap:TextWrapping.NoWrap,VerticalScrollBarVisibility=multi?ScrollBarVisibility.Auto:ScrollBarVisibility.Disabled,Background=Ink,Foreground=Paper,CaretBrush=Gold,BorderBrush=Soft,SelectionBrush=Paint("#a97340"),Padding=new Thickness(14,11,14,11),FontSize=multi?18:16,Margin=new Thickness(4),MaxLength=multi?150000:160};
@@ -73,14 +97,22 @@ sealed partial class AppWindow:Window {
     void Note(string s)=>MessageBox.Show(this,s,"Суфлёр",MessageBoxButton.OK,MessageBoxImage.Information);
     bool Ask(string s)=>MessageBox.Show(this,s,"Суфлёр",MessageBoxButton.YesNo,MessageBoxImage.Question)==MessageBoxResult.Yes;
     AppWindow(Library data,bool test=false){
-        db=data;smoke=test;PresenterControl.QuietMs=data.PresenterQuietMs;Title="Суфлёр   /   Сонграйтер     ·     5.3.0";Width=1220;Height=845;
+        db=data;smoke=test;PresenterControl.QuietMs=data.PresenterQuietMs;Title="Суфлёр   /   Сонграйтер     ·     5.4.0";Width=1220;Height=845;
         MinWidth=850;MinHeight=570;Background=Ink;Foreground=Paper;FontFamily=StudioFont;UseLayoutRounding=true;
         WindowStartupLocation=WindowStartupLocation.CenterScreen;
         WindowFit.Attach(this);
         try{MatchRu.Configure(db.Pronunciation);}catch(ArgumentException){MatchRu.Configure("");Loaded+=(_,_)=>Note("Проверь словарь произношения в настройках.");}
         if(!smoke)quickText=Library.LoadQuick();
         draftDelay.Tick+=(_,_)=>Draft();
-        saveDelay.Tick+=(_,_)=>{saveDelay.Stop();Save();};
+        saveDelay.Tick+=async (_,_)=>{
+            saveDelay.Stop();
+            var active=project;
+            if(smoke||active==null)return;
+            try{await db.SaveProgress(active);}
+            catch(Exception e)when(e is IOException or UnauthorizedAccessException){
+                if(active==project&&feedback!=null)feedback.Text="Не удалось сохранить позицию. Проверь свободное место на диске.";
+            }
+        };
         Closing+=(_,e)=>{EndReader();Disarm();Stop();if((!Draft()||!Save())&&!Ask("Закрыть без сохранения последних изменений?"))e.Cancel=true;};
         PreviewKeyDown+=KeyDownApp;
         Home();
@@ -123,7 +155,7 @@ sealed partial class AppWindow:Window {
         if(project!=null)Save();
         project=null;editing=false;
         root=new DockPanel{Margin=new Thickness(30,22,30,19)};
-        var brand=Stack(T("СОНГРАЙТЕР   /   СУФЛЁР",18,Gold,true),T("СТУДИЯ     5.3.0",11,Muted,true));
+        var brand=Stack(T("СОНГРАЙТЕР   /   СУФЛЁР",18,Gold,true),T("СТУДИЯ     5.4.0",11,Muted,true));
         var top=new DockPanel{Margin=new Thickness(3,0,3,16)};
         Put(top,Row(B("＋ Новый проект",()=>Edit(null),true),B("Микрофон",()=>Settings(true)),B("Настройки",()=>Settings(false))),Dock.Right);
         Put(top,brand);Put(root,top);
@@ -132,7 +164,7 @@ sealed partial class AppWindow:Window {
         center.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(1,GridUnitType.Star)});
         var left=new DockPanel();
         Put(left,T("Быстрый старт",26,Paper,true));
-        var box=Input(quickText,true);box.FontSize=19;
+        var box=Named(Input(quickText,true),"Сценарий для быстрого старта");box.FontSize=19;
         box.ToolTip="Вставь текст помощника или открой файл со сценарием";
         var draft=smoke?null:Library.LoadDraft();
         if(draft!=null&&(!string.IsNullOrWhiteSpace(draft.Script)||!string.IsNullOrWhiteSpace(draft.Title)))
@@ -142,16 +174,14 @@ sealed partial class AppWindow:Window {
         Put(left,Stack(Row(B("Вставить",()=>box.Paste()),B("Файл",()=>LoadText(box)),B("Пример",()=>{if(box.Text==""||Ask("Заменить введённый текст примером?"))box.Text=Example;})),
             Row(B("Создать и читать",()=>{if(string.IsNullOrWhiteSpace(box.Text)){Edit(null);return;}Create(null,TextTools.Title(box.Text),box.Text,true);},true),B("Инструкция для GPT",ShowPrompt))),Dock.Bottom);
         Put(left,box);
-        var right=new DockPanel();var content=new StackPanel();
+        var right=new DockPanel();
         var head=new DockPanel();Put(head,T(db.Projects.Count.ToString("00"),18,Gold,true),Dock.Right);
         Put(head,T("Мои проекты",26,Paper,true));Put(right,head);Put(right,LivePanel());
-        query=Input("");query.ToolTip="Поиск по названию";
+        query=Named(Input(""),"Поиск проектов по названию");query.ToolTip="Поиск по названию";
         if(db.Projects.Count>=4){Put(right,T("Поиск по названию",13,Muted));Put(right,query);}
-        Put(right,Row(B("Скачать архив",Backup),B("Импорт JSON",Restore)),Dock.Bottom);
-        Put(right,new ScrollViewer{Content=content,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled});
-        void Refresh(){
-            content.Children.Clear();
-            foreach(var p in db.Projects.Where(x=>x.Title.Contains(query.Text,StringComparison.CurrentCultureIgnoreCase)).OrderByDescending(x=>x.Changed)){
+        Put(right,Row(B("Скачать архив",Backup,false,"Сохранённые проекты, позиции и снятые разделы. Карта, настройки и несохранённый текст не входят."),
+            B("Импорт JSON",Restore,false,"Добавить копии из JSON или ZIP")),Dock.Bottom);
+        FrameworkElement ProjectCard(Project p){
                 var lineRow=new DockPanel{Margin=new Thickness(0,5,0,6)};
                 Put(lineRow,Row(B("•••",()=>Manage(p),false,"Действия с проектом")),Dock.Right);
                 var open=B("",()=>{if(Parse(p.Script).Count==0)Edit(p);else Read(p);});
@@ -160,20 +190,55 @@ sealed partial class AppWindow:Window {
                 string progress=string.IsNullOrWhiteSpace(p.Script)?"Черновик":$"Реплика {p.At+1}   ·   Слово {p.Word+1}";
                 var label=Stack(name,T(progress+"     /     "+p.Changed.ToString("dd.MM.yy"),13,Muted));
                 if(p.Done.Count>0)label.Children.Add(T("Снято разделов   "+p.Done.Count,12,Green,true));
-                open.Content=label;open.ToolTip=p.Title;
-                Put(lineRow,open);content.Children.Add(lineRow);
-            }
-            if(content.Children.Count==0)content.Children.Add(Stack(T(query.Text.Length>0?"Нет совпадений":"Первый сценарий",21,Gold,true),T(query.Text.Length>0?"Попробуй другую часть названия.":"Открой пример, нажми «По голосу» и прочитай приветствие. Суфлёр будет следовать за твоей речью.",16,Muted),B("Открыть пример",()=>Edit(null,Example,"Проверяем звук"))));
+                open.Content=label;open.ToolTip=p.Title;AutomationProperties.SetName(open,p.Title+"  "+progress);
+                Put(lineRow,open);return lineRow;
         }
-        query.TextChanged+=(_,_)=>Refresh();Refresh();
-        center.Children.Add(Card(left));var rightCard=Card(right);Grid.SetColumn(rightCard,1);center.Children.Add(rightCard);
+        var cards=Named(new ProjectList(ProjectCard){Background=Brushes.Transparent,BorderThickness=new Thickness(0)},"Сохранённые проекты");
+        VirtualizingPanel.SetIsVirtualizing(cards,true);
+        VirtualizingPanel.SetVirtualizationMode(cards,VirtualizationMode.Recycling);
+        VirtualizingPanel.SetScrollUnit(cards,ScrollUnit.Pixel);
+        ScrollViewer.SetCanContentScroll(cards,true);
+        ScrollViewer.SetHorizontalScrollBarVisibility(cards,ScrollBarVisibility.Disabled);
+        var emptyTitle=T("",21,Gold,true);var hint=T("",16,Muted);
+        var empty=Stack(emptyTitle,hint,B("Открыть пример",()=>Edit(null,Example,"Проверяем звук")));
+        var host=new Grid();host.Children.Add(cards);host.Children.Add(empty);Put(right,host);
+        var ordered=db.Projects.OrderByDescending(x=>x.Changed).ToArray();
+        var field=query;
+        var filter=new DispatcherTimer(DispatcherPriority.Background){Interval=TimeSpan.FromMilliseconds(130)};
+        void Refresh(){
+            filter.Stop();
+            var matches=ordered.Where(p=>p.Title.Contains(field.Text,StringComparison.CurrentCultureIgnoreCase)).ToArray();
+            cards.ItemsSource=matches;
+            cards.Visibility=matches.Length==0?Visibility.Collapsed:Visibility.Visible;
+            empty.Visibility=matches.Length==0?Visibility.Visible:Visibility.Collapsed;
+            emptyTitle.Text=field.Text.Length>0?"Нет совпадений":"Первый сценарий";
+            hint.Text=field.Text.Length>0?"Попробуй другую часть названия.":"Открой пример, нажми «По голосу» и прочитай приветствие.";
+        }
+        filter.Tick+=(_,_)=>Refresh();
+        field.TextChanged+=(_,_)=>{filter.Stop();filter.Start();};
+        field.Unloaded+=(_,_)=>filter.Stop();Refresh();
+        var leftCard=Card(left);var rightCard=Card(right);
+        center.Children.Add(leftCard);center.Children.Add(rightCard);Grid.SetColumn(rightCard,1);
+        center.RowDefinitions.Add(new RowDefinition());center.RowDefinitions.Add(new RowDefinition{Height=new GridLength(0)});
+        // Stack the two panels on small work areas. Scroll the page as a whole,
+        // retaining a bounded viewport for the virtualized project list.
+        var viewportHome=new ScrollViewer{Content=center,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled,
+            VerticalScrollBarVisibility=ScrollBarVisibility.Auto};
+        void ArrangeHome(){
+            bool stack=viewportHome.ActualWidth<890;
+            center.ColumnDefinitions[1].Width=stack?new GridLength(0):new GridLength(1,GridUnitType.Star);
+            center.RowDefinitions[1].Height=stack?new GridLength(1.24,GridUnitType.Star):new GridLength(0);
+            Grid.SetColumn(rightCard,stack?0:1);Grid.SetRow(rightCard,stack?1:0);
+            center.Height=Math.Max(stack?1130:595,viewportHome.ActualHeight-1);
+        }
+        viewportHome.SizeChanged+=(_,_)=>ArrangeHome();ArrangeHome();
         Put(root,T(string.IsNullOrEmpty(Library.Notice)?"Микрофон работает локально    ·    Запись видео запускай в FocuSee":Library.Notice,13,Muted),Dock.Bottom);
-        Put(root,center);Content=root;
+        Put(root,viewportHome);Content=root;
     }
     void ShowPrompt(){
         var d=Dialog("Инструкция для GPT",700,540);
         var body=new DockPanel{Margin=new Thickness(24)};
-        var box=Input(Prompt+"\n\n"+Example,true);box.IsReadOnly=true;
+        var box=Named(Input(Prompt+"\n\n"+Example,true),"Инструкция и пример для помощника");box.IsReadOnly=true;
         Put(body,T("Добавь эти правила в инструкции помощника",20,Gold,true));
         Put(body,Row(B("Скопировать",()=>{box.SelectAll();box.Copy();d.Close();},true),B("Закрыть",d.Close)),Dock.Bottom);
         Put(body,box);d.Content=body;d.ShowDialog();
@@ -200,14 +265,9 @@ sealed partial class AppWindow:Window {
         }
     }
     void ExportFile(string path,string body){
-        string temp=Path.Combine(Path.GetDirectoryName(path),Guid.NewGuid()+".tmp");
-        try{
-            File.WriteAllText(temp,body,Encoding.UTF8);
-            File.Move(temp,path,true);
-        }catch(Exception e)when(e is IOException or UnauthorizedAccessException){
+        try{AtomicExport.WriteText(path,body);}
+        catch(Exception e)when(e is IOException or UnauthorizedAccessException or EncoderFallbackException){
             Note("Не удалось сохранить файл.\n"+e.Message);
-        }finally{
-            try{File.Delete(temp);}catch(Exception e)when(e is IOException or UnauthorizedAccessException){}
         }
     }
     // Keep the old project objects (including the reader position and markers)
@@ -229,22 +289,50 @@ sealed partial class AppWindow:Window {
             Row(B("Сохранить текст",()=>{
                 var file=new SaveFileDialog{Filter="Текст|*.txt",FileName="Сценарий.txt"};
                 if(file.ShowDialog(d)==true)ExportFile(file.FileName,p.Script);
-            }),B("Удалить",()=>{if(!Ask("Удалить из библиотеки «"+p.Title+"»?"))return;if(!CommitProjects(db,()=>db.Projects.Remove(p),Save))return;d.Close();Home();})),B("Готово",d.Close)));
+            }),B("Удалить",()=>{if(!Ask("Удалить из библиотеки «"+p.Title+"»?\nВ резервной копии .bak может остаться предыдущая версия. При восстановлении она может появиться снова. Архивы и исходная библиотека останутся на месте."))return;if(!CommitProjects(db,()=>db.Projects.Remove(p),Save))return;d.Close();Home();})),B("Готово",d.Close)));
         d.ShowDialog();
     }
-    void Backup(){
-        var file=new SaveFileDialog{Filter="Проекты|*.json",FileName="Суфлёр "+DateTime.Now.ToString("yyyy-MM-dd")+".json"};
-        if(file.ShowDialog(this)==true)ExportFile(file.FileName,JsonSerializer.Serialize(new{Projects=db.Projects},Library.Json));
+    async Task<TValue> StoreWork<TValue>(Func<TValue> work){
+        var previous=Cursor;
+        IsEnabled=false;Cursor=Cursors.Wait;
+        try{return await Task.Run(work);}
+        finally{Cursor=previous;IsEnabled=true;}
     }
-    void Restore(){
-        var file=new OpenFileDialog{Filter="Проекты|*.json"};
+    async void Backup(){
+        if(db.Projects.Count==0){Note("Нет сохранённых проектов. Открой черновик и сохрани его в «Мои проекты».");return;}
+        if(!Ask("Сохранить все проекты, позиции чтения и отметки съёмки? Проектов — "+db.Projects.Count+
+            ".\nАрхив содержит открытый текст. В него не входят настройки, карта Chrome и несохранённые черновики."))return;
+        try{
+            var projects=db.Projects.ToList();
+            var parts=await StoreWork(()=>ProjectArchive.Prepare(projects));
+            bool multi=parts.Count>1;
+            string ext=multi?".zip":".json";
+            var file=new SaveFileDialog{Filter=multi?"Архив с частями JSON|*.zip":"Проекты|*.json",DefaultExt=ext,
+                FileName="Суфлёр "+DateTime.Now.ToString("yyyy-MM-dd")+ext};
+            if(file.ShowDialog(this)!=true)return;
+            if(!string.Equals(Path.GetExtension(file.FileName),ext,StringComparison.OrdinalIgnoreCase)){
+                Note("Для этого архива выбери расширение "+ext);return;
+            }
+            await StoreWork(()=>{ProjectArchive.Save(file.FileName,parts,projects);return true;});
+            Note($"Архив проверен. Проектов — {projects.Count}."+(multi
+                ?ProjectArchive.Separate(parts,projects.Count)?" Для переноса распакуй ZIP и загрузи все JSON по очереди.":
+                    " Для переноса выбери весь ZIP в «Импорт JSON» или распакуй его и добавь части по очереди.":""));
+        }catch(Exception e){Note("Не удалось сохранить архив.\n"+e.Message);}
+    }
+    async void Restore(){
+        var file=new OpenFileDialog{Filter="Проекты Суфлёра|*.json;*.zip|Архив JSON|*.json|Архив ZIP|*.zip"};
         if(file.ShowDialog(this)!=true)return;
         try{
-            if(new FileInfo(file.FileName).Length>50_000_000)throw new InvalidDataException("Выбери файл размером до 50 МБ.");
-            var ps=Library.Import(File.ReadAllText(file.FileName));
+            var ps=await StoreWork(()=>ProjectArchive.Load(file.FileName));
             if(!Ask("Добавить копии проектов? Количество — "+ps.Count))return;
             if(!CommitProjects(db,()=>{
-                foreach(var p in ps){p.Title=Unique(p.Title,null);db.Projects.Insert(0,p);}
+                var titles=db.Projects.Select(p=>p.Title).ToHashSet(StringComparer.CurrentCultureIgnoreCase);
+                foreach(var p in ps){
+                    var original=p.Title;
+                    for(int n=2;!titles.Add(p.Title);n++)
+                        p.Title=original[..Math.Min(original.Length,145)]+" · "+n;
+                }
+                db.Projects.InsertRange(0,ps);
             },Save))return;
             Home();
         }catch(Exception e){Note("Не удалось открыть архив.\n"+e.Message);}
@@ -259,12 +347,17 @@ sealed partial class AppWindow:Window {
         EndReader();Disarm();Stop();if(full)ToggleFocus();Background=Twilight;
         editing=true;
         var layout=new DockPanel{Margin=new Thickness(38,28,38,28)};
-        nameField=Input(p?.Title??title);
-        scriptField=Input(p?.Script??script,true);
+        nameField=Named(Input(p?.Title??title),"Название проекта");
+        scriptField=Named(Input(p?.Script??script,true),"Сценарий");
         var info=T("",15,Muted);
         void Refresh(){
-            int n=Parse(scriptField.Text).Count;
-            info.Text=n==0?"Укажи название, чтобы оставить черновик.":"Реплик и действий — "+n+"     /     "+scriptField.Text.Length+" знаков";
+            var diagnostics=new TextTools.Diagnostics();
+            var lines=Parse(scriptField.Text,diagnostics);
+            info.Foreground=diagnostics.Invalid>0?Gold:Muted;
+            info.Text=diagnostics.Invalid>0?diagnostics.Issue:
+                lines.Count==0?"Укажи название, чтобы оставить черновик.":
+                $"Реплик — {lines.Count}    /    Команд — {lines.Count(c=>c.Action!="")}    /    {scriptField.Text.Length} знаков"+
+                (diagnostics.Fences>0?"    ·    Включён весь текст между блоками и за их пределами.":"");
         }
         scriptField.TextChanged+=(_,_)=>{Refresh();QueueDraft();};nameField.TextChanged+=(_,_)=>QueueDraft();Refresh();
         void Leave(){if(!Draft())return;editing=false;Home();}
@@ -279,7 +372,14 @@ sealed partial class AppWindow:Window {
         if(string.IsNullOrWhiteSpace(title))title=TextTools.Title(s);
         if(string.IsNullOrWhiteSpace(title)){Note("Укажи название или вставь готовый сценарий.");return;}
         if(s.Length>150000){Note("Раздели сценарий на части до 150 000 знаков.");return;}
-        if(read&&Parse(s).Count==0){Note("Нужна хотя бы одна реплика. Для черновика нажми «Сохранить в проекты».");return;}
+        var diagnostics=new TextTools.Diagnostics();
+        var parsed=Parse(s,diagnostics);
+        if(read&&parsed.Count==0){Note("Нужна хотя бы одна реплика. Для черновика нажми «Сохранить в проекты».");return;}
+        if(read&&diagnostics.Invalid>0){
+            Note(diagnostics.Issue+" Исправь метки или сохрани проект как черновик.");
+            if(!editing)Edit(old,s,title);
+            return;
+        }
         var p=new Project{Title=Unique(title,old),Script=s};
         if(old!=null){
             p.Id=old.Id;
@@ -300,8 +400,19 @@ sealed partial class AppWindow:Window {
         if(read)Read(p);else Home();
     }
     void Read(Project p){
-        if(!Draft())return;Disarm();Stop();Background=Twilight;project=p;BeginTake();editing=false;cues=Parse(p.Script);p.Changed=DateTime.Now;
-        if(cues.Count==0){Edit(p);return;}
+        if(!Draft())return;
+        var diagnostics=new TextTools.Diagnostics();
+        var parsed=Parse(p.Script,diagnostics);
+        if(parsed.Count==0){Edit(p);return;}
+        if(!smoke&&diagnostics.Fences>0&&
+           !Ask($"В чтение войдёт весь текст, включая пояснения вне блоков GPT. Реплик — {parsed.Count}. Команд — {parsed.Count(c=>c.Action!="")}.\n"+
+               $"Начало — {parsed[0].Text}\nКонец — {parsed[^1].Text}\nЧитать весь текст? Нажми «Нет», чтобы изменить сценарий.")){
+            Edit(p);return;
+        }
+        if(!smoke&&diagnostics.Invalid>0&&!Ask(diagnostics.Issue+" Показ по меткам заблокирован. Открыть для чтения без показа?")){
+            Edit(p);return;
+        }
+        Disarm();Stop();Background=Twilight;project=p;BeginTake();editing=false;cues=parsed;p.Changed=DateTime.Now;
         root=new DockPanel{Margin=new Thickness(25,16,25,18)};
         director=B("Показ в Chrome",Demonstration,true);
         manual=B("Выполнить шаг",()=>RunStep(false));
@@ -310,10 +421,17 @@ sealed partial class AppWindow:Window {
         nav=Bar(p.Title,B("← Проекты",Home),director,B("Автопрогон",Rehearse,false,"Проверить наведения и переходы без микрофона"),B("Микрофон",()=>Settings(true)),B("Настройки",()=>Settings(false)),B("Экран  F",ToggleFocus));
         Put(root,nav);
         list=new ListBox{Background=Panel,BorderThickness=new Thickness(0),Foreground=Paper,Padding=new Thickness(6),Width=218,FontSize=14};
+        AutomationProperties.SetName(list,"Разделы сценария. Стрелки выбирают раздел, Enter открывает его");
         ScrollViewer.SetHorizontalScrollBarVisibility(list,ScrollBarVisibility.Disabled);
+        list.PreviewKeyDown+=(_,e)=>{
+            if(e.Key==Key.Enter&&!e.IsRepeat&&list.SelectedItem is ListBoxItem{Tag:int at}){
+                e.Handled=true;Jump(at);
+            }
+        };
         foreach(var grp in cues.Select((c,i)=>(c,i)).GroupBy(x=>x.c.Block)){
             int start=grp.First().i;
             var li=new ListBoxItem{Content=T(grp.First().c.Section.Replace(" | ","\n"),14,Paper,true),Tag=start,Padding=new Thickness(9),Margin=new Thickness(1,4,1,4),Cursor=Cursors.Hand};
+            AutomationProperties.SetName(li,grp.First().c.Section);
             li.PreviewMouseLeftButtonUp+=(_,e)=>{e.Handled=true;Jump(start);};list.Items.Add(li);
         }
         Put(root,list,Dock.Left);
@@ -448,10 +566,12 @@ sealed partial class AppWindow:Window {
         }
     }
     int DeviceIndex(){
-        var ds=Voice.Devices();
-        int i=Array.IndexOf(ds,db.Device);
-        if(!string.IsNullOrWhiteSpace(db.Device)&&i<0)throw new IOException("Выбранный вход недоступен. Открой «Микрофон» и выбери другой.");
-        return Math.Max(0,i)-1;
+        var inputs=Voice.Devices();
+        int index=Voice.ResolveDevice(inputs,db.Device,db.DeviceId);
+        if(index<0)throw new InvalidOperationException("Не могу однозначно найти вход. Открой «Микрофон» и подтверди выбор.");
+        db.Device=inputs[index].Label;
+        db.DeviceId=inputs[index].Id;
+        return index-1;
     }
     int session,retries;
     bool retrying;
@@ -481,7 +601,7 @@ sealed partial class AppWindow:Window {
         ends=endOffsets.ToArray();tokens=section.ToArray();
         basis=0;stable=confirmed=pending=offset;Predict();
     }
-    async void StartMic(string[] input,Action<double> calibration=null,Action<string> notify=null,Action<string,bool> sample=null,Action onReady=null,IDisposable lease=null){
+    async void StartMic(string[] input,Action<double> calibration=null,Action<string> notify=null,Action<string,bool> sample=null,Action onReady=null,IDisposable lease=null,Action onBlocked=null){
         Voice v=null;
         int ticket=++session;
         async void Error(string s,bool transient){
@@ -505,27 +625,50 @@ sealed partial class AppWindow:Window {
         }
         try{
             if(input!=null)WarmReader();
-            v=new Voice(DeviceIndex(),db.Room){ProtectPlayback=input!=null&&db.Protect,Hints=input!=null?IntentRu.Hints(ArmedTag):null};voice=v;
-            probe=input==null;
-            if(!probe){stageStatus.Text=status.Text="Загружаю словарь…";feedback.Text="Дождись статуса «Слушаю»";go.Content="Отмена";}
-            v.Level+=x=>Dispatcher.InvokeAsync(()=>{if(v==voice){if(calibration!=null)calibration(x);else meter.Value=x;}});
+            v=new Voice(DeviceIndex(),db.Room){EndpointId=db.DeviceId,ProtectPlayback=db.Protect,Hints=input!=null?IntentRu.Hints(ArmedTag):null};voice=v;
+            ready=false;probe=input==null;
+            if(!probe){stageStatus.Text=status.Text=lease==null?"Загружаю словарь…":"Завершаю переход…";feedback.Text="Дождись статуса «Слушаю»";go.Content="Отмена";}
+            v.Level+=x=>Dispatcher.InvokeAsync(()=>{if(v==voice&&ready&&!blocked){if(calibration!=null)calibration(x);else meter.Value=x;}});
             byte[] currentPcm=null;
             if(input!=null&&db.Neural)v.Utterance+=pcm=>currentPcm=pcm;
             v.Playback+=active=>{
                 if(active)Interlocked.Exchange(ref currentPcm,null);
-                Dispatcher.InvokeAsync(()=>PlaybackChange(v,active));
+                if(!active)return; // only LiveReady can end the playback hold
+                Dispatcher.InvokeAsync(()=>{
+                    if(v!=voice||ticket!=session)return;
+                    ready=false;
+                    if(probe){blocked=true;onBlocked?.Invoke();}
+                    else PlaybackChange(v,true);
+                });
             };
             v.CatchUp+=(s,f)=>Dispatcher.InvokeAsync(()=>CatchText(v,s,f));
             v.Heard+=(s,f)=>{
                 var pcm=f?Interlocked.Exchange(ref currentPcm,null):null;
                 Dispatcher.InvokeAsync(()=>{
-                    if(v!=voice)return;
+                    if(v!=voice||!ready||blocked)return;
                     if(sample!=null)sample(s,f);else ProcessSpeech(v,s,f,pcm);
                 });
             };
             v.Failed+=s=>Dispatcher.InvokeAsync(()=>Error(s,true));
             var live=plan;
             bool listen=!probe&&live is {Spoken:true};
+            long inputStamp=PresenterControl.Revision;
+            v.CommandFeedback+=message=>Dispatcher.InvokeAsync(()=>{
+                if(v==voice&&ticket==session&&ready&&!blocked&&!probe&&screenFrom<0)feedback.Text=message;
+            });
+            v.LiveReady+=generation=>Dispatcher.InvokeAsync(()=>{
+                if(v!=voice||ticket!=session||!v.LiveEpoch(generation))return;
+                if(listen&&(!PresenterControl.Ready||inputStamp!=PresenterControl.Revision)){
+                    if(PresenterControl.Ready)RefreshSpokenScreen();
+                    return;
+                }
+                ready=true;
+                if(probe){blocked=false;onReady?.Invoke();return;}
+                if(blocked)PlaybackChange(v,false);
+                stageStatus.Text=status.Text="Слушаю";go.Content="Пауза";
+                feedback.Text=listen?"Для управления сделай паузу и скажи «Нажми» или «Наведи на» и название.":"Читай с выделенного слова.";
+                ShowHandoff();
+            });
             ChromeDemo.ButtonScreen screen=null;
             if(listen){
                 try{screen=await PrepareButtons(live);}
@@ -538,6 +681,10 @@ sealed partial class AppWindow:Window {
                 if(v!=voice||live!=plan)return;
                 v.Button+=(name,click,phrase)=>Dispatcher.InvokeAsync(()=>{
                     if(v!=voice||live!=plan||ticket!=session)return;
+                    if(inputStamp!=PresenterControl.Revision||!PresenterControl.Ready){
+                        if(PresenterControl.Ready)RefreshSpokenScreen();
+                        return;
+                    }
                     if(!ready||blocked||!v.CanDeliverButton){
                         Stop();stageStatus.Text=status.Text="Команда отменена";
                         feedback.Text="Во время команды изменился звук. Нажми пробел, чтобы продолжить.";
@@ -547,9 +694,6 @@ sealed partial class AppWindow:Window {
                 });
             }
             await v.Start(input??MatchRu.Words(TestPhrase),screen?.Names,listen&&live.Bare,lease);
-            if(v!=voice)return;
-            ready=true;onReady?.Invoke();
-            if(!probe&&!blocked){stageStatus.Text=status.Text="Слушаю";go.Content="Пауза";feedback.Text=listen?"Для управления сделай паузу и скажи «Нажми» или «Наведи на» и название.":"Читай с выделенного слова.";ShowHandoff();}
         }catch(Exception e){Error(e.Message,e is IOException);}finally{DiscardCarry(lease);}
     }
     void ToggleFocus(){
@@ -570,7 +714,9 @@ sealed partial class AppWindow:Window {
             case Key.Left: Jump(line-1);break;
             case Key.Right: Jump(line+1);break;
             case Key.R: Jump(line);break;
-            case Key.Space: ToggleMic();break;
+            case Key.Space:
+                if(Keyboard.FocusedElement is ButtonBase||list?.IsKeyboardFocusWithin==true)return;
+                ToggleMic();break;
             default:return;
         }
         e.Handled=true;
@@ -592,8 +738,13 @@ sealed partial class AppWindow:Window {
         }
         if(audio){
             Add(T("Проверка микрофона",24,Gold,true));
-            var names=Voice.Devices();
-            devices=Choose("Устройство ввода",names,Array.IndexOf(names,db.Device));
+            var inputs=Voice.Devices();
+            int selected=Voice.ResolveDevice(inputs,db.Device,db.DeviceId);
+            devices=Choose("Устройство ввода",inputs.Select(d=>d.Label).ToArray(),selected);
+            if(selected<0){
+                devices.SelectedIndex=-1;
+                Add(T("Вход изменился или есть одинаковые названия. Выбери микрофон и проверь звук.",14,Gold));
+            }
             var room=Check("Убирать гул и усиливать тихую речь",db.Room);
             var guard=Check("Не слушать команды и текст во время звука Windows",db.Protect);
             Add(T("Для демонстрации песен оставь защиту включённой. Если читаешь в наушниках поверх музыки, её можно отключить.",14,Muted));
@@ -604,13 +755,23 @@ sealed partial class AppWindow:Window {
             var heardText=T("Распознавание идёт на компьютере. Звук не сохраняется.",15,Muted);
             Add(scale);Add(report);Add(T("Скажи «"+TestPhrase+"»",21,Gold,true));Add(heardText);
             Button test=null;
-            void Set(){db.Device=(string)devices.SelectedItem;db.Room=room.IsChecked==true;db.Protect=guard.IsChecked==true;db.Neural=neuralMode.IsChecked==true;if(!db.Neural||neural?.Failed==true)EndReader();Save();}
+            bool Set(){
+                int i=devices.SelectedIndex;
+                if(i<0){report.Text="Выбери устройство ввода.";return false;}
+                var chosen=inputs[i];
+                if(Voice.ResolveDevice(inputs,chosen.Label,chosen.Id)!=i){
+                    report.Text="Вход неоднозначен. Выбери нужный микрофон в Windows и укажи «По умолчанию».";return false;
+                }
+                db.Device=chosen.Label;db.DeviceId=chosen.Id;
+                db.Room=room.IsChecked==true;db.Protect=guard.IsChecked==true;db.Neural=neuralMode.IsChecked==true;if(!db.Neural||neural?.Failed==true)EndReader();Save();return true;
+            }
             void End(string message){
-                Stop();report.Text=message;heardText.Text="";scale.Value=0;test.Content="Начать пробу";devices.IsEnabled=room.IsEnabled=true;
+                Stop();report.Text=message;heardText.Text="";scale.Value=0;test.Content="Начать пробу";devices.IsEnabled=room.IsEnabled=guard.IsEnabled=neuralMode.IsEnabled=true;
             }
             test=B("Начать пробу",()=>{
                 if(voice!=null){End("Проба завершена. Микрофон выключен.");return;}
-                Set();devices.IsEnabled=room.IsEnabled=false;test.Content="Завершить пробу";
+                if(!Set())return;
+                devices.IsEnabled=room.IsEnabled=guard.IsEnabled=neuralMode.IsEnabled=false;test.Content="Завершить пробу";
                 double held=0;
                 int matched=0;
                 var expected=MatchRu.Words(TestPhrase);
@@ -627,9 +788,12 @@ sealed partial class AppWindow:Window {
                     heardText.Text=success?"✓ Фраза распознана полностью. Можно читать.":
                         raw.Replace("[unk]","").Trim()==""?"Звук есть, но речь не разобрана. Повтори фразу.":
                         "Распознано «"+Transcript(raw)+"». Совпало "+count+" из "+expected.Length+".";
-                },()=>{heardText.Text="Слушаю. Прочитай фразу целиком.";});
+                },()=>{matched=0;heardText.Text="Слушаю. Прочитай фразу целиком.";},onBlocked:()=>{
+                    report.Text="Звучит аудио Windows. Дождись тишины.";heardText.Text="Проба на паузе, как при записи.";
+                    held=0;scale.Value=0;
+                });
             },true);
-            Add(Row(test,B("Готово",()=>{Set();window.Close();})));
+            Add(Row(test,B("Готово",()=>{if(Set())window.Close();})));
         }else{
             Add(T("Настройки чтения",24,Gold,true));
             var mode=Choose("Прочитанные слова",new[]{"Скрывать","Закрашивать","Зачёркивать"},db.Mark);
@@ -642,7 +806,7 @@ sealed partial class AppWindow:Window {
             var mir=Check("Зеркальное отражение",mirror);
             Add(T("Словарь произношения",17,Gold,true));
             Add(T("По одному слову в строке, например GPT = джи пи ти",14,Muted));
-            var dict=Input(db.Pronunciation,true);dict.Height=115;Add(dict);
+            var dict=Named(Input(db.Pronunciation,true),"Словарь произношения");dict.Height=115;Add(dict);
             Add(T("После повторяющихся расхождений здесь появятся варианты произношения. Отметь подходящие и нажми «Сохранить».",14,Muted));
             OfferCorrections(body,dict);
             if(retakes.Count>0)Add(T("Повторы с открытия проекта · "+string.Join("  /  ",retakes.TakeLast(5)),14,Muted));
@@ -795,7 +959,7 @@ sealed partial class AppWindow:Window {
             var app=new Application{ShutdownMode=ShutdownMode.OnMainWindowClose};
             if(test){CheckBuild();return 0;}
             using var instance=new System.Threading.Mutex(true,@"Local\Songwriter.Sufler5",out bool isFirst);
-            if(!isFirst){MessageBox.Show("Суфлёр 5 уже открыт. Перейди к нему через панель задач.","Суфлёр 5");return 0;}
+            if(!isFirst){MessageBox.Show("Уже запущена одна из версий Суфлёра 5. Закрой её перед переключением, чтобы сохранить проекты и освободить микрофон.","Суфлёр 5");return 0;}
             app.DispatcherUnhandledException+=(_,e)=>{
                 MessageBox.Show(e.Exception.Message,"Суфлёр",MessageBoxButton.OK,MessageBoxImage.Warning);e.Handled=true;
             };

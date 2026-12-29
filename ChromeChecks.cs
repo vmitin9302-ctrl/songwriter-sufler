@@ -219,6 +219,7 @@ static partial class ChromeDemo {
                 if(sight.Points!=1||sight.Clicks!=2)throw new IOException("Incorrect quick rehearsal");
                 Log("Rehearsal quick test OK - one hover, two clicks, back home");
             }
+            await CheckAdditionalRoutes(b,token,Log,sequence);
             return "Chrome + MiniSkydive pointer, focus, map, scroll, click and navigation OK "+sequence.Length;
         }catch{
             if(b!=null)try{

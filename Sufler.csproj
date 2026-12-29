@@ -13,9 +13,13 @@
     <Nullable>disable</Nullable>
     <SelfContained>true</SelfContained>
     <PublishSingleFile>false</PublishSingleFile>
-    <Product>Суфлёр 5</Product>
+    <Product>Суфлёр 5.4</Product>
     <ApplicationManifest>app.manifest</ApplicationManifest>
-    <Version>5.3.0</Version>
+    <Version>5.4.0</Version>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+    <RestoreLockedMode>true</RestoreLockedMode>
+    <NuGetAuditMode>all</NuGetAuditMode>
+    <CopyOutputSymbolsToPublishDirectory>false</CopyOutputSymbolsToPublishDirectory>
     <ApplicationIcon Condition="Exists('Sufler.ico')">Sufler.ico</ApplicationIcon>
   </PropertyGroup>
   <ItemGroup>

@@ -163,7 +163,7 @@ static partial class ChromeDemo {
         PresenterControl.Check();
         if(!HandsOff()||!Near(expected,MouseAnchor()))throw new IOException("Управление у тебя. Отпусти мышь, чтобы продолжить.");
     }
-    static async Task<Target> VerifyAndAct(Target target,XY initial,Step step,string track,Binding b,
+    static async Task<Target> VerifyAndAct(string action,Target target,XY initial,Step step,string track,Binding b,
         bool spoken,bool retake,CancellationToken token){
         var anchor=initial;
         var started=Environment.TickCount64;
@@ -219,7 +219,7 @@ static partial class ChromeDemo {
                        !Allowed(Value(fresh.Page.Document),out var uri)||uri!=fresh.Page.Url)
                         throw new IOException("Нажатие отменено, цель изменилась.");
                     KeepMouse(anchor);
-                    Click(fresh,token);
+                    Click(fresh,token,action);
                 }
                 return true;
             },token).ConfigureAwait(false);

@@ -45,6 +45,7 @@ sealed partial class AppWindow {
     void Disarm(){
         CancelMovement();plan=null;knownPanels=null;
         StopPresenter();
+        ChromeDemo.ForgetMenu();
         if(hook!=null){
             UnregisterHotKey(hook.Handle,HotkeyId);
             hook.RemoveHook(StopKey);hook=null;
@@ -78,27 +79,56 @@ sealed partial class AppWindow {
         return true;
     }
     static string Description(string action)=>ChromeDemo.Describe(action);
-    static bool Winter(Project p)=>p?.Script!=null&&p.Script.Contains("@ФОТОКОНКУРС")&&p.Script.Contains("@АРТИСТ")&&p.Script.Contains("@СТРАНИЦА_ПЕСНИ");
+    static bool Winter(Project p){
+        if(p?.Script==null||!p.Script.Contains("@ФОТОКОНКУРС",StringComparison.OrdinalIgnoreCase))return false;
+        var tags=TextTools.Strip(p.Script).Split('\n').Select(s=>s.Trim()).Where(s=>s.StartsWith('@')).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return tags.Contains("@ФОТОКОНКУРС")&&tags.Contains("@АРТИСТ")&&tags.Contains("@СТРАНИЦА_ПЕСНИ");
+    }
     Border LivePanel(){
-        var p=db.Projects.FirstOrDefault(Winter);
+        var choices=db.Projects.Where(Winter).OrderByDescending(p=>p.Changed).ToList();
         void Load(){
-            if(p!=null){Read(p);if(project==p)Demonstration();return;}
+            Project p=choices.Count==1?choices[0]:null;
+            if(choices.Count>1){
+                var dialog=Dialog("Выбери новогодний обзор",660,470);
+                var body=new DockPanel{Margin=new Thickness(18)};
+                Put(body,T("Выбери версию проекта",20,Gold,true));
+                var versions=new StackPanel();
+                foreach(var option in choices){
+                    var title=T(option.Title,16,Paper,true);title.TextWrapping=TextWrapping.Wrap;
+                    var choose=B("",()=>{p=option;dialog.Close();});
+                    choose.Content=Stack(title,T($"Изменён {option.Changed:dd.MM.yyyy HH:mm}   ·   Реплика {option.At+1}",14,Muted));
+                    Named(choose,option.Title);
+                    versions.Children.Add(choose);
+                }
+                Put(body,B("Отмена",dialog.Close),Dock.Bottom);
+                Put(body,new ScrollViewer{Content=versions,VerticalScrollBarVisibility=ScrollBarVisibility.Auto});
+                dialog.Content=body;dialog.ShowDialog();
+                if(p==null)return;
+            }
+            if(p!=null){Read(p);if(project==p&&!editing)Demonstration();return;}
             var f=new OpenFileDialog{Title="Выбери Novogodniy-obzor.json",Filter="Проект суфлёра|*.json",FileName="Novogodniy-obzor.json"};
             var folder=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),"Downloads");
             if(Directory.Exists(folder))f.InitialDirectory=folder;
             if(f.ShowDialog(this)!=true)return;
             try{
                 if(new FileInfo(f.FileName).Length>5_000_000)throw new IOException("Выбери файл одного проекта.");
-                var loaded=Library.Import(File.ReadAllText(f.FileName)).SingleOrDefault(Winter);
+                var loaded=ProjectArchive.Load(f.FileName).SingleOrDefault(Winter);
                 if(loaded==null)throw new IOException("Выбери новый проект Novogodniy-obzor.json с командами для Chrome.");
                 loaded.Title=Unique(loaded.Title+" · Chrome",null);db.Projects.Insert(0,loaded);
                 if(!Save()){db.Projects.Remove(loaded);return;}
                 Read(loaded);
-                if(project==loaded)Demonstration();
+                if(project==loaded&&!editing)Demonstration();
             }catch(Exception e){Note(e.Message);}
         }
-        var panel=Card(Stack(T("Сонграйтер в Chrome",17,Gold,true),
-            Row(B("Проверка курсора",CursorTest,true,"Без микрофона и проекта"),B("Кнопки голосом",Demonstration),B("Карта приложения",ShowSiteMap),B(p==null?"Загрузить обзор":"Новогодний обзор",Load))),11);
+        string caption=choices.Count switch{0=>"Загрузить обзор",1=>"Новогодний обзор",_=>$"Выбрать обзор · {choices.Count}"};
+        var content=Stack(T("Сонграйтер в Chrome",17,Gold,true),
+            Row(B("Проверка курсора",CursorTest,true,"Без микрофона и проекта"),B("Кнопки голосом",Demonstration),B("Карта приложения",ShowSiteMap),B(caption,Load)));
+        if(choices.Count==1){
+            var version=T(choices[0].Title,13,Muted);
+            version.TextWrapping=TextWrapping.NoWrap;version.TextTrimming=TextTrimming.CharacterEllipsis;
+            version.ToolTip=choices[0].Title;content.Children.Add(version);
+        }
+        var panel=Card(content,11);
         panel.Background=Blend(.55,"#6834777A","#50265766","#472C3652");return panel;
     }
     static void OpenSite(){
@@ -122,7 +152,7 @@ sealed partial class AppWindow {
         bool standalone=project==null;
         Stop();Disarm();PaintPlan();
         var marked=cues.Select((c,i)=>(c,i)).Where(x=>!standalone&&x.c.Action!="").ToList();
-        var d=Dialog("Показ в Chrome   ·   Суфлёр 5",756,814);
+        var d=Dialog("Показ в Chrome   ·   Суфлёр 5.4",756,814);
         d.Background=Twilight;
         var layout=new DockPanel{Margin=new Thickness(22,18,22,18)};
         d.Content=layout;
@@ -132,7 +162,7 @@ sealed partial class AppWindow {
         var here=(long)MiniSkydive.MonitorFromWindow(new WindowInteropHelper(this).Handle,2);
         var initial=screens.Find(s=>s.Handle==lastDisplay)??screens.Find(s=>s.Handle!=here)??screens.FirstOrDefault();
         var displays=new ComboBox{ItemsSource=screens,SelectedItem=initial,FontSize=16,Padding=new Thickness(10),Margin=new Thickness(4,4,4,10)};
-        var title=Input(trackName);var instrument=Input(instrumentName);
+        var title=Named(Input(trackName),"Песня с вокалом");var instrument=Named(Input(instrumentName),"Инструментал");
         var alert=T("",14,Gold,true);
         var fromStart=new CheckBox{Content="Читать с самого начала",IsChecked=line==0,Foreground=Paper,FontSize=15,Margin=new Thickness(6,10,6,8)};
         var jumpToFirst=new CheckBox{Content="Сразу к первой реплике с наведением",IsChecked=false,Foreground=Paper,FontSize=15,Margin=new Thickness(6,9,6,8)};
@@ -151,16 +181,20 @@ sealed partial class AppWindow {
         }
         spoken.Checked+=(_,_)=>SwitchMode();spoken.Unchecked+=(_,_)=>SwitchMode();
         SwitchMode();
-        int invalid=standalone?0:TakeTools.InvalidTags(project.Script,cues);
+        var diagnostics=new TextTools.Diagnostics();
+        if(!standalone)Parse(project.Script,diagnostics);
+        int invalid=diagnostics.Invalid;
+        if(invalid>0)alert.Text=diagnostics.Issue;
         bool Checking=false;
         using var closed=new CancellationTokenSource();
         d.Closed+=(_,_)=>closed.Cancel();
         async void Connect(bool start){
             if(Checking)return;
+            if(start&&invalid>0){alert.Text=diagnostics.Issue;return;}
             if(displays.SelectedItem is not MiniSkydive.Display chosen||!MiniSkydive.Displays().Contains(chosen)){
                 alert.Text="Список экранов изменился. Открой настройки показа заново.";return;
             }
-            if(!MiniSkydive.Installed){alert.Text="Переустанови Суфлёр 5. Модуль MiniSkydive отсутствует.";return;}
+            if(!MiniSkydive.Installed){alert.Text="Переустанови Суфлёр 5.4. Модуль MiniSkydive отсутствует.";return;}
             int firstContest=marked.FirstOrDefault(x=>x.c.Action=="@ФОТОКОНКУРС").i;
             bool commands=spoken.IsChecked==true;
             int at=standalone||fromStart.IsChecked==true?0:!commands&&marked.Count>0&&jumpToFirst.IsChecked==true?marked[0].i:line;
@@ -170,10 +204,10 @@ sealed partial class AppWindow {
             }
             string vocal=title.Text.Trim(),music=instrument.Text.Trim();
             if(!commands&&!standalone){
+                if(start&&RequiredOpener(cues,at) is {Length:>0} need){alert.Text=need;return;}
                 var remaining=cues.Skip(at).ToArray();
                 var issue=TakeTools.Requires(remaining,vocal,music);
                 if(start&&issue!=""){alert.Text=issue;return;}
-                if(start&&invalid>0){alert.Text="Непривязанных или неизвестных меток — "+invalid+". Проверь строки с @ перед показом.";return;}
                 try{
                     foreach(var key in remaining.Select(c=>c.Action).Where(TextTools.RouteTag).Distinct()){
                         var route=LearnedMap.Current.Lookup(key,false);
@@ -243,7 +277,7 @@ sealed partial class AppWindow {
             Put(row,label);group.Children.Add(row);
         }
         markedList.Children.Add(Stack(T("По сценарию   ·   "+marked.Count+" действий   ·   "+cues.Count(c=>c.Screen)+" ручных шагов",16,Green,true),
-            T(invalid>0?"Проверь строки с @. Непривязанных меток — "+invalid:Winter(project)?
+            T(invalid>0?diagnostics.Issue:Winter(project)?
                 "Проверь «Фотоконкурс» на главной, треки в «Песнях» и сохранённую обработку. В FocuSee выбери экран Chrome.":"Говори «Давай ещё раз» для повтора. Видимость кнопок проверяется на месте.",14,Gold,true),
             T("Для знакомых инструментов суфлёр сам откроет главное меню и «Все функции». В редакторе он может выбрать вкладку перед настройкой.",13,Muted),
             new ScrollViewer{Content=group,MaxHeight=90,VerticalScrollBarVisibility=ScrollBarVisibility.Auto},jumpToFirst));

@@ -28,18 +28,22 @@ internal sealed class LearnedMap(string folder) {
         RegexOptions.IgnoreCase|RegexOptions.CultureInvariant);
     static bool Private(string s)=>Sensitive.IsMatch(s)||s.Count(char.IsDigit)>=6;
     internal static bool SafeCaption(string text)=>text is {Length:>0 and <=90}&&!Private(text)&&text.IndexOfAny(['>','<','|','@',':','\u2028','\u2029'])<0;
+    // Do not weaken the financial filter by permitting arbitrary text after "Баланс".
+    static bool StudioBalance(Seen e)=>e.Path.TrimEnd('/')=="/webapp/songs"&&e.Kind=="Кнопка"&&
+        e.State is "Студия звука" or "Студия обработки звука"&&
+        e.Label is "Баланс" or "Баланс Мягкая коррекция" or "БалансМягкая коррекция";
     static bool Keep(Seen e){
         if(e==null||e.Path is not {Length:>0 and <=128}||!Route.IsMatch(e.Path)||
            e.State is not {Length:<=96}||e.Label is not {Length:>0 and <=160}||
            e.Kind is not ("Кнопка" or "Кнопка с меню" or "Ссылка" or "Флажок" or "Переключатель" or
                "Вкладка" or "Вкладки" or "Строка меню" or "Меню" or "Пункт меню" or "Вариант" or
-               "Раздел" or "Панель инструментов" or "Ползунок" or "Раскрывающийся список"))return false;
+               "Раздел" or "Панель инструментов" or "Ползунок" or "Поле выбора" or "Раскрывающийся список"))return false;
         if(e.Kind=="Раздел"&&!ChromeDemo.MatchingTags(e).Any())return false;
         if(e.Path.Split('/').Any(x=>x is "auth" or "login" or "signin" or "payment" or "account" or "profile" or "chat"||
             x.Length>0&&Private(x)))return false;
         return e.Label.Any(char.IsLetterOrDigit)&&!e.Label.StartsWith('#')&&
             !e.Label.StartsWith("Без подписи",StringComparison.OrdinalIgnoreCase)&&
-            !Private(e.Label)&&!Private(e.State);
+            (!Private(e.Label)||StudioBalance(e))&&!Private(e.State);
     }
     // Never serialize a live UIA identity. Fields and user-entered values have
     // no representation in the persisted schema. A saved row is never "visible".
@@ -163,6 +167,11 @@ internal sealed class LearnedMap(string folder) {
             var songs=new Seen("/webapp/","","Ссылка","Песни","navSongs",true,true);
             var menu=new Seen("/webapp/songs","Действия с треком","Кнопка","Поделиться песней","bad id",true,false);
             check(map.Load().Count==0,"empty map store");
+            var opt=new Seen("/webapp/songs","Студия звука","Кнопка","Баланс Мягкая коррекция","",true,true);
+            var combo=songs with{Kind="Поле выбора",Label="Жанр"};
+            check(Filter([opt,combo,opt with{Label="Баланс 15"},opt with{State=""},opt with{Path="/webapp/"},
+                combo with{Label="Личный счёт"},opt with{Label="Баланс Мягкая коррекция 124"}]).Count==2&&
+                Keep(opt)&&Keep(combo)&&!Keep(songs with{Label="Баланс"}),"exact studio balance and selector, no financial captions");
             map.Save([songs]);
             map.Save([songs,songs,menu,songs with{Label="user@example.org"},songs with{Label="+7 (900) 123 45 67"},
                 songs with{Label="Баланс 15"},songs with{Label="Без подписи №3"},songs with{Label="#navSongs"},

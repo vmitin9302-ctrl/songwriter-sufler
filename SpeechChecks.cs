@@ -115,6 +115,21 @@ static class SpeechChecks {
         Read("after three skipped words",example,-1,"давайте работает новая студия");
         Read("skip a modifier before the final word","Давайте проверим наш микрофон",-1,"давайте проверим микрофон");
         Read("keep a missing negative","Я сегодня не согласен",2,"я сегодня согласен");
+        Read("protect negation in a long line","Мы не отправляем заявки автоматически",1,"мы отправляем заявки автоматически");
+        Read("protect negation across pause","Алмазы здесь не используются для оплаты релиза",2,"алмазы здесь","используются для оплаты релиза");
+        Read("protect an amount","Отправим десять тысяч рублей завтра",1,"отправим рублей завтра");
+        Read("protect a date","Встреча первого января в Москве",1,"встреча января в москве");
+        Read("protect final unit","Прошло десять минут записи",2,"прошло десять записи");
+        foreach(string script in new[]{"Для примера эта кнопка просто не нужна","Иногда ролик записан а потом не можешь найти нужный файл"}){
+            var t=MatchRu.Words(script);
+            for(int i=1;i<t.Length;i++){
+                var engine=new MatchRu.Stream();
+                string left=string.Join(' ',t[..i].Select(MatchRu.Say)),right=string.Join(' ',t[i..].Select(MatchRu.Say));
+                int at=engine.Align(t,0,left,true,true);
+                check(at==i&&!TakeTools.CancelScript(t,0,left)&&!TakeTools.CancelScript(t,at,right)&&
+                      engine.Align(t,at,right,true,true)==t.Length,"split negative phrase "+i);
+            }
+        }
         Read("play in Russian","Нажимаю Play",-1,"нажимаю плэй");
         Read("telegram inflection and skipped adjective","В Телеграме у нас есть свой чат для общения",-1,"телеграмме у нас есть чат для общения");
         Read("inflected verb across pause","Вписываете новый текст",-1,"вписывает","е новый текст");

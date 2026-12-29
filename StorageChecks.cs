@@ -25,7 +25,7 @@ public static class StorageChecks {
             var store=new LibraryStore(root);
             var db=store.Load();
             var p=db.Projects.Single();
-            check(store.Folder==Path.Combine(root,"Sufler5")&&p.Id==id&&p.Title==old.Title&&p.Script==script&&p.At==1&&p.Word==0&&p.Done.SequenceEqual(old.Done),"v2.1 project ID, cue and completed blocks survive migration");
+            check(store.Folder==Path.Combine(root,"Sufler54")&&p.Id==id&&p.Title==old.Title&&p.Script==script&&p.At==1&&p.Word==0&&p.Done.SequenceEqual(old.Done),"v2.1 project ID, cue and completed blocks survive migration");
             check(db.Font==66&&db.Fade==0&&db.Mark==2&&!db.Next&&!db.Room&&!db.Tips&&db.Device=="USB"&&db.Pronunciation==data.Pronunciation,"v2.1 audio, text, pronunciation settings");
             check(store.LoadDraft()?.Script=="Вторая версия"&&File.ReadAllBytes(store.FilePath+".bak").SequenceEqual(bytes["projects.json.bak"]),"v2.1 draft and previous revision");
             check(bytes.All(pair=>{
@@ -36,6 +36,8 @@ public static class StorageChecks {
             check(parsed.Count==3&&parsed[0].Hint=="Вдох"&&parsed[1].Hint==""&&parsed[1].Block==1&&parsed[2].Screen&&parsed[2].Block==2,"same cue numbers, unspoken breathing notes");
             check(store.SnapshotFolder==Path.Combine(store.Folder,"Backup-2.1"),"legacy profile has its own snapshot");
             CheckTags(check);
+            CheckArchives(root,check);
+            CheckSideBySide(root,check);
             CheckUpgrade(root,check);
             CheckAutosaves(root,check);
             p.Word=3;store.Save(db);
@@ -85,6 +87,101 @@ public static class StorageChecks {
             foreach(string f in Directory.EnumerateFiles(root,"*",SearchOption.AllDirectories))File.SetAttributes(f,FileAttributes.Normal);
             Directory.Delete(root,true);
         }
+    }
+
+    static void CheckArchives(string root,Action<bool,string> check){
+        string files=Directory.CreateDirectory(Path.Combine(root,"exports")).FullName;
+        bool refused=false;
+        try{ProjectArchive.Prepare([]);}catch(InvalidDataException){refused=true;}
+        check(refused,"never write an empty archive");
+        var projects=Enumerable.Range(1,501).Select(i=>new Project{Title="Тест "+i,Script="Первый текст.\nВторая строка.",At=1,Word=1,Done=[0]}).ToList();
+        string path=Path.Combine(files,"test.zip");
+        var parts=ProjectArchive.Prepare(projects);
+        ProjectArchive.Save(path,parts,projects);
+        var restored=ProjectArchive.Load(path);
+        check(parts.Count==2&&restored.Count==501&&restored.Zip(projects,(a,b)=>a.Id!=b.Id&&a.Title==b.Title&&a.Script==b.Script&&a.At==1&&a.Word==1&&a.Done.SequenceEqual([0])).All(b=>b),
+            "501 projects in one verified ZIP, stable order and independent copies");
+        string single=Path.Combine(files,"test.json");
+        File.WriteAllBytes(single,parts[0]);
+        check(ProjectArchive.Load(single).Count==500,"each exported part restores independently");
+        var saved=projects[0];var raw=JsonSerializer.Serialize(new{Projects=projects},Library.Json);
+        File.WriteAllText(single,raw,new UTF8Encoding(false));
+        check(ProjectArchive.Load(single).Count==501,"old unsplit archive above 500 projects");
+        refused=false;
+        try{ProjectArchive.Save(single,[parts[0]],projects);}catch(InvalidDataException){refused=true;}
+        check(refused&&File.ReadAllText(single)==raw&&Directory.GetFiles(files,"*.tmp").Length==0,"incomplete backup cannot overwrite a good archive");
+        string plain=JsonSerializer.Serialize(new{Projects=new[]{saved}},Library.Json);
+        foreach(var enc in new Encoding[]{new UTF8Encoding(false),Encoding.UTF8,Encoding.Unicode,Encoding.BigEndianUnicode,Encoding.UTF32,new UTF32Encoding(true,true)}){
+            File.WriteAllText(single,plain,enc);
+            check(ProjectArchive.Load(single).Single().Script==saved.Script,"archive accepts Unicode "+enc.WebName);
+        }
+        foreach(bool bom in new[]{false,true}){
+            byte[] damaged=[..(bom?Encoding.UTF8.GetPreamble():Array.Empty<byte>()),..Encoding.UTF8.GetBytes(plain)];
+            damaged[Array.IndexOf(damaged,(byte)0xd0)]=0xff;
+            File.WriteAllBytes(single,damaged);refused=false;
+            try{ProjectArchive.Load(single);}catch(InvalidDataException){refused=true;}
+            check(refused&&File.ReadAllBytes(single).SequenceEqual(damaged),"invalid UTF-8 archive refused without changes, BOM "+bom);
+        }
+        saved.At=-1;saved.Word=int.MaxValue;saved.Done=[0,0,1,45,-2];
+        var normalized=Library.Import(JsonSerializer.Serialize(new{Projects=new[]{saved}},Library.Json)).Single();
+        check(normalized.At==0&&normalized.Word==0&&normalized.Done.SequenceEqual([0]),"invalid cursor and completed blocks normalized on import");
+        var d=new TextTools.Diagnostics();
+        var lines=TextTools.Parse("Открою песни.\r**@ПЕСНИ**\rНа главную.\r@ГЛАВНАЯЯ",d);
+        check(d.Invalid==1&&d.FirstLine==4&&lines.Count==2&&lines[0].Action=="@ПЕСНИ"&&lines[1].Action=="","unknown command after bold tag and CR-only newlines");
+        var many=TextTools.Parse("```text\nРаз\n@ПЕСНИ\n```\n```\nДва\n```\nТри");
+        check(many.Select(c=>c.Text).SequenceEqual(new[]{"Раз","Два","Три"})&&many[0].Action=="@ПЕСНИ","multiple GPT blocks plus closing words retained");
+        var repeat=new TextTools.Diagnostics();
+        TextTools.Parse("Раз\n@ПЕСНИ\n@ГЛАВНАЯ\n## ЭКРАН\nДальше\n@АРТИСТ",repeat);
+        check(repeat.Invalid==2&&repeat.FirstLine==3,"repeated and screen tags counted separately");
+    }
+
+    static void CheckSideBySide(string root,Action<bool,string> check){
+        var test=Path.Combine(root,"side-by-side");
+        var old=Directory.CreateDirectory(Path.Combine(test,"Sufler5")).FullName;
+        var p=new Project{Title="Зима",Script="Раз два три.\nЧетыре пять шесть."};
+        var src=new Library{Projects=[p],Font=64,PresenterQuietMs=1250,Device="Старый микрофон"};
+        var files=new Dictionary<string,byte[]>{
+            ["projects.json"]=JsonSerializer.SerializeToUtf8Bytes(src,Library.Json),
+            ["projects.json.bak"]=JsonSerializer.SerializeToUtf8Bytes(new Library(),Library.Json),
+            ["quick.json"]=JsonSerializer.SerializeToUtf8Bytes(new Project{Script="Короткий текст"},Library.Json),
+            ["unsaved.json"]=JsonSerializer.SerializeToUtf8Bytes(new Project{Script="Черновик"},Library.Json),
+            ["chrome-map.dat"]=[6,8,15]
+        };
+        foreach(var f in files)File.WriteAllBytes(Path.Combine(old,f.Key),f.Value);
+        var store=new LibraryStore(test);
+        var db=store.Load();
+        var item=db.Projects.Single();
+        check(store.Folder==Path.Combine(test,"Sufler54")&&store.SnapshotFolder==Path.Combine(store.Folder,"Backup-5.3")&&
+              db.Font==64&&db.PresenterQuietMs==1250&&db.Device==src.Device&&item.Id==p.Id&&store.LoadQuick()=="Короткий текст"&&store.LoadDraft()?.Script=="Черновик"&&
+              files.All(pair=>File.ReadAllBytes(Path.Combine(store.Folder,pair.Key)).SequenceEqual(pair.Value)),
+              "5.3 migration preserves library, drafts, settings and map byte for byte");
+        Task pending=Task.CompletedTask;
+        for(int i=0;i<99;i++){
+            item.At=1;item.Word=i%3;pending=store.SaveProgress(item,72);
+        }
+        pending.GetAwaiter().GetResult();
+        var recovered=new LibraryStore(test).Load();
+        check(recovered.Projects.Single().At==1&&recovered.Projects.Single().Word==2&&recovered.Font==72&&
+           File.ReadAllBytes(store.FilePath).SequenceEqual(files["projects.json"])&&new FileInfo(Path.Combine(store.Folder,"progress.json")).Length<512,
+            "last confirmed cursor recovered without rewriting library");
+        item.At=0;item.Word=1;
+        var writing=store.SaveProgress(item,74);
+        item.Word=2;
+        store.Save(db);
+        check(writing.IsCompleted&&store.Load().Projects.Single().Word==2&&!File.Exists(Path.Combine(store.Folder,"progress.json")),
+            "final full save drains pending cursor and wins");
+        db.Projects.Clear();store.Save(db);store.ClearDraft();
+        check(new LibraryStore(test).Load().Projects.Count==0&&files.All(pair=>
+            File.ReadAllBytes(Path.Combine(old,pair.Key)).SequenceEqual(pair.Value)&&
+            File.ReadAllBytes(Path.Combine(store.SnapshotFolder,pair.Key)).SequenceEqual(pair.Value)),
+            "5.3 profile and protected snapshot isolated from 5.4 changes");
+        var marker=Path.Combine(root,"marker-only");
+        Directory.CreateDirectory(Path.Combine(marker,"Sufler4"));
+        File.WriteAllText(Path.Combine(marker,"Sufler4",".initialized"),"Sufler4");
+        Directory.CreateDirectory(Path.Combine(marker,"Sufler3"));
+        File.WriteAllBytes(Path.Combine(marker,"Sufler3","projects.json"),files["projects.json"]);
+        var migrated=new LibraryStore(marker);
+        check(migrated.Load().Projects.Single().Id==p.Id&&migrated.Notice.Contains("профиле"),"marker alone does not hide an existing library");
     }
 
     static void CheckAutosaves(string root,Action<bool,string> check){

@@ -1,4 +1,5 @@
 using System.IO;
+using System.IO.Compression;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -30,6 +31,7 @@ public sealed class Library {
     public int Fade {get;set;} = 1;
     public int Mark {get;set;}
     public string Device {get;set;} = "";
+    public string DeviceId {get;set;} = "";
     public bool Tips {get;set;} = true;
     public int PresenterQuietMs {get;set;} = 950;
     public bool Next {get;set;} = true;
@@ -45,6 +47,17 @@ public sealed class Library {
     public static string Notice => Store.Notice;
     public static readonly JsonSerializerOptions Json = new(){WriteIndented=true,Encoder=JavaScriptEncoder.Create(UnicodeRanges.All),PropertyNameCaseInsensitive=true};
     public void Save() => Store.Save(this);
+    internal Task SaveProgress(Project p)=>Store.SaveProgress(p,Font);
+    internal static void NormalizePosition(Project p){
+        p.Done??=new();
+        if(p.At==0&&p.Word==0&&p.Done.Count==0)return;
+        var cues=TextTools.Parse(p.Script);
+        if(p.At<0||p.At>=cues.Count)p.Word=0;
+        p.At=Math.Clamp(p.At,0,Math.Max(0,cues.Count-1));
+        p.Word=cues.Count==0?0:Math.Clamp(p.Word,0,Math.Max(0,MatchRu.Words(cues[p.At].Text).Length-1));
+        var blocks=cues.Select(c=>c.Block).ToHashSet();
+        p.Done=p.Done.Where(blocks.Contains).Distinct().ToList();
+    }
     public static Library Load() => Store.Load();
     public static Project LoadDraft() => Store.LoadDraft();
     public static void SaveDraft(Project draft) => Store.SaveDraft(draft);
@@ -78,34 +91,134 @@ public sealed class Library {
                 ps.Add(new Project{Title=title,Script=s.ToString()});
             }
         }else ps=JsonSerializer.Deserialize<Library>(raw,Json)?.Projects;
-        if(ps==null||ps.Count==0||ps.Count>500||ps.Any(p=>p==null||string.IsNullOrWhiteSpace(p.Title)||p.Title.Length>160||p.Script==null||p.Script.Length>150000))throw new InvalidDataException("Файл не содержит подходящих проектов.");
-        foreach(var p in ps){p.Id=Guid.NewGuid();p.Done??=new();p.Changed=DateTime.Now;}
+        if(ps==null||ps.Count==0||ps.Count>ProjectArchive.MaxProjects||ps.Any(p=>p==null||string.IsNullOrWhiteSpace(p.Title)||p.Title.Length>160||p.Script==null||p.Script.Length>150000))throw new InvalidDataException("Файл не содержит подходящих проектов.");
+        foreach(var p in ps){NormalizePosition(p);p.Id=Guid.NewGuid();p.Changed=DateTime.Now;}
         return ps;
     }
 }
+// A small backup stays a normal JSON. Every larger archive contains independently
+// importable JSON parts. Validation uses the same reader as both import dialogs.
+internal static class ProjectArchive {
+    public const int MaxProjects=10_000;
+    const int PartSize=50_000_000,MaxBytes=256_000_000;
+    static readonly byte[] Prefix="{\"Projects\":["u8.ToArray(),Suffix="]}"u8.ToArray();
+    internal static List<byte[]> Prepare(List<Project> projects){
+        if(projects.Count==0)throw new InvalidDataException("Нет сохранённых проектов. Сначала сохрани черновик в «Мои проекты».");
+        var parts=new List<byte[]>();
+        using var chunk=new MemoryStream();
+        int count=0;
+        void Finish(){
+            chunk.Write(Suffix);
+            parts.Add(chunk.ToArray());
+            chunk.SetLength(0);
+            count=0;
+        }
+        foreach(var p in projects){
+            var raw=JsonSerializer.SerializeToUtf8Bytes(p,Library.Json);
+            if(raw.Length+Prefix.Length+Suffix.Length>PartSize)
+                throw new InvalidDataException("Один проект превышает размер части архива.");
+            if(count>=500||chunk.Length+1+raw.Length+Suffix.Length>PartSize)Finish();
+            if(count++==0)chunk.Write(Prefix);else chunk.WriteByte((byte)',');
+            chunk.Write(raw);
+        }
+        Finish();
+        return parts;
+    }
+    public static bool Separate(List<byte[]> parts,int count)=>count>MaxProjects||parts.Sum(p=>(long)p.Length)>MaxBytes;
+    static string Part(int n)=>$"Projects-{n:D5}.json";
+    public static void Save(string path,List<byte[]> parts,List<Project> expected){
+        string temp=Path.Combine(Path.GetDirectoryName(path),Guid.NewGuid()+".tmp");
+        try{
+            using(var stream=new FileStream(temp,FileMode.CreateNew,FileAccess.ReadWrite,FileShare.None)){
+                if(parts.Count==1)stream.Write(parts[0]);
+                else{
+                    using var zip=new ZipArchive(stream,ZipArchiveMode.Create,true);
+                    for(int i=0;i<parts.Count;i++){
+                        using var target=zip.CreateEntry(Part(i+1),CompressionLevel.Fastest).Open();
+                        target.Write(parts[i]);
+                    }
+                }
+                stream.Flush(true);
+            }
+            // Reopen the actual staged file before replacing a user's backup.
+            int index=0;
+            foreach(var part in ReadParts(temp,parts.Count>1,true)){
+                foreach(var p in part){
+                    if(index>=expected.Count||p.Title!=expected[index].Title||p.Script!=expected[index].Script)
+                        throw new InvalidDataException("Данные не совпали при проверке архива.");
+                    index++;
+                }
+            }
+            if(index!=expected.Count)throw new InvalidDataException("Не все проекты попали в архив.");
+            File.Move(temp,path,true);
+        }finally{File.Delete(temp);}
+    }
+    public static List<Project> Load(string path)=>ReadParts(path,string.Equals(Path.GetExtension(path),".zip",StringComparison.OrdinalIgnoreCase),false)
+        .SelectMany(part=>part).ToList();
+    static IEnumerable<List<Project>> ReadParts(string path,bool zipped,bool verifying){
+        using var input=File.OpenRead(path);
+        if(!zipped){
+            if(input.Length>MaxBytes)throw new InvalidDataException("Размер JSON превышает 256 МБ.");
+            var bytes=new byte[(int)input.Length];
+            input.ReadExactly(bytes);
+            yield return Library.Import(LibraryStore.StrictText(bytes));
+            yield break;
+        }
+        const string limit="Распакуй ZIP и добавь файлы Projects по очереди через «Импорт JSON».";
+        if(!verifying&&input.Length>MaxBytes+1_000_000)throw new InvalidDataException(limit);
+        using var archive=new ZipArchive(input,ZipArchiveMode.Read);
+        if(archive.Entries.Count==0)throw new InvalidDataException("Архив пуст.");
+        long size=0,projects=0;
+        int i=0;
+        foreach(var entry in archive.Entries){
+            if(entry.FullName!=Part(++i)||entry.Length is <=0 or >PartSize)
+                throw new InvalidDataException("Выбери ZIP с проектами Суфлёра или отдельный JSON.");
+            size+=entry.Length;
+            if(!verifying&&size>MaxBytes)throw new InvalidDataException(limit);
+            var bytes=new byte[(int)entry.Length];
+            using var src=entry.Open();
+            src.ReadExactly(bytes);
+            if(src.ReadByte()!=-1)throw new InvalidDataException("Размер части архива не совпал.");
+            var part=Library.Import(LibraryStore.StrictText(bytes));
+            projects+=part.Count;
+            if(!verifying&&projects>MaxProjects)throw new InvalidDataException(limit);
+            yield return part;
+        }
+    }
+}
+
 // Separate store instances keep the smoke test away from the user's real profile.
 internal sealed class LibraryStore {
-    readonly string v2,v3,v4;
+    readonly string v2,v3,v4,v5;
     static readonly string[] Sources={"projects.json","projects.json.bak","unsaved.json","unsaved.json.bak","quick.json","quick.json.bak"};
-    string Snapshot4=>Path.Combine(Folder,"Backup-4.3.1");
-    bool UseV4=>Directory.Exists(Snapshot4)||(!Directory.Exists(Snapshot2)&&!Directory.Exists(Snapshot3)
-        &&(Sources.Any(n=>File.Exists(Path.Combine(v4,n)))||File.Exists(Path.Combine(v4,".initialized"))||File.Exists(Path.Combine(v4,"chrome-map.dat"))));
-    string Snapshot3=>Path.Combine(Folder,"Backup-3.0");
-    string Snapshot2=>Path.Combine(Folder,"Backup-2.1");
-    // Never mix projects or drafts from two profiles. A partial snapshot fixes the source
-    // across a restart, even if the user installed another version in the meantime.
-    bool UseV3=>Directory.Exists(Snapshot3)||(!Directory.Exists(Snapshot2)&&Sources.Any(n=>File.Exists(Path.Combine(v3,n))));
+    static readonly string[] WithMap=[..Sources,"chrome-map.dat"];
     public string Folder {get;}
     public string FilePath => Path.Combine(Folder,"projects.json");
     public string DraftPath => Path.Combine(Folder,"unsaved.json");
-    public string SnapshotFolder => UseV4?Snapshot4:UseV3?Snapshot3:Snapshot2;
+    public string SnapshotFolder => MigrationSource().Snapshot;
     string Marker => Path.Combine(Folder,".initialized");
     public string Notice {get;private set;}="";
     public LibraryStore(string songwriter){
         v2=Path.Combine(songwriter,"Sufler");
         v3=Path.Combine(songwriter,"Sufler3");
         v4=Path.Combine(songwriter,"Sufler4");
-        Folder=Path.Combine(songwriter,"Sufler5");
+        v5=Path.Combine(songwriter,"Sufler5");
+        Folder=Path.Combine(songwriter,"Sufler54");
+    }
+    // A marker alone has no content. A real empty projects.json, on the other
+    // hand, must be respected, since the user may have deleted everything.
+    (string Origin,string Snapshot,string Version,string[] Names) MigrationSource(){
+        var sources=new (string Origin,string Snapshot,string Version,string[] Names)[]{
+            (v5,Path.Combine(Folder,"Backup-5.3"),"5.x",WithMap),
+            (v4,Path.Combine(Folder,"Backup-4.3.1"),"4",WithMap),
+            (v3,Path.Combine(Folder,"Backup-3.0"),"3",Sources),
+            (v2,Path.Combine(Folder,"Backup-2.1"),"2.1",Sources[..4])
+        };
+        // Pin the same source after an interruption. Never merge two profiles.
+        foreach(var src in sources)if(Directory.Exists(src.Snapshot))return src;
+        foreach(var src in sources)
+            if(src.Names.Any(name=>File.Exists(Path.Combine(src.Origin,name))))return src;
+        return sources[^1];
     }
     void Report(string note){
         if(!Notice.Contains(note))Notice+=(Notice.Length==0?"":"\n")+note;
@@ -145,7 +258,58 @@ internal sealed class LibraryStore {
         }
         Atomic(path,bytes);
     }
-    public void Save(Library data)=>Write(FilePath,data);
+    // During a take keep a single compact cursor file. Only immutable values
+    // cross the dispatcher boundary. The most recent update wins while busy.
+    sealed record Cursor(Guid Id,DateTime Revision,int At,int Word,double Font);
+    string CursorPath=>Path.Combine(Folder,"progress.json");
+    readonly object cursorGate=new();
+    Cursor nextCursor;
+    Task cursorTask=Task.CompletedTask;
+    bool writing;
+    public Task SaveProgress(Project project,double font){
+        lock(cursorGate){
+            nextCursor=new(project.Id,project.Changed,project.At,project.Word,font);
+            if(!writing){
+                writing=true;
+                cursorTask=Task.Run(()=>{
+                    while(true){
+                        Cursor update;
+                        lock(cursorGate){
+                            update=nextCursor;nextCursor=null;
+                            if(update==null){writing=false;return;}
+                        }
+                        try{Write(CursorPath,update);}
+                        catch{lock(cursorGate)writing=false;throw;}
+                    }
+                });
+            }
+            return cursorTask;
+        }
+    }
+    public void Save(Library data){
+        // Invoked on the owner thread on close, project switch or explicit edits.
+        // This full save includes the latest in-memory position even after an I/O failure.
+        try{cursorTask.GetAwaiter().GetResult();}
+        catch(Exception e)when(e is IOException or UnauthorizedAccessException){}
+        Write(FilePath,data);
+        try{File.Delete(CursorPath+".bak");File.Delete(CursorPath);}
+        catch(Exception e)when(e is IOException or UnauthorizedAccessException){
+            Report("Не удалось очистить временную позицию чтения.");
+        }
+    }
+    void RestoreProgress(Library data){
+        if(!Exists(CursorPath))return;
+        try{
+            var current=TryRead<Cursor>(CursorPath)??TryRead<Cursor>(CursorPath+".bak");
+            if(current==null){Report("Открыта позиция из библиотеки. Временная позиция повреждена.");return;}
+            var target=data.Projects.FirstOrDefault(p=>p.Id==current.Id&&p.Changed==current.Revision);
+            if(target==null||File.GetLastWriteTimeUtc(CursorPath)<File.GetLastWriteTimeUtc(FilePath))return;
+            target.At=current.At;target.Word=current.Word;Library.NormalizePosition(target);
+            data.Font=Math.Clamp(current.Font,24,104);
+        }catch(Exception e)when(e is IOException or UnauthorizedAccessException){
+            Report("Открыта последняя позиция из библиотеки.");
+        }
+    }
     public void SaveDraft(Project draft)=>Write(DraftPath,draft);
     string QuickPath=>Path.Combine(Folder,"quick.json");
     public string LoadQuick()=>ReadDraft(QuickPath,"Быстрый старт")?.Script??"";
@@ -171,6 +335,16 @@ internal sealed class LibraryStore {
         new UTF32Encoding(false,true,true),new UTF32Encoding(true,true,true),
         new UnicodeEncoding(false,true,true),new UnicodeEncoding(true,true,true)
     };
+    internal static string StrictText(ReadOnlySpan<byte> bytes){
+        try{
+            foreach(var enc in LegacyUnicode)
+                if(bytes.StartsWith(enc.Preamble))return enc.GetString(bytes[enc.Preamble.Length..]);
+            if(bytes.StartsWith(Encoding.UTF8.Preamble))bytes=bytes[Encoding.UTF8.Preamble.Length..];
+            return new UTF8Encoding(false,true).GetString(bytes);
+        }catch(DecoderFallbackException e){
+            throw new InvalidDataException("Архив содержит повреждённый текст. Выбери исправный файл UTF-8 или Unicode с меткой кодировки.",e);
+        }
+    }
     static T Decode<T>(ReadOnlySpan<byte> bytes){
         foreach(var enc in LegacyUnicode)
             if(bytes.StartsWith(enc.Preamble))
@@ -187,7 +361,7 @@ internal sealed class LibraryStore {
             if(data is Project p&&!Valid(p))return null;
             if(data is Library db){
                 if(db.Projects==null||!db.Projects.All(Valid))return null;
-                db.Device??="";db.Pronunciation??="";
+                db.Device??="";db.DeviceId??="";db.Pronunciation??="";
                 db.Mark=Math.Clamp(db.Mark,0,2);db.Fade=Math.Clamp(db.Fade,0,2);
                 db.Font=Math.Clamp(db.Font,24,104);
             }
@@ -219,13 +393,23 @@ internal sealed class LibraryStore {
     static bool Exists(string path)=>File.Exists(path)||File.Exists(path+".bak");
     void Migrate(){
         // Only data files are eligible. No automation permission is imported.
-        bool five=UseV4, latest=UseV3;
-        string legacy=five?v4:latest?v3:v2, folder=five?Snapshot4:latest?Snapshot3:Snapshot2;
-        var names=five?Sources.Append("chrome-map.dat").ToArray():latest?Sources:Sources[..4];
+        var (legacy,folder,version,names)=MigrationSource();
+        if(legacy!=v5&&File.Exists(Path.Combine(v5,".initialized"))||
+           legacy!=v5&&legacy!=v4&&File.Exists(Path.Combine(v4,".initialized")))
+            Report("В более новом профиле нет данных. Проверена предыдущая библиотека.");
+        if(!Exists(Path.Combine(legacy,"projects.json"))){
+            foreach(var other in new[]{v5,v4,v3,v2}.SkipWhile(v=>v!=legacy).Skip(1)){
+                if(!Exists(Path.Combine(other,"projects.json")))continue;
+                Report("В другой версии есть проекты. Для переноса выбери «Импорт JSON» и файл из "+other);
+                break;
+            }
+        }
         foreach(var name in names){
             string source=Path.Combine(legacy,name),snapshot=Path.Combine(folder,name);
             if(!File.Exists(snapshot)&&File.Exists(source)){
-                if(name=="chrome-map.dat"&&new FileInfo(source).Length>20*1024*1024)continue;
+                if(name=="chrome-map.dat"&&new FileInfo(source).Length>20*1024*1024){
+                    Report("Старая карта больше 20 МБ. Оригинал сохранён. Повтори изучение сайта.");continue;
+                }
                 Atomic(snapshot,File.ReadAllBytes(source));
             }
             if(File.Exists(snapshot)&&!File.GetAttributes(snapshot).HasFlag(FileAttributes.ReadOnly))
@@ -237,15 +421,15 @@ internal sealed class LibraryStore {
             string target=Path.Combine(Folder,name);
             if(File.Exists(snapshot)&&!File.Exists(target))Atomic(target,File.ReadAllBytes(snapshot));
         }
-        Report("Данные версии "+(five?"4":latest?"3":"2.1")+" скопированы. Оригиналы остались на месте.");
+        Report("Данные версии "+version+" скопированы. Оригиналы остались на месте.");
     }
     public Library Load(){
         if(!File.Exists(Marker)){
             if(Directory.Exists(SnapshotFolder)||(!Exists(FilePath)&&!Exists(DraftPath)&&!Exists(QuickPath)))Migrate();
-            Atomic(Marker,Encoding.UTF8.GetBytes("Sufler5"));
+            Atomic(Marker,Encoding.UTF8.GetBytes("Sufler54"));
         }
         var db=Read<Library>(FilePath,"Список проектов");
-        if(db!=null)return db;
+        if(db!=null){RestoreProgress(db);return db;}
         if(Exists(FilePath))
             throw new InvalidDataException("Не удалось прочитать проекты и резервную копию. Файлы оставлены без изменений.");
         return new Library();
@@ -279,30 +463,39 @@ public static class TextTools {
 
 Если я прошу управлять голосом без меток, пиши команду отдельной короткой репликой. Примеры — «Открываю Песни», «Нажимаю Все функции» или «Наведи курсор на Песни». Отдели объяснение паузой. В подсказке попроси дождаться «Слушаю». Не добавляй метки @ в таком сценарии.
 
-Если я прошу автопрогон в Суфлёре 5.3.0, подготовь один сценарий для проверки и записи. Веди по реальному пути на сайте. На одну реплику ставь не более одной метки. Прогон без микрофона проверяет только действия. При записи ведущий управляет темпом голосом.
+Если я прошу автопрогон в Суфлёре 5.4.0, подготовь один сценарий для проверки и записи. Веди по реальному пути на сайте. На одну реплику ставь не более одной метки. Прогон без микрофона проверяет только действия. При записи ведущий управляет темпом голосом.
 Учитывай выбранную глубину показа. Краткий обзор включает главные функции и два или три характерных оформления. Стандартный обзор включает основные настройки и полезные примеры. Подробное обучение показывает все необходимые кнопки и параметры по порядку. По умолчанию выбери стандартный обзор.
 В заголовке ручного шага укажи категорию. Пример заголовка
 ## ЭКРАН | [обязательно] Выбор файла
 Используй [обязательно], если без действия нельзя идти дальше, [необязательно] для иллюстрации, [подготовка] для заранее подготовленного примера, [ведущий] для живого участия, [подтверждение] для решения о расходах или необратимой операции. Перед обязательным шагом объясни, что должно появиться. После шага вернись к ГОЛОС. Не автоматизируй оплату, создание, публикацию, удаление или отправку. Не обещай неподтверждённых подарков.
 
-Для показа по меткам в Chrome ставь одну метку отдельной строкой сразу после нужной реплики. Перед репликой с действием кратко подскажи, что произойдёт. Например, после фразы о песнях поставь @ПЕСНИ. После выбора трека поставь @ТРЕК. После открытия меню поставь @ПОДЕЛИТЬСЯ. Чтобы показать другие элементы, используй без изменений метки из карты приложения. Метка @МАРШРУТ из изученной карты проводит мышь с главной страницы через меню до цели без нажатия на неё. Копируй код целиком из файла ведущего. Метка @ПОКАЗАТЬ с путём и подписью наводит курсор без клика. Метки в разделе ЭКРАН не работают. Не выдумывай команды или кнопки. Личные файлы, оплату, публикацию и отправку оставляй ведущему.";
+Для автоматического показа ведущий читает реплику перед меткой целиком. Оставь на ней одну короткую мысль и отдели её от вольного рассказа. Для показа по меткам в Chrome ставь одну метку отдельной строкой сразу после нужной реплики. Перед репликой с действием кратко подскажи, что произойдёт. Например, после фразы о песнях поставь @ПЕСНИ. После выбора трека поставь @ТРЕК. После открытия меню поставь @ПОДЕЛИТЬСЯ. Чтобы показать другие элементы, используй без изменений метки из карты приложения. Метка @МАРШРУТ из изученной карты проводит мышь с главной страницы через меню до цели без нажатия на неё. Копируй код целиком из файла ведущего. Метка @ПОКАЗАТЬ с путём и подписью наводит курсор без клика. Метки в разделе ЭКРАН не работают. Не выдумывай команды или кнопки. Личные файлы, оплату, публикацию и отправку оставляй ведущему.";
     static readonly HashSet<string> Actions = new(("@НАВЕСТИ @ГЛАВНАЯ @ФОТО_AI @ФОТОКОНКУРС @ПРАВИЛА @ДАТЫ @КОНКУРС_НАЗАД @СОЗДАТЬ_КАРТИНКУ @КВАДРАТ @МОДЕЛЬ @ШАБЛОНЫ @ОПИСАНИЕ @МОИ_РАБОТЫ @ПОДТВЕРЖДЕНИЕ @ЧЕСТНОСТЬ @ПРОГРЕСС @РЕЙТИНГ @ЗАКРЫТЬ_КОНКУРС @БЫСТРЫЙ_ДОСТУП @АРТИСТ @ПРОФИЛЬ @ТРЕКИ_АРТИСТА @ОТКРЫТЬ_СТРАНИЦУ @ПЕСНИ @ТРЕК @ПОДЕЛИТЬСЯ @НАВЕСТИ_ПОДАРОК @НАВЕСТИ_СТОРИС @НАВЕСТИ_СТРАНИЦА @ПОДАРОК @ФОТО @ТЕКСТ @ЦВЕТ @ПАЛИТРА_1 @ПОДОБРАТЬ_ПО_ФОТО @ПАЛИТРА_3 @ФОРМА @КРУГ @КВАДРАТ_ФОТО @СЕРДЦЕ @ОВАЛ @ВИНИЛ_ФОТО @POLAROID @ШРИФТ @РУКОПИСНЫЙ @ДЕКОРАТИВНЫЙ @ЭФФЕКТЫ @БЕЗ_ЭФФЕКТА @СНЕГ @ДОЖДЬ @ИСКРЫ @ПЫЛЬ @ЛЕПЕСТКИ @СЕРДЕЧКИ @ВИЗУАЛИЗАТОР @ВОЛНА @СТОЛБИКИ @КОЛЬЦО @ЭКВАЛАЙЗЕР @ИЗБРАННОЕ_НАВЕСТИ @ОТКРЫТИЕ @КОНВЕРТ @КОРОБКА @ЗАНАВЕС @ШАРЫ @К_ОФОРМЛЕНИЮ @ССЫЛКА_НАВЕСТИ @СТОРИС @ДИЗАЙН @КЛИП @СТРОКИ @ВИНИЛ @СТРАНИЦА_ПЕСНИ @БИЛЕТ @НЕОН @УЛУЧШИТЬ_ЗВУЧАНИЕ @ИНСТРУМЕНТАЛ @ВСЕ_ФУНКЦИИ @КЛОНИРОВАТЬ_ГОЛОС @СКАЧАТЬ_НАВЕСТИ @ЗАКРЫТЬ_МЕНЮ @ПУБЛИКАЦИЯ @ЗАГРУЗИТЬ_НАВЕСТИ @МОИ_РЕЛИЗЫ_НАВЕСТИ @МЕДИА @ЧАРТЫ @ТАРИФЫ @ЗАРАБОТАТЬ @СОЗДАТЬ_ПЕСНЮ @СОЗДАТЬ_КАВЕР @СТИХИ @ОБРЕЗАТЬ_ПЕСНЮ @УБРАТЬ_ВОКАЛ @ТОНАЛЬНОСТЬ @КАРАОКЕ @ВИДЕООБЛОЖКА @СТЕМЫ @ИЗОБРАЖЕНИЯ @НОВОГОДНЯЯ_ОТКРЫТКА @СТИКЕР @ОТКРЫТКА_GIF @ОТКРЫТКА_УЧИТЕЛЮ @ОТКРЫТКА_ПАПЕ @ОТКРЫТКА_БАБУШКЕ_И_ДЕДУШКЕ @ОТКРЫТКА_ХЭЛЛОУИН @ГЕНЕРАЦИЯ_ВИДЕО @ВИДЕО_ДЕДА_МОРОЗА @МУЛЬТИК @ВИДЕОШАБЛОНЫ @ОЖИВИТЬ_ФОТО @НЕЙРОАВАТАР @ПОЮЩЕЕ_ФОТО @ОЖИВИТЬ_РИСУНОК @СУБТИТРЫ @ОЗВУЧИТЬ_ТЕКСТ @МОИ_ТЕКСТЫ @ЧАРТЫ_НЕДЕЛИ @СТУДИЯ_ВОКАЛ @СТУДИЯ_МУЗЫКА @ЗАКРЫТЬ_СТУДИЮ @ВЫДЕЛИТЬ_ВОКАЛ @ВЫДЕЛИТЬ_МАСТЕРИНГ @ВЫДЕЛИТЬ_БАС @ВЫДЕЛИТЬ_БАЛАНС @ВЫДЕЛИТЬ_ОБЪЁМ @ВЫДЕЛИТЬ_ОРИГИНАЛ").Split(' '),StringComparer.Ordinal);
     public static bool RouteTag(string s)=>s!=null&&Regex.IsMatch(s,@"\A@МАРШРУТ [0-9A-F]{16}\z");
     public static bool HoverTag(string s)=>s!=null&&s.Length<=260&&Regex.IsMatch(s,@"^@ПОКАЗАТЬ /webapp(?:/[a-zA-Z0-9_-]+)*/? \| [^|\p{Cc}\p{Cf}]{1,160}\z");
-    public static string Strip(string input){
-        var a=Regex.Match(input,@"(?ms)^\s*\x60{3}[^\n]*\n(.*?)^\s*\x60{3}\s*$");
-        return (a.Success?a.Groups[1].Value:input).Replace("\r","").Replace("**","").Replace("\u200b","").Trim();
-    }
+    // Keep line numbers stable across Markdown, CRLF and old CR-only files.
+    // A code fence is just a boundary. Never discard the surrounding script.
+    public static string Strip(string input)=>input.ReplaceLineEndings("\n").Replace("**","").Replace("\u200b","");
+    static bool Fence(string line)=>line.StartsWith("\x60\x60\x60",StringComparison.Ordinal);
     public static string Title(string script){
-        var t=Strip(script).Split('\n').FirstOrDefault(x=>x.StartsWith("# "))?.TrimStart('#',' ')??Strip(script).Split('\n').FirstOrDefault(x=>!x.TrimStart().StartsWith(">")&&!x.TrimStart().StartsWith("#")&&!x.TrimStart().StartsWith("@")&&x.Trim().Length>0)?.Trim()??"";
+        var t=Strip(script).Split('\n').FirstOrDefault(x=>x.StartsWith("# "))?.TrimStart('#',' ')??Strip(script).Split('\n').FirstOrDefault(x=>!Fence(x.TrimStart())&&!x.TrimStart().StartsWith(">")&&!x.TrimStart().StartsWith("#")&&!x.TrimStart().StartsWith("@")&&x.Trim().Length>0)?.Trim()??"";
         return t.Length>65?t.Substring(0,62)+"…":t;
     }
-    public static List<Cue> Parse(string script){
+    internal sealed class Diagnostics {
+        public int Invalid,FirstLine,Fences;
+        public string Reason="";
+        public void Reject(int line,string reason){
+            if(Invalid++==0){FirstLine=line;Reason=reason;}
+        }
+        public string Issue=>Invalid==0?"":$"Ошибок в метках — {Invalid}. Строка {FirstLine}. {Reason}";
+    }
+    public static List<Cue> Parse(string script)=>Parse(script,null);
+    internal static List<Cue> Parse(string script,Diagnostics diagnostics){
         List<Cue> result=new();
         string section="Начало",hint="";bool screen=false;int block=0;
-        Cue previousSpoken=null;
+        Cue previousSpoken=null;int number=0;
         foreach(var raw in Strip(script).Split('\n')){
-            string line=raw.Trim();
+            number++;string line=raw.Trim();
             if(line=="")continue;
             // Metadata belongs only to the preceding spoken line, never to screen actions,
             // notes or other metadata. An invalid or repeated directive consumes its slot.
@@ -313,9 +506,12 @@ public static class TextTools {
                 if(target!=null&&(HoverTag(line)||RouteTag(line)))target.Action=line;
                 else if(target!=null&&Actions.Contains(action))
                     target.Action=action;
+                else diagnostics?.Reject(number,screen?"В разделе ЭКРАН команды не выполняются.":
+                    target==null?"Поставь одну метку после реплики.":"Неизвестная метка. Сверь её со справочником.");
                 continue;
             }
-            if(line.StartsWith("# ")||line.StartsWith("\x60\x60\x60"))continue;
+            if(Fence(line)){if(diagnostics!=null)diagnostics.Fences++;continue;}
+            if(line.StartsWith("# "))continue;
             if(line.StartsWith("##")){
                 section=line.TrimStart('#',' ');screen=section.StartsWith("ЭКРАН",StringComparison.OrdinalIgnoreCase);
                 hint="";block++;continue;

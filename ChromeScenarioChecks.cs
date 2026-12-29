@@ -25,6 +25,9 @@ static partial class ChromeDemo {
         using(var sight=RehearsalSight.Begin(200)){
             if(!(await Act("@ГЛАВНАЯ")).Already||sight.Clicks!=0)
                 throw new IOException("Already-open home must not receive any click.");
+            var probe=new Seen("/webapp/songs","","Кнопка","Песни","",true,true){Trail="@ПЕСНИ"};
+            string Probe()=>RouteStart(MustStay(b,""),[],probe,"",token);
+            if(await Inspect(Probe,token)!="ready")throw new IOException("Saved route must be available on home.");
             await Act("@ФОТОКОНКУРС");
             await Act("@МОИ_РАБОТЫ");
             await Act("@ЗАКРЫТЬ_КОНКУРС");
@@ -33,7 +36,16 @@ static partial class ChromeDemo {
             var untouched=MouseAnchor();
             if(await ResumeCheckAsync("@БИЛЕТ","",b,false,token) is "ready" or "done"||
                !Near(MouseAnchor(),untouched,0))throw new IOException("Resume should not leave songs.");
+            if(await Inspect(Probe,token)=="ready")throw new IOException("Do not rewind a partial route.");
             await Act("@ТРЕК");
+            var held=activeTrack;
+            bool OwnsMenu(string title)=>MatchesTrack(MustStay(b,""),title,token);
+            if(!await Inspect(()=>OwnsMenu("Проверка звука")&&!OwnsMenu("Без вокала"),token))
+                throw new IOException("Wrong song owner.");
+            ForgetMenu();
+            if(await Inspect(()=>OwnsMenu("Проверка звука"),token))
+                throw new IOException("Live menu ownership survived manual takeover.");
+            activeTrack=held; // read-only fixture probe above, same dialog and input generation
             await Act("@ПОДЕЛИТЬСЯ");
             await Act("@СТРАНИЦА_ПЕСНИ");
             await Act("@ДИЗАЙН");

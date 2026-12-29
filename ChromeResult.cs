@@ -141,7 +141,8 @@ static partial class ChromeDemo {
             case "closed":return !ContestPresent(page,token)&&ReadyDocument(page,token);
             case "track":return clicked?Has(page,TrackCaption):MatchesTrack(page,track,token);
             case "dismiss":return !Has(page,TrackCaption)&&!Has(page,"Как поделиться песней?")&&ReadyDocument(page,token);
-            case "formats":return Has(page,"Как поделиться песней?")&&!Has(page,TrackCaption)&&
+            case "formats":return (clicked||MatchesTrack(page,track,token,true))&&
+                Has(page,"Как поделиться песней?")&&!Has(page,TrackCaption)&&
                 Search(page.Document,By(E.AutomationIdProperty,"scPage"),token).Any(Visible);
             case "story":case "simple":case "gift":return EditorReady(page,token);
             case "tools":return ToolsExpanded(page);
@@ -177,6 +178,10 @@ static partial class ChromeDemo {
         return "Цель не найдена. Проверь раздел и доступность «"+step.Label+"».";
     }
     static void CheckResultLogic(Action<bool,string> check){
+        var revision=PresenterControl.Revision;
+        check(SameSelection(revision,"А","А",[1,2],[1,2])&&!SameSelection(revision,"А","А",[1,2],[1,3])&&
+              !SameSelection(revision-1,"А","А",[1,2],[1,2])&&!SameSelection(revision,"А","Б",[1,2],[1,2])&&
+              !SameSelection(revision,"А","А",[1,2],null),"changing a track, menu item or input generation invalidates anonymous selection");
         var option=Steps["@ВЫДЕЛИТЬ_МАСТЕРИНГ"].Match;
         check(PresetCaption("Мастеринг Сведение инструментов ✓",option)&&
             PresetCaption("МастерингВ подготовке✓",option)&&!PresetCaption("Мастеринг · списать 1 ✓",option),

@@ -73,7 +73,7 @@ static partial class ChromeDemo {
 
     // Short menus and catalogue links outside the speech command list. Check
     // the same node, origin and physical point again immediately before input.
-    static async Task VisitControl(Binding b,string path,Rule rule,string destination,CancellationToken token){
+    static async Task VisitControl(Binding b,string path,Rule rule,string destination,CancellationToken token,string action=null){
         if(!await Busy.WaitAsync(0,token).ConfigureAwait(false))throw new IOException("Другое движение уже выполняется.");
         try{
             var anchor=MouseAnchor();
@@ -97,7 +97,7 @@ static partial class ChromeDemo {
                 var t=Find(page,rule,"",b.Monitor,false,token);
                 if(t==null||!SamePage(page,target.Page)||!Same(t.Item,target.Item)||target.Name!=t.Name||
                     !t.Item.Current.IsEnabled||!AtPoint(t,true)||!ReadCurrent(page))throw new IOException("Элемент изменился. Останавливаю изучение.");
-                Click(t,token);return true;
+                Click(t,token,action);return true;
             },token).ConfigureAwait(false);
             if(destination==""){await Task.Delay(240,token).ConfigureAwait(false);return;}
             await WaitDestination(b,path,destination,token);
@@ -113,7 +113,7 @@ static partial class ChromeDemo {
         if(name=="neuroavatar"||name=="subtitles"&&compactViaHub){
             await VisitControl(b,path,CompactBack(name),"/webapp/video-hub",token);
             await RunOne("@ГЛАВНАЯ","",b,token);
-        }else await VisitControl(b,path,CompactBack(name),"/webapp/",token);
+        }else await VisitControl(b,path,CompactBack(name),HomePath,token,"@ГЛАВНАЯ");
     }
 
     public static Task<WalkSummary> ExploreAsync(Binding b,string song,Action<Discovery> update,CancellationToken token,bool studio=false)=>

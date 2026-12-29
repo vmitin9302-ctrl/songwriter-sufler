@@ -26,13 +26,13 @@ sealed partial class AppWindow {
         // route in the catalogue, never transfer UIA identity to a copy.
         if(into.TryGetValue(id,out var old)){
             if(item.Trail==null&&old.Trail!=null)item=item with{Trail=old.Trail};
-            if(item.Enabled&&item.Trail!=null&&item.Trail==old.Trail&&old.ReplayedUtc.HasValue&&
-                (!item.ReplayedUtc.HasValue||old.ReplayedUtc>item.ReplayedUtc))item=item with{ReplayedUtc=old.ReplayedUtc};
+            // A newer observation does not prove the path was followed end-to-end.
+            if(old.ObservedUtc.HasValue&&item.ObservedUtc<old.ObservedUtc)return;
         }
-        if(!item.Enabled||item.Trail==null)item=item with{ReplayedUtc=null};
+        if(!ChromeDemo.VerifiedPath(item))item=item with{ReplayedUtc=null};
         into[id]=item;
     }
-    void RememberMap(List<Seen> items){
+    void RememberMap(IEnumerable<Seen> items){
         foreach(var item in items)MergeMap(siteMemory,item);
     }
     sealed record MapRow(MapKey Key,Seen Item,string Section,string Status){
@@ -219,7 +219,7 @@ sealed partial class AppWindow {
             string path=route?.Trail==null?"":ChromeDemo.TrailTitle(route);
             string candidate=path==""?"":ChromeDemo.TrailTag(route);
             marker=candidate!=""&&disk.TryGetValue(row.Key,out var persisted)&&
-                candidate==ChromeDemo.TrailTag(persisted)&&!mapError?candidate:"";
+                candidate==ChromeDemo.TrailTag(persisted)&&ChromeDemo.VerifiedPath(persisted)&&ChromeDemo.VerifiedPath(route)&&!mapError?candidate:"";
             routePanel.Visibility=mode==1?Visibility.Visible:Visibility.Collapsed;
             routeTitle.Text=route==null?"Выбери цель для перехода с главной":
                 path==""?"Путь пока неизвестен. Нажми «Изучить сайт».":path+" → "+route.Label;
@@ -228,7 +228,7 @@ sealed partial class AppWindow {
             replay.ToolTip=candidate==""?"Для этой цели нет доступного маршрута.":routeTitle.Text+"\nС главной до цели, без нажатия на неё.";
             copyRoute.ToolTip=marker!=""?marker+"\nCtrl + Shift + C   ·   Наведение по голосу с главной":
                 candidate==""?"Для этого элемента нет метки маршрута.":
-                "Доступно для сохранённых маршрутов. Нажми «Запомнить». Поля ввода и личные данные отфильтровываются.";
+                "Сначала проверь цель кнопкой «Пройти путь».";
             label.Text=row==null?"Выбери элемент в списке":tag==""?"Для этого элемента нет метки":tag;
             detail.Text=tag.StartsWith("@ПОКАЗАТЬ ",StringComparison.Ordinal)
                 ?"Метка содержит подпись элемента. Проверь её перед вставкой в сценарий."
@@ -277,7 +277,7 @@ sealed partial class AppWindow {
                     string state="Справочник";
                     if(mode!=2){
                         state=disk.TryGetValue(key,out var stored)?
-                            stored.Trail!=null&&stored.Trail==item.Trail?(stored.ReplayedUtc.HasValue?"Путь проверен":"Есть путь"):"Сохранено":"В памяти";
+                            stored.Trail!=null&&stored.Trail==item.Trail?(ChromeDemo.VerifiedPath(stored)&&ChromeDemo.VerifiedPath(item)?"Путь проверен":!stored.Enabled?"Перепроверить":"Есть путь"):"Сохранено":"В памяти";
                         if(live.TryGetValue(key,out var latest))
                             state=mode==1&&multiplicity[key]>1?$"В окне · {multiplicity[key]}":!latest.Enabled?"Недоступно":latest.Shown?"На экране":"Вне экрана";
                     }
@@ -432,6 +432,8 @@ sealed partial class AppWindow {
                 if(!MiniSkydive.Displays().Contains(chosen)){
                     Info("Список мониторов изменился. Закрой карту и открой её заново.",Gold);return;
                 }
+                using var input=PresenterControl.Begin(handle);
+                using var watch=PresenterControl.Watch(cancel);
                 await run(cancel.Token);
             }catch(OperationCanceledException){
                 if(!closed)Info(exploring?"Изучение остановлено. В разделе «Вся карта» остались сохранённые шаги.":
@@ -456,7 +458,7 @@ sealed partial class AppWindow {
             if(withStudio&&track==""){Info("Для перехода в студию укажи точное название песни.",Gold);walkTrack.Focus();return;}
             string text=$"На мониторе {chosen.Name} открой главную Сонграйтера в Chrome. Сохрани черновики и не перекрывай окно.\n\n"+
                 path+" → "+item.Label+"\n\nСуфлёр нажмёт кнопки переходов по этому пути. На конечную цель он только наведёт курсор. "+
-                "На экране могут появиться личные данные. Во время перехода не двигай мышь. Остановка — F8."+
+                "На экране могут появиться личные данные. Мышь, прокрутка, клавиатура или F8 остановят переход."+
                 (withStudio?"\n\n"+studioNotice:"")+"\n\nПройти путь?";
             if(MessageBox.Show(window,text,"Переход к элементу",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)!=MessageBoxResult.Yes)return;
             await WithStopKey(chosen,false,async token=>{
@@ -525,6 +527,17 @@ sealed partial class AppWindow {
                     var binding=await ChromeDemo.ConnectAsync(chosen.Handle,true,token);
                     var done=await Task.Run(()=>ChromeDemo.ExploreAsync(binding,track,Show,token,includeStudio),token);
                     token.ThrowIfCancellationRequested();
+                    // Invalidate obsolete confirmations only on screens actually examined.
+                    // Preserve the path as a candidate for explicit replay, including after a partial scan.
+                    var screensRead=visited.Keys.Select(k=>(k.Path,k.State)).ToHashSet();
+                    var missing=snapshot.Where(kv=>screensRead.Contains((kv.Key.Path,kv.Key.State))&&
+                        !visited.ContainsKey(kv.Key)&&kv.Value.Enabled)
+                        .Select(kv=>kv.Value with{Enabled=false,ReplayedUtc=null}).ToArray();
+                    if(missing.Length>0){
+                        var committed=await Task.Run(()=>Persist(snapshot,missing,token),token);
+                        if(closed)return;
+                        disk=committed;RememberMap(missing);Saved();Refresh(true);
+                    }
                     summary=done;
                 }catch(OperationCanceledException){throw;}
                 catch(Exception e){

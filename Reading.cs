@@ -7,7 +7,7 @@ using System.Windows.Threading;
 namespace Studio;
 
 sealed partial class AppWindow {
-    static readonly Brush Ahead=Paint("#a6abb8"), Later=Paint("#747b8b"), ReadInk=Paint("#a78d6a");
+    static readonly Brush Ahead=Paint("#a6abb8"), Later=Paint("#8790a2"), ReadInk=Paint("#d2b587");
     readonly Dictionary<int,WrapPanel> rows=new();
     readonly TranslateTransform track=new();
     Canvas viewport;
@@ -91,7 +91,7 @@ sealed partial class AppWindow {
             foreach(TextBlock w in row.Children){
                 w.Foreground=past?ReadInk:k==n+1?Ahead:Later;
                 w.TextDecorations=past&&db.Mark==2?TextDecorations.Strikethrough:null;
-                OpacityFor(w,past?(db.Mark==0?0:.45):1,!automatic);
+                OpacityFor(w,past?(db.Mark==0?0:.66):1,!automatic);
             }
         }
         line=n;Labels();words.Clear();
@@ -129,7 +129,7 @@ sealed partial class AppWindow {
         int count=pending-basis,solid=stable-basis;
         for(int i=0;i<words.Count;i++){
             var w=words[i];bool spoken=i<solid,now=i==count&&!cues[line].Screen;
-            OpacityFor(w,spoken&&db.Mark==0?0:i<count&&i>=solid?.53:1,reset);
+            OpacityFor(w,spoken&&db.Mark==0?0:i<count&&i>=solid?.66:1,reset);
             w.Foreground=now?Gold:i<count?ReadInk:Paper;
             w.TextDecorations=spoken&&db.Mark==2?TextDecorations.Strikethrough:null;
         }

@@ -67,6 +67,38 @@ section{padding:6px}#contest{display:inline-flex;gap:6px}.spacer{height:102vh}.p
   </div>
  </div>
 </dialog>
+<button class="act" id="fixtureExpand" onclick="sessionStorage.setItem('more','yes');location.reload()">Тест навигации</button>
+<template id="extra"><div id="moreGroup">
+<a href="media.html">Медиа</a>
+<a href="pricing.html">Тарифы</a>
+<a href="earn.html">Заработать</a>
+<button class="act" onclick="location.href='create.html?mode=cover'">Создать кавер</button>
+<button data-tool class="act" onclick="location.href='create.html?mode=poems'">Создать стихи</button>
+<button data-tool class="act" onclick="location.href='trim.html'">Обрезать песню</button>
+<button data-tool class="act" onclick="location.href='pitch.html'">Изменить тональность</button>
+<button data-tool class="act" onclick="location.href='video-cover.html?tool=karaoke'">Караоке-видео</button>
+<button data-tool class="act" onclick="location.href='video-cover.html?tool=cover'">Видеообложка</button>
+<button data-tool class="act" onclick="location.href='split.html?tool=stems'">Разделить на стемы</button>
+<button class="act" onclick="location.href='photo.html'">Создать/изменить изображения</button>
+<button class="act" id="newyearPcTile" onclick="location.href='postcards.html?holiday=newyear'">Новогодняя открытка</button>
+<button class="act" id="stickerTile" onclick="location.href='photo.html?sticker=1'">Создать стикер</button>
+<button class="act" id="gifTile" onclick="location.href='gif.html'">Анимированная открытка (gif)</button>
+<button class="act" id="teacherPcTile" onclick="location.href='postcards.html?holiday=teacher'">Открытка учителю</button>
+<button class="act" id="fatherPcTile" onclick="location.href='postcards.html?holiday=father'">Открытка папе</button>
+<button class="act" id="grandPcTile" onclick="location.href='postcards.html?holiday=grandparents'">Открытка бабушке и дедушке</button>
+<button class="act" id="halloweenPcTile" onclick="location.href='postcards.html?holiday=halloween'">Открытка на Хэллоуин</button>
+<button class="act" onclick="location.href='video.html'">Генерация видео</button>
+<button class="act" id="morozVideoTile" onclick="location.href='greeting.html'">Видео от Деда Мороза</button>
+<button class="act" id="cartoonTile" onclick="location.href='cartoon.html'">Мультик про ребёнка</button>
+<button class="act" onclick="location.href='motion-control.html'">Видеошаблоны</button>
+<button class="act" onclick="location.href='live-photo.html'">Оживить фото</button>
+<button class="act" id="naTile" onclick="location.href='neuroavatar.html'">Нейроаватар</button>
+<button class="act" onclick="location.href='singing-photo.html'">Поющее фото</button>
+<button class="act" onclick="location.href='animate-drawing.html'">Оживить рисунок</button>
+<button class="act" onclick="location.href='subtitles.html'">Субтитры на видео</button>
+<button class="act" onclick="location.href='voice.html'">Озвучить текст</button>
+<button class="act" onclick="location.href='texts.html'">Мои тексты</button>
+</div></template>
 <script>
 const get=id=>document.getElementById(id)
 const dialog=get('nyDialog')
@@ -87,6 +119,12 @@ dialog.onclick=event=>{
 get('toolsToggleBtn').onclick=event=>{
  get('toolsGrid').hidden=!get('toolsGrid').hidden
  event.currentTarget.setAttribute('aria-expanded',String(!get('toolsGrid').hidden))
+}
+if(sessionStorage.getItem("more") === "yes"){
+ const template=get("extra")
+ const fragment=template.content.cloneNode(true)
+ for(const el of fragment.querySelectorAll("[data-tool]")) get("toolsGrid").append(el)
+ get("contest").closest("section").before(fragment)
 }
 </script>
 </html>

@@ -49,8 +49,40 @@ static partial class ChromeDemo {
         trace.Data.Already=true;
         trace.Data.Evidence="Состояние подтверждено до нажатия";
     }
-    static void TraceClick(){
-        if(observing.Value is {} trace)trace.Data.Clicked=true;
+    static void TraceClick(string action){
+        // Only a click on the requested target consumes its retry. A navigation
+        // prerequisite (e.g. opening Design before Neon) is checked separately.
+        if(observing.Value is {} trace&&trace.Tag==action)trace.Data.Clicked=true;
+    }
+    static void CheckTrace(Action<bool,string> check){
+        var prior=observing.Value;
+        try{
+            var data=new RehearsalObservation();
+            observing.Value=new Observation("@НЕОН",data);
+            TraceClick("@ДИЗАЙН");
+            check(!data.Clicked,"implicit tab does not consume layout retry");
+            TraceClick("@НЕОН");
+            check(data.Clicked,"direct action consumes retry");
+        }finally{observing.Value=prior;}
+    }
+    static async Task ConfirmHome(Binding b,Step step,CancellationToken token){
+        for(int i=0;i<20;i++){
+            try{
+                var home=await Inspect(()=>{
+                    var p=MustStay(b,HomePath);
+                    return AlreadyDone(p,step,"",token)?p:null;
+                },token).ConfigureAwait(false);
+                if(home!=null){
+                    ForgetMenu();
+                    RememberStudio(home,step,"");
+                    TraceSuccess("@ГЛАВНАЯ",home);
+                    RehearsalSight.Confirmed("@ГЛАВНАЯ","");
+                    return;
+                }
+            }catch(Exception ex)when(Transient(ex)){}
+            await Task.Delay(150,token).ConfigureAwait(false);
+        }
+        throw new IOException("Нажатие выполнено. Не удалось подтвердить загрузку главной страницы.");
     }
     static void TraceRetry(){
         if(observing.Value is {} trace)trace.Data.Attempts++;
@@ -83,11 +115,35 @@ static partial class ChromeDemo {
            !((ValuePattern)val).Current.IsReadOnly)
             throw new IOException("Заверши ввод и нажми за пределами поля.");
     }
+    // An interrupted saved route must start on a confirmed home page.
+    // This probe never calls Follow, clicks, scrolls or takes the user home.
+    static string RouteStart(Page page,List<Seen> rows,Seen item,string track,CancellationToken token){
+        const string missing="Не вижу начало пути. Проверь доступность раздела на главной и обнови карту.";
+        if(item==null||!item.Enabled||!ValidTrail(item.Trail))return missing;
+        if(!ScreenMatch(page.Url,HomePath)||HasModal(rows))
+            return "Закрой окна и вернись на главную Сонграйтера, затем повтори реплику маршрута.";
+        var parts=Parts(item.Trail);
+        if(parts.Any(k=>k is "@ТРЕК" or "@СТУДИЯ_ВОКАЛ")&&!SafeTitle(track))return "Для этого пути укажи точное название песни.";
+        string first=parts.FirstOrDefault();
+        if(first==null)return ReplayTarget(rows,item)!=null?"ready":missing;
+        Rule rule;
+        if(StudyTag(first)){
+            var step=Steps[first];
+            if(!step.Routes.Split(' ').Contains("home"))return missing;
+            rule=step.Match;
+        }else if(first.StartsWith('+')||first.StartsWith("V|",StringComparison.Ordinal)){
+            rule=ExtraJumps(HomePath).FirstOrDefault(item=>item.Edge==first)?.Control;
+            if(rule==null)return missing;
+        }else return FindPanel(rows,first) is {Enabled:true}?"ready":missing;
+        var control=OneTarget(page,rule,track,token);
+        return control!=null&&control.Current.IsEnabled?"ready":missing;
+    }
     // Read-only reconciliation. Never navigate to home or implicitly dismiss
     // a dialog after the presenter took over. Require two stable observations.
     public static async Task<string> ResumeCheckAsync(string tag,string track,Binding b,bool clicked,CancellationToken token){
         if(b==null)return "Проверь окно Chrome.";
         const string hold="Требуется действие ведущего. Проверь экран и текущую реплику.";
+        var route=TextTools.RouteTag(tag)?await Task.Run(()=>ResolveTrail(tag),token).ConfigureAwait(false):null;
         static bool RoleMatches(string scope,Step step)=>scope==StepScope(step);
         string prior="",priorScope="";
         Page previous=null;
@@ -103,6 +159,10 @@ static partial class ChromeDemo {
                     var rows=CheckScreen(p,token);
                     var scope=VoiceScope(rows);
                     if(!Steps.TryGetValue(tag,out var s)){
+                        if(route!=null){
+                            var status=clicked?hold:RouteStart(p,rows,route,track,token);
+                            return (p,scope,status);
+                        }
                         if(TextTools.HoverTag(tag)&&scope==""){
                             var parts=tag["@ПОКАЗАТЬ ".Length..].Split('|',StringSplitOptions.TrimEntries);
                             if(parts.Length==2&&parts[0].TrimEnd('/')==p.Url.AbsolutePath.TrimEnd('/')&&
@@ -117,9 +177,13 @@ static partial class ChromeDemo {
                     if(s.Click&&scope==targetScope&&AlreadyDone(p,s,track,token))return (p,scope,"done");
                     if(clicked)return (p,scope,"Нажатие уже отправлено. Результат не подтверждён.");
                     if(!RoleMatches(scope,s))return (p,scope,hold);
+                    if(tag=="@ГЛАВНАЯ"&&SamePage(p,compactSource)&&CompactScreens.Contains(Route(p.Url))){
+                        var back=OneTarget(p,CompactBack(Route(p.Url)),"",token);
+                        return (p,scope,back!=null&&back.Current.IsEnabled?"ready":hold);
+                    }
                     // Do not take over a manually opened menu that has no
                     // reliable track identity. The browser may hide its owner.
-                    if(scope=="Как поделиться песней"||scope==TrackCaption&&!MatchesTrack(p,track,token))
+                    if((scope is "Как поделиться песней" or TrackCaption)&&!MatchesTrack(p,track,token,scope=="Как поделиться песней"))
                         return (p,scope,"Проверь выбранный трек. Не удалось подтвердить владельца меню.");
                     var step=Adapt(s,p);
                     CheckStep(step,p,track,token);

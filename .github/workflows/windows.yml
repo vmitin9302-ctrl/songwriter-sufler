@@ -7,6 +7,9 @@ on:
       - '**.csproj'
       - '**.iss'
       - '**.ps1'
+      - '*.txt'
+      - 'global.json'
+      - 'packages.lock.json'
       - 'app.manifest'
       - 'SiteMap.tsv'
       - 'MiniSkydive/**'
@@ -14,27 +17,29 @@ on:
       - 'Fonts/**'
       - 'tests/**'
       - '.github/workflows/windows.yml'
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 permissions:
   contents: read
 concurrency:
-  group: windows-main
+  group: windows-${{ github.ref }}
   cancel-in-progress: true
 jobs:
   build:
     runs-on: windows-latest
     timeout-minutes: 32
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
         with:
-          dotnet-version: '10.0.x'
+          global-json-file: global.json
       - name: Restore and build for Windows x64
         run: ./build.ps1
         shell: pwsh
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: Sufler-Windows
           path: dist/*
@@ -42,18 +47,19 @@ jobs:
           compression-level: 0
       - name: Save diagnostics
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: build-diagnostics
           path: smoke*.txt
           if-no-files-found: ignore
   release:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     needs: build
     permissions:
       contents: write
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: Sufler-Windows
           path: dist
@@ -62,8 +68,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          tag="v5.3.0-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}"
-          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest --title "Суфлёр 5.3.0 для Windows x64 • $tag" --notes "Закрой Суфлёр и установи Sufler-Setup.exe поверх версии 5. При записи по меткам можно взять мышь и продолжить чтение. F8 остановит показ до явного разрешения. Автопрогон проверяет результат и отмечает зависимые шаги. Для студии укажи два разных точных названия треков. Доступность функций зависит от аккаунта. Установщик без цифровой подписи." dist/Sufler-Setup.exe dist/Sufler-Windows.zip dist/SHA256.txt dist/Start.txt
+          tag="v5.4.0-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}"
+          grep -Fq '5.4.0' dist/Start.txt
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest --title "Суфлёр 5.4.0 для Windows x64 • $tag" --notes "Закрой Суфлёр и запусти Sufler-Setup.exe. Установка в отдельную папку рядом с 5.3. При первом запуске копируются проекты, черновики, настройки и карта. Откат через старый ярлык «Суфлёр 5». Изменения в 5.4 остаются в отдельном профиле. При записи по меткам можно взять мышь и продолжить чтение. F8 остановит показ до явного разрешения. Автопрогон проверяет результат и отмечает зависимые шаги. Для студии укажи два разных точных названия треков. Доступность функций зависит от аккаунта. Установщик без цифровой подписи." dist/Sufler-Setup.exe dist/Sufler-Windows.zip dist/SHA256.txt dist/Start.txt
           mkdir verification
           gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern 'Sufler*' --dir verification
           (cd verification && sha256sum -c ../dist/SHA256.txt)

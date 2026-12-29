@@ -42,7 +42,7 @@ sealed class NeuralReader : IDisposable {
                 if(await p.StandardOutput.ReadLineAsync(timeout.Token).ConfigureAwait(false)!="READY")throw new IOException();
                 loaded=true;
             }
-            if(pcm==null||pcm.Length is <9600 or >640000)return null;
+            if(pcm==null||pcm.Length is <9600 or >Voice.NeuralPcmLimit)return null;
             string json=JsonSerializer.Serialize(new {pcm,expected});
             await p.StandardInput.WriteLineAsync(json.AsMemory(),timeout.Token).ConfigureAwait(false);
             await p.StandardInput.FlushAsync(timeout.Token).ConfigureAwait(false);

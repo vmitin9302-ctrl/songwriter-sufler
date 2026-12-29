@@ -12,7 +12,7 @@ sealed partial class Voice {
         public Capture Take()=>Interlocked.Exchange(ref capture,null);
         public void Dispose()=>Take()?.Close();
     }
-    sealed class Capture {
+    sealed class Capture : IDisposable {
         const int Limit=Rate*2*8;
         readonly object sync=new();
         readonly Queue<byte[]> retained=new();
@@ -115,6 +115,7 @@ sealed partial class Voice {
                 return true;
             }
         }
+        public void Dispose()=>Close();
         public void Close(Voice expected=null){
             lock(sync){
                 if(closed||expected!=null&&owner!=expected)return;
@@ -156,12 +157,14 @@ sealed partial class Voice {
         var states=new List<bool>();
         next.Playback+=states.Add;
         capture.Input(block);
+        int generation=next.epoch;
+        check(next.LiveEpoch(generation),"live decoder ready for current epoch");
         next.acceptedEpoch=next.epoch;
         check(next.CanDeliverButton,"button delivery current epoch");
         capture.Playback(true);
         capture.Input(block);
         capture.Playback(false);
-        check(!next.CanDeliverButton,"discard pending command after playback");
+        check(!next.LiveEpoch(generation)&&!next.CanDeliverButton,"discard pending command after playback");
         check(next.q.Count==1&&next.q.TryTake(out var signal)&&signal.Length==0&&next.epoch==1
             &&states.SequenceEqual([true,false]),"discard output and interrupt the old recognition epoch");
         using var cancel=next.Hold() as Carry;

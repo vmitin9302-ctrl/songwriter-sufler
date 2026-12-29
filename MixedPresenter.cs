@@ -75,6 +75,7 @@ sealed partial class AppWindow {
     // next speech window. Input events and the quiet period grant no click.
     void PresenterMoved(){
         if(plan==null)return;
+        ChromeDemo.ForgetMenu();
         CancelPreview();
         if(voice!=null||move!=null||consoleState!=null)
             SayState("Ручное управление",PresenterControl.PauseHint);
@@ -91,7 +92,7 @@ sealed partial class AppWindow {
                 if(move!=null){await Task.Delay(65);continue;}
                 var live=plan;
                 if(live.Spoken){
-                    if(project!=null&&voice!=null||consoleState!=null)SayState("Готов к продолжению");
+                    RefreshSpokenScreen();
                     return;
                 }
                 if(project==null||editing||probe||voice==null)return;

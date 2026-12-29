@@ -89,7 +89,7 @@ internal static class PresenterControl {
             current=null;
             AbortWatched();
             Register(0);
-            source.RemoveHook(Input);
+            if(!source.IsDisposed)source.RemoveHook(Input);
             Interlocked.Exchange(ref until,0);
         }
     }

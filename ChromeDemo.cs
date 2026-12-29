@@ -10,7 +10,6 @@ namespace Studio;
 
 static partial class ChromeDemo {
     static readonly SemaphoreSlim Busy=new(1,1);
-    static Target activeTrack;
     static bool SafeTitle(string s)=>!string.IsNullOrWhiteSpace(s)&&s==s.Trim()&&s.Length<=160
         &&s.Any(char.IsLetterOrDigit)&&!Regex.IsMatch(s,@"[\p{Cc}\p{Cf}]");
     static bool SongsPage(string path)=>path.TrimEnd('/')=="/webapp/songs";
@@ -28,7 +27,7 @@ static partial class ChromeDemo {
         if(testRoot!=null&&Uri.TryCreate(value,UriKind.Absolute,out var local)&&local.IsFile&&!local.IsUnc&&local.Host==""
             &&Path.GetDirectoryName(local.LocalPath)==testRoot&&Path.GetExtension(local.LocalPath)==".html"){
             var name=Path.GetFileNameWithoutExtension(local.LocalPath);
-            if(name is not ("home" or "artist" or "songs" or "photo" or "share-editor" or "story-editor" or "create" or "split" or "charts" or "voice-clone" or "help" or "publish" or "releases"))return false;
+            if(name is not ("home" or "artist" or "songs" or "photo" or "share-editor" or "story-editor" or "create" or "split" or "charts" or "voice-clone" or "help" or "publish" or "releases" or "animate-drawing" or "cartoon" or "earn" or "gif" or "greeting" or "live-photo" or "media" or "motion-control" or "neuroavatar" or "pitch" or "postcards" or "pricing" or "singing-photo" or "subtitles" or "texts" or "trim" or "video" or "video-cover" or "video-hub" or "voice"))return false;
             value="https://easysong.ru/webapp/"+(name=="home"?"":name)+local.Query;
         }
 #endif
@@ -189,7 +188,7 @@ static partial class ChromeDemo {
     [StructLayout(LayoutKind.Sequential)] struct Packet { public uint type; public Mouse mouse; }
     [DllImport("user32.dll")] static extern short GetAsyncKeyState(int key);
     [DllImport("user32.dll",SetLastError=true)] static extern uint SendInput(uint count,Packet[] packets,int size);
-    static void Click(Target target,CancellationToken token){
+    static void Click(Target target,CancellationToken token,string action=null){
         if(new[]{1,2,4,5,6,16,17,18,27,91,92}.Any(k=>GetAsyncKeyState(k)<0))
             throw new IOException("Отпусти кнопки мыши и клавиши управления.");
         if(!FocusOk(target.Page.H)||!AtPoint(target,true))throw new IOException("Окно или указатель сместились.");
@@ -203,7 +202,7 @@ static partial class ChromeDemo {
         token.ThrowIfCancellationRequested();
         GuardInput(target.Page);PresenterControl.Check();token.ThrowIfCancellationRequested();
         var n=SendInput(2,pair,Marshal.SizeOf<Packet>());
-        if(n>0)TraceClick();
+        if(n>0)TraceClick(action);
         if(n==1)SendInput(1,[pair[1]],Marshal.SizeOf<Packet>());
         if(n!=2)throw new IOException("Windows не приняла нажатие. Проверь права Chrome и суфлёра.");
     }
@@ -246,7 +245,10 @@ static partial class ChromeDemo {
         if((step.Result=="studioClosed"||step.Match.Css=="opt")&&(!Has(page,"Студийный звук")||!Has(page,"Позиция в отрывке")))
             throw new IOException("Открой бесплатное сравнение фрагмента.");
         if(step.Result=="studioClosed"||step.Match.Css=="opt")RequireStudioOwner(page,token);
-        if(step.Result=="dismiss"&&!MatchesTrack(page,track,token))throw new IOException("Меню не принадлежит выбранной песне.");
+        bool formats=step.Match.Id is "scPage" or "scStory" or "scSimple";
+        if((formats||step.Match.Kind=="share"||step.Match.Scope is "trackMenuModal" or "trackMenuList")&&
+           !MatchesTrack(page,track,token,formats))
+            throw new IOException("Не удалось подтвердить песню. Закрой меню и вернись к реплике выбора трека.");
     }
     public static Task<string> RunAsync(string action,string track,Binding b,CancellationToken token)=>
         RunBound(action,track,b,token,null);
@@ -287,9 +289,10 @@ static partial class ChromeDemo {
         if(step.Click)RehearsalSight.RequireSelection(action,track);
         if(!pointOnly&&action=="@ГЛАВНАЯ"&&compactSource is { } previous&&previous.H==b.H){
             var now=await Inspect(()=>Current(b),token).ConfigureAwait(false);
-            compactSource=null;
             if(SamePage(now,previous)){
                 await ReturnFromCompact(b,now.Url.AbsolutePath,token);
+                compactSource=null;
+                await ConfirmHome(b,step,token).ConfigureAwait(false);
                 return "Готово · Главная";
             }
         }
@@ -339,7 +342,8 @@ static partial class ChromeDemo {
             }while(watch.ElapsedMilliseconds<(step.Match.Kind=="sound"?7000:4500));
             if(target==null)throw new IOException(await Inspect(()=>MissingReason(Current(b),action,step,track,token),token).ConfigureAwait(false));
             TraceFound(action,target);
-            target=await VerifyAndAct(target,initial,step,track,b,spoken,retake,token).ConfigureAwait(false);
+            long revision=PresenterControl.Revision;
+            target=await VerifyAndAct(action,target,initial,step,track,b,spoken,retake,token).ConfigureAwait(false);
             if(!step.Click){TraceSuccess(action,target.Page);return "Указатель на «"+step.Label+"».";}
             watch.Restart();
             do{
@@ -348,10 +352,16 @@ static partial class ChromeDemo {
                 var localChange=step.Result is "tab" or "editor" or "tools" or "track" or "dismiss" or "formats";
                 await Task.Delay(localChange&&watch.ElapsedMilliseconds<450?100:215,token).ConfigureAwait(false);
                 try{
+                    MenuOwner owner=null;
                     var resultPage=await Inspect(()=>{
                         var p=Current(b);
                         if(!FocusOk(b.H))throw new IOException("Нажатие выполнено. Окно сменилось, проверь результат.");
-                        return IsExpected(p,step)&&Confirmed(p,step,target,track,token)?p:null;
+                        if(!IsExpected(p,step)||!Confirmed(p,step,target,track,token))return null;
+                        if(step.Result is "track" or "formats"){
+                            owner=CaptureOwner(p,target,track,revision,step.Result=="formats",token);
+                            if(owner==null)return null;
+                        }
+                        return p;
                     },token).ConfigureAwait(false);
                     if(resultPage!=null){
                         if(!finish||RehearsalSight.Active)KeepMouse(target.Pt);
@@ -361,8 +371,8 @@ static partial class ChromeDemo {
                         RememberStudio(resultPage,step,track);
                         TraceSuccess(action,resultPage);
                         RehearsalSight.Confirmed(action,track);
-                        if(step.Result=="track")activeTrack=target;
-                        else if(step.Result is "home" or "songs" or "formats" or "dismiss")activeTrack=null;
+                        if(owner!=null)activeTrack=owner;
+                        else if(step.Result is "home" or "songs" or "dismiss" or "story" or "simple" or "gift")ForgetMenu();
                         if(finish){
                             Volatile.Write(ref lastPassage,new Passage(b,action,target.Page.Url,resultPage,Environment.TickCount64));
                             await RestPointer(b,target,resultPage,step,token).ConfigureAwait(false);
@@ -378,7 +388,7 @@ static partial class ChromeDemo {
     }
     public static void Check(Action<bool,string> check){
         CheckPreview(check);CheckResultLogic(check);
-        CheckSpokenCatalog(check);CheckSpokenRoutes(check);ButtonListener.Check(check);
+        CheckTrace(check);CheckSpokenCatalog(check);CheckSpokenRoutes(check);ButtonListener.Check(check);
         CheckFind(check);CheckTagBindings(check);CheckWalk(check);CheckTrails(check);CheckPanels(check);CheckPlans(check);CheckGuide(check);LearnedMap.Check(check);
         check(Marshal.SizeOf<Packet>()==40,"x64 SendInput packet");
         check(Allowed("https://easysong.ru/webapp/songs",out _),"songs navigation");

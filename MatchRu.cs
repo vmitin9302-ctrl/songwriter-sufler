@@ -53,7 +53,22 @@ public static class MatchRu {
         public Word Get(string token)=>cache.TryGetValue(token,out var w)?w:cache.GetValue(token,Compile);
     }
     static volatile Vocabulary vocabulary=new(new());
-    sealed record Word(string[] Speech,string[][] Matches);
+    sealed record Word(string[] Speech,string[][] Matches,bool Required=false);
+    // Never recover across a missing fact. Match on complete lexical tokens
+    // (including written-out numbers), not arbitrary substrings of a word.
+    static readonly Regex RequiredPart=new(
+        @"^(?:не|нет|ни|без|никогда|нельзя|никак|никто|ничего|никого|никак(?:ой|их|ая|ое)|" +
+        @"н[оу]л[ьяюе]|один|одна|одно|одну|одн(?:ого|ой|ом|ому)|дв[ае]|двух|двум|тр[иёе]х?|четыр(?:е|ех)|" +
+        @"(?:пят|шест|сем|восем|девят|десят)[ьи]|одиннадцат[ьи]|двенадцат[ьи]|тринадцат[ьи]|четырнадцат[ьи]|" +
+        @"(?:пят|шест|сем|восем|девят)надцат[ьи]|двадцат[ьи]|тридцат[ьи]|сорок[а]?|(?:пят|шест|сем|восем)ьдесят|девяност[оа]|" +
+        @"сто|дв[еау]сти|триста|четыреста|(?:пят|шест|сем|восем|девят)ьсот|тысяч[а-я]*|миллион[а-я]*|миллиард[а-я]*|" +
+        @"(?:перв|втор|трет|четверт|пят|шест|седьм|восьм|девят|десят|двадцат|тридцат)(?:ый|ий|ое|ее|ого|его|ом|ем|ую|ая)|" +
+        @"(?:январ|феврал|март|апрел|ма[йяею]|июн|июл|август|сентябр|октябр|ноябр|декабр)[ьяаею]?|" +
+        @"год[ауе]?|лет|месяц(?:а|ев)?|день|дней|дня|сутки|час(?:а|ов)?|минут[аыу]?|секунд[аыу]?|мс|кг|мб|гб|гц|кгц|дб|" +
+        @"руб|рубл(?:ь|я|ей)|евро|доллар(?:а|ов)?|копе(?:ек|йка|йки)|процент(?:а|ов)?|алмаз(?:а|ов)?)$",
+        RegexOptions.Compiled|RegexOptions.CultureInvariant);
+    internal static bool Required(string display)=>display.Any(c=>char.IsDigit(c)||c is '%' or '$' or '₽' or '€')||
+        Parts(Normalize(display).Replace('ё','е')).Any(token=>RequiredPart.IsMatch(token));
     public static void Configure(string raw){
         var d=new Dictionary<string,string>();
         foreach(var line in raw.Split('\n',StringSplitOptions.TrimEntries|StringSplitOptions.RemoveEmptyEntries)){
@@ -162,7 +177,7 @@ public static class MatchRu {
         if(literal)forms.Add(string.Join(" ",parts));
         var matches=forms.Select(f=>f.Replace('ё','е')).Distinct().Select(f=>f.Split(' '))
             .OrderByDescending(f=>f.Length).ToArray();
-        return new Word(speech,matches);
+        return new Word(speech,matches,Required(display));
     }
     public static string Say(string display)=>vocabulary.Get(display).Speech[0];
     public static IEnumerable<string> Forms(string token)=>vocabulary.Get(token).Speech;
@@ -172,6 +187,20 @@ public static class MatchRu {
             if(p+form.Length<=heard.Length&&heard.AsSpan(p,form.Length).SequenceEqual(form))return form.Length;
         }
         return 0;
+    }
+    // A recognizer endpoint can land anywhere in a negative sentence.
+    // Permit "не" only at the verified cursor with nothing else omitted.
+    internal static bool LiteralFragment(string[] tokens,int at,string raw){
+        string[] heard=Parts(Normalize(raw).Replace('ё','е'));
+        if(at<0||heard.Length==0||heard.Contains("[unk]"))return false;
+        int p=0;
+        var dict=vocabulary;
+        while(p<heard.Length&&at<tokens.Length){
+            int n=Exact(dict.Get(tokens[at++]),heard,p);
+            if(n==0)return false;
+            p+=n;
+        }
+        return p==heard.Length;
     }
     static bool Repair(string s)=>s is "ой" or "точнее" or "вернее" or "повторю" or "ошибся" or "простите" or "извините";
     static bool Filler(string s)=>s is "[unk]" or "э" or "ээ" or "эээ" or "эм" or "мм" or "ммм" or "хм" or "ну";
@@ -236,6 +265,7 @@ public static class MatchRu {
     // matching word. Repeated phrases require additional distinguishing words.
     static int Anchor(Vocabulary dict,string[] t,int cursor,string[] h,int p,int boundary,bool final,bool guarded,bool cold=false){
         for(int j=cursor+1;j<=Math.Min(cursor+9,boundary);j++){
+            if(dict.Get(t[j-1]).Required)break;
             bool command=j==boundary;
             if(j>=t.Length)break;
             if(command&&(!guarded||t.Length-j<2))break;
@@ -326,7 +356,7 @@ public static class MatchRu {
                 // At the very end there may be no second anchor left.
                 // A clear run of two or more earlier matches is required.
                 if(!strictEnd&&final&&at==limit-2&&at>=committed+2&&p==unresolved&&
-                    !Canceled(w.Speech[0])&&!tokens[at].Any(char.IsDigit)){
+                    !Canceled(w.Speech[0])&&!w.Required){
                     var last=dict.Get(tokens[^1]);
                     if(Content(last)&&Exact(last,heard,p)==heard.Length-p&&
                         !Ambiguous(dict,tokens,at,limit-1,1,limit)){

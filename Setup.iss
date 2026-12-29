@@ -1,10 +1,10 @@
 ﻿[Setup]
-AppId=Songwriter.Sufler.Desktop5
-AppName=Суфлёр 5
-AppVersion=5.3.0
+AppId=Songwriter.Sufler.Desktop54
+AppName=Суфлёр 5.4
+AppVersion=5.4.0
 AppPublisher=Songwriter Sufler
-DefaultDirName={localappdata}\Programs\Songwriter Sufler 5
-DefaultGroupName=Суфлёр 5
+DefaultDirName={localappdata}\Programs\Songwriter Sufler 5.4
+DefaultGroupName=Суфлёр 5.4
 DisableProgramGroupPage=yes
 DisableDirPage=no
 PrivilegesRequired=lowest
@@ -23,10 +23,10 @@ Name: "ru"; MessagesFile: "compiler:Languages\Russian.isl"
 [Files]
 Source: "work\publish\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 [Icons]
-Name: "{userdesktop}\Суфлёр 5"; Filename: "{app}\Sufler.exe"; WorkingDir: "{app}"
-Name: "{userprograms}\Суфлёр 5"; Filename: "{app}\Sufler.exe"; WorkingDir: "{app}"
+Name: "{userdesktop}\Суфлёр 5.4"; Filename: "{app}\Sufler.exe"; WorkingDir: "{app}"
+Name: "{userprograms}\Суфлёр 5.4"; Filename: "{app}\Sufler.exe"; WorkingDir: "{app}"
 [Run]
-Filename: "{app}\Sufler.exe"; Description: "Открыть Суфлёр 5"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\Sufler.exe"; Description: "Открыть Суфлёр 5.4"; Flags: nowait postinstall skipifsilent
 
 
 [Code]
@@ -37,8 +37,8 @@ begin
   Result := True;
   if CurPageID = wpSelectDir then begin
     Target := AddBackslash(WizardDirValue);
-    if FileExists(Target + 'Sufler.exe') and not FileExists(Target + 'sufler5.marker') then begin
-      MsgBox('В этой папке уже установлен другой Суфлёр. Выбери отдельную папку для версии 5.', mbError, MB_OK);
+    if FileExists(Target + 'Sufler.exe') and not FileExists(Target + 'sufler54.marker') then begin
+      MsgBox('В этой папке уже установлен другой Суфлёр. Выбери отдельную папку для версии 5.4.', mbError, MB_OK);
       Result := False;
     end;
   end;
@@ -50,6 +50,6 @@ var
 begin
   Target := AddBackslash(WizardDirValue);
   Result := '';
-  if FileExists(Target + 'Sufler.exe') and not FileExists(Target + 'sufler5.marker') then
-    Result := 'Для Суфлёра 5 нужна отдельная папка.';
+  if FileExists(Target + 'Sufler.exe') and not FileExists(Target + 'sufler54.marker') then
+    Result := 'Для Суфлёра 5.4 нужна отдельная папка.';
 end;

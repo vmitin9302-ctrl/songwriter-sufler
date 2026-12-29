@@ -111,6 +111,7 @@ internal sealed class RehearsalPlan {
     public int Skipped {get;private set;}
     public int Blocked {get;private set;}
     public int ManualDone {get;private set;}
+    public int RequiredSkipped {get;private set;}
     public int ManualSkipped=>position-Verified-Skipped-ManualDone;
     public int Number=>Verified+Skipped+(Current is {Screen:false}?1:0);
     public bool Finished=>position==steps.Length;
@@ -219,7 +220,10 @@ internal sealed class RehearsalPlan {
     public void Advance(bool passed,string note){
         if(Finished)throw new InvalidOperationException("Прогон завершён.");
         Row.End();
-        if(Current.Screen){if(passed)ManualDone++;}
+        if(Current.Screen){
+            if(passed)ManualDone++;
+            else if(ManualRequired)RequiredSkipped++;
+        }
         else if(passed)Verified++;
         else Skipped++;
         Transition(passed);
@@ -273,7 +277,7 @@ internal sealed class RehearsalPlan {
         text.AppendLine(DateTime.Now.ToString("dd.MM.yyyy  HH:mm"));
         if(start>0)text.AppendLine($"Проверка с реплики {start+1}. Номера шагов относятся ко всему проекту.");
         text.AppendLine($"Проверено {Verified} из {Total}   ·   Пропущено {Skipped}   ·   Из них заблокировано {Blocked}   ·   Осталось {Total-Verified-Skipped}");
-        text.AppendLine($"Вручную выполнено {ManualDone} из {ManualTotal}   ·   Пропущено {ManualSkipped}");
+        text.AppendLine($"Вручную выполнено {ManualDone} из {ManualTotal}   ·   Пропущено {ManualSkipped}   ·   Из них обязательных {RequiredSkipped}");
         text.AppendLine($"Ручных вмешательств {traces.Sum(r=>r.Interventions)}   ·   Восстановлений {traces.Sum(r=>r.Recoveries)}   ·   Цель достигнута при ручном управлении {traces.Count(r=>r.ManuallyCompleted)}");
         text.AppendLine(includeText?"В отчёте есть текст сценария. Проверь его перед отправкой.":"Тексты реплик скрыты. Сверяй их по номерам с исходным проектом.");
         if(traces.Any(r=>r.Capture))text.AppendLine("Снимки хранятся отдельно в личной папке Суфлёра. Поля ввода, личные окна и неизвестные цели не снимаются.");
@@ -297,8 +301,11 @@ internal sealed class RehearsalPlan {
                     text.AppendLine("    Проверь, открыт ли приём работ и доступен ли выбор собственных изображений.");
                 if(c.Action is "@БИЛЕТ" or "@НЕОН")
                     text.AppendLine("    Проверь вкладку «Дизайн» на странице песни и отметку выбранного макета.");
-                if(c.Screen&&ManualInfo(c).Required)
-                    text.AppendLine("    Требуется участие ведущего. Зависимые команды не проверены.");
+                if(c.Screen&&ManualInfo(c).Required){
+                    text.AppendLine("    Требуется участие ведущего. Обязательный ручной шаг не подтверждён.");
+                    var affected=traces.Where(a=>a.Result==Outcome.Blocked&&a.BlockedBy==r.Number).Select(a=>a.Number).ToArray();
+                    if(affected.Length>0)text.AppendLine("    Заблокированы шаги "+string.Join(", ",affected)+".");
+                }
             }
             if(r.Interventions+r.Recoveries>0)
                 text.AppendLine($"    Ручных вмешательств {r.Interventions}   ·   Восстановлений {r.Recoveries}"+(r.ManuallyCompleted?"   ·   Действие выполнено вручную, повтор исключён":""));
@@ -364,6 +371,13 @@ internal sealed class RehearsalPlan {
         mandatory.Advance(false,"");mandatory.Block(mandatory.Blocker());
         check(mandatory.Blocker()==""&&mandatory.Blocked==1&&mandatory.Report().Contains("шаге Р1"),
             "skipped manual prerequisite labels dependent command unverified");
+        check(mandatory.RequiredSkipped==1&&mandatory.Report().Contains("Заблокированы шаги 001."),
+            "report names only blocked commands for the skipped manual step");
+        var independent=new RehearsalPlan(TextTools.Parse("Открываю.\n@ПЕСНИ\n## ЭКРАН | [обязательно] Подготовь\nСделай.\n## ГОЛОС | Далее\nДомой.\n@ГЛАВНАЯ"));
+        independent.Advance(true,"");independent.Advance(false,"");independent.Advance(true,"");
+        check(independent.AllButtons&&independent.RequiredSkipped==1&&independent.Blocked==0&&
+            !independent.Report().Contains("Заблокированы шаги")&&independent.Report().Contains("Обязательный ручной шаг"),
+            "required manual step reported apart from independent automatic steps");
         var full=new RehearsalPlan(TextTools.Parse("## ЭКРАН | 12 · Полные версии\nСравни.\n## ГОЛОС | Звук\nСтудия\n@СТУДИЯ_МУЗЫКА"));
         check(!full.ManualRequired&&full.Manual.Contains("копия"),"saved comparison is optional before original instrumental");
         full.Advance(false,"");full.Intervention();full.Recovered(true);full.Advance(true,"");

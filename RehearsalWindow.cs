@@ -11,6 +11,26 @@ namespace Studio;
 
 sealed partial class AppWindow {
     static bool RouteNeedsTrack(string trail)=>trail?.Split('>').Any(t=>t is "@ТРЕК" or "@СТУДИЯ_ВОКАЛ")==true;
+    // A fresh run cannot assume that an open studio belongs to the
+    // requested song. Give the exact safe starting cue without moving text.
+    static string RequiredOpener(IReadOnlyList<Cue> all,int start){
+        for(int i=start;i<all.Count;i++){
+            string tag=all[i].Action;
+            if(all[i].Screen||string.IsNullOrEmpty(tag))continue;
+            string parent=ChromeDemo.RehearsalParent(tag);
+            if(parent is not ("studio" or "track" or "formats"))return "";
+            bool studio=parent=="studio";
+            string what=studio?"открытия студии":"выбора трека";
+            for(int j=i-1;j>=0;j--){
+                var prior=all[j].Action;
+                if(studio?prior is "@СТУДИЯ_ВОКАЛ" or "@СТУДИЯ_МУЗЫКА":prior=="@ТРЕК")
+                    return $"Для проверки песни начни с реплики {j+1} · {what}. Открой «Песни» в Chrome.";
+                if(prior is "@ПЕСНИ" or "@ГЛАВНАЯ" or "@ЗАКРЫТЬ_СТУДИЮ" or "@ЗАКРЫТЬ_МЕНЮ")break;
+            }
+            return $"Для проверки песни добавь реплику {what} перед репликой {i+1}.";
+        }
+        return "";
+    }
     static string RehearsalRequirements(Cue[] remaining,string vocal,string instrumental){
         var required=remaining.ToList();
         foreach(var tag in remaining.Select(c=>c.Action).Where(RouteTag).Distinct()){
@@ -38,13 +58,13 @@ sealed partial class AppWindow {
         Stop();Disarm();
         BuildRehearsal(true).ShowDialog();
     }
-    Window BuildRehearsal(bool quick=false,Action<bool,string> layoutCheck=null){
+    Window BuildRehearsal(bool quick=false,Action<bool,string> layoutCheck=null,Project sample=null){
         // The short built-in test must never overwrite an unsaved script,
         // create a project, or move the current project's reading position.
-        var project=quick?new Project{Title="Проверка курсора   ·   Одно наведение и два клика",Script=CursorScript}:this.project;
-        var cues=quick?Parse(CursorScript):this.cues;
-        var line=quick?0:this.line;
-        var d=Dialog("Автопрогон   /   Суфлёр 5.3",792,794);
+        var project=quick?new Project{Title="Проверка курсора   ·   Одно наведение и два клика",Script=CursorScript}:sample??this.project;
+        var cues=quick||sample!=null?Parse(project.Script):this.cues;
+        var line=quick||sample!=null?0:this.line;
+        var d=Dialog("Автопрогон   /   Суфлёр 5.4",792,794);
         d.Background=Twilight;
         var page=new DockPanel{Margin=new Thickness(20,14,20,16),UseLayoutRounding=true};
         d.Content=page;
@@ -53,7 +73,8 @@ sealed partial class AppWindow {
         var initial=monitors.Find(m=>m.Handle==lastDisplay)??monitors.Find(m=>m.Handle!=here)??monitors.FirstOrDefault();
         var screens=new ComboBox{ItemsSource=monitors,SelectedItem=initial,Padding=new Thickness(9),FontSize=16,Margin=new Thickness(4)};
         var speed=new ComboBox{ItemsSource=new[]{"Быстро    ·    0,45 с","Обычно    ·    1 с","Подробно    ·    2 с"},SelectedIndex=quick?2:1,FontSize=16,Padding=new Thickness(9),Margin=new Thickness(4)};
-        var title=Input(trackName);var music=Input(instrumentName);
+        var title=Named(Input(trackName),"Песня с вокалом");var music=Named(Input(instrumentName),"Инструментал");
+        Named(screens,"Экран с Chrome");Named(speed,"Пауза на цели");
         var voiceBox=Stack(T("Песня с вокалом",14,Paper,true),title);
         var musicBox=Stack(T("Инструментал",14,Paper,true),music);
         var trackBox=Stack(T("Точные названия из «Песен»",16,Gold,true),voiceBox,musicBox,
@@ -68,7 +89,7 @@ sealed partial class AppWindow {
         var current=T("",23,Paper,true);
         var detail=T("",15,Muted);
         var progress=new ProgressBar{Height=6,Minimum=0,Margin=new Thickness(4,9,4,9),Foreground=Green,Background=Soft,BorderThickness=new Thickness(0)};
-        var log=Input("",true);log.IsReadOnly=true;log.FontSize=14;log.Height=172;
+        var log=Named(Input("",true),"Ход проверки");log.IsReadOnly=true;log.FontSize=14;log.Height=172;
         var preview=T("",14,Muted);
         var details=new Expander{Header="Последовательность действий",Content=preview,Foreground=Gold,FontSize=15,Margin=new Thickness(5)};
         var selectors=new Grid();
@@ -93,7 +114,9 @@ sealed partial class AppWindow {
         caption.TextWrapping=TextWrapping.NoWrap;caption.TextTrimming=TextTrimming.CharacterEllipsis;caption.ToolTip=project.Title;
         var legend=Row(T("◯   Наведение",15,Paint("#45E3CA"),true),T("◯   Перед нажатием",15,Paint("#FFBD53"),true),T("F8   Пауза",15,Paper,true));
         var header=Stack(Row(heading,T("БЕЗ МИКРОФОНА",12,Green,true)),caption,legend,totals);
-        int invalid=TakeTools.InvalidTags(project.Script,cues);
+        var diagnostics=new TextTools.Diagnostics();
+        if(!quick)Parse(project.Script,diagnostics);
+        int invalid=diagnostics.Invalid;
         int start=0;
         RehearsalPlan queue=null;
         ChromeDemo.Binding window=null;
@@ -170,7 +193,8 @@ sealed partial class AppWindow {
             Show(again,started&&!busy);Show(save,started&&!busy);Show(skip,started&&!busy&&!finished);
             progress.Maximum=Math.Max(1,queue.Total);progress.Value=queue.Verified+queue.Skipped;
             if(finished){
-                current.Text=queue.AllButtons?"Все команды проверены":"Прогон завершён";
+                current.Text=queue.RequiredSkipped>0?"Обязательные ручные шаги пропущены · "+queue.RequiredSkipped:
+                    queue.AllButtons?"Все автоматические команды проверены":"Прогон завершён";
                 detail.Text=$"Пропущено команд — {queue.Skipped}, из них заблокировано — {queue.Blocked}. Ручных сцен без проверки — {queue.ManualSkipped}. Позиция чтения сохранена.";
             }else{
                 current.Text=(queue.Current.Screen?"Ручная сцена":$"{queue.Number} / {queue.Total}")+"    "+Label(queue.Current);
@@ -194,9 +218,10 @@ sealed partial class AppWindow {
             }
             Show(voiceBox,needVocal);Show(musicBox,needMusic);Show(trackBox,needVocal||needMusic);
             preview.Text=string.Join("\n",queue.Indices.Select(i=>$"{i+1}    {Label(cues[i])}"));
-            Notice(invalid>0?$"Проверь строки с @ в редакторе. Не удалось привязать меток — {invalid}.":
+            Notice(invalid>0?diagnostics.Issue:
                 queue.Total==0?(start>0?"Дальше нет команд. Сними галочку «С текущей реплики».":"Нет команд. В редакторе добавь строку @ПЕСНИ сразу после реплики «Откроем песни»."):
                 "Позиция чтения и отметки дублей останутся на месте.");
+            if(invalid==0&&RequiredOpener(cues,start) is {Length:>0} need)Notice(need);
             Refresh();
         }
         void Record(bool ok,string message,string blocker=""){
@@ -215,9 +240,9 @@ sealed partial class AppWindow {
             try{
                 var picker=new SaveFileDialog{Filter="Текстовый отчёт|*.txt",FileName="Автопрогон-"+DateTime.Now.ToString("yyyyMMdd-HHmm")+".txt"};
                 if(picker.ShowDialog(d)==true){
-                    File.WriteAllText(picker.FileName,queue.Report(includeText.IsChecked==true),new UTF8Encoding(true));
+                    AtomicExport.WriteText(picker.FileName,queue.Report(includeText.IsChecked==true));
                     Notice(imageError?"Отчёт сохранён. Некоторые снимки не записались.":
-                        capture.IsChecked==true?@"Отчёт сохранён. Доступные снимки ищи в %LOCALAPPDATA%\Songwriter\Sufler5\Проверки\"+runFolder:
+                        capture.IsChecked==true?@"Отчёт сохранён. Доступные снимки ищи в %LOCALAPPDATA%\Songwriter\Sufler54\Проверки\"+runFolder:
                         "Отчёт сохранён.");
                 }
             }catch(Exception e){Notice(e.Message);}
@@ -235,6 +260,7 @@ sealed partial class AppWindow {
         }
         async void Run(){
             if(active!=null||queue.Finished||queue.Total==0||invalid!=0||closing)return;
+            if(window==null&&RequiredOpener(cues,start) is {Length:>0} need){Notice(need);return;}
             if(screens.SelectedItem is not MiniSkydive.Display display||!MiniSkydive.Displays().Contains(display)){
                 Notice("Открой автопрогон заново и выбери монитор Chrome.");return;
             }
@@ -271,6 +297,7 @@ sealed partial class AppWindow {
                 stopped=false;
                 Notice("Отпусти мышь. F8 остановит прогон даже в Chrome.");
                 Refresh();
+                ChromeDemo.ForgetMenu();
                 using var sight=RehearsalSight.Begin(dwell);
                 using var lease=PresenterControl.Begin(h);
                 long settled=PresenterControl.Revision;
@@ -404,7 +431,7 @@ sealed partial class AppWindow {
         d.Closing+=(_,e)=>{if(active!=null){e.Cancel=true;closing=true;active.Cancel();}};
         d.Closed+=(_,_)=>{if(window!=null)ChromeDemo.ResetForRehearsal();};
         Reset();
-        if(layoutCheck!=null&&smoke&&quick){
+        if(layoutCheck!=null&&smoke&&(quick||sample!=null)){
             // Run the real controls through WPF layout without invoking Run or
             // connecting to Chrome. Check the entire action strip, not just
             // the window rectangle. Exercise the longest resume caption too.
@@ -425,6 +452,11 @@ sealed partial class AppWindow {
             foreach(var (w,h) in new[]{(792,640),(500,420)}){
                 d.Width=w;d.Height=h;
                 Reset();Verify("ready",2);
+                if(!quick){
+                    title.Text=new string('Ж',160);music.Text=new string('Я',160);
+                    Verify("both tracks",2);
+                    layoutCheck(voiceBox.IsVisible&&musicBox.IsVisible&&manualPause.IsVisible,"both song names and manual scenes");
+                }
                 window=new ChromeDemo.Binding(0,0,0);
                 using var fake=new CancellationTokenSource();
                 active=fake;Verify("running",2);active=null;
@@ -443,9 +475,15 @@ sealed partial class AppWindow {
         var d=BuildRehearsal();
         d.Show();d.UpdateLayout();d.Close();
         check(oldLine==line&&oldCount==confirmed&&voice==null&&plan==null&&move==null,"rehearsal never arms speech or moves reading position");
+        var rehearsed=Parse("Открываю.\n@СТУДИЯ_МУЗЫКА\nСлушаем.\nПокажи.\n@ВЫДЕЛИТЬ_МАСТЕРИНГ");
+        check(RequiredOpener(rehearsed,0)==""&&RequiredOpener(rehearsed,1).Contains("реплики 1"),
+            "rehearsal suggests exact studio opener before starting in the middle");
         var original=project;
         var draft=quickText;
         var sample=BuildRehearsal(true,check);sample.Close();
+        var full=BuildRehearsal(false,check,new Project{Title="Две песни",Script=
+            "Открываю песню.\n@СТУДИЯ_ВОКАЛ\n## ЭКРАН | [обязательно] Сравнение\nПрослушай.\n## ГОЛОС | Продолжение\nБез вокала.\n@СТУДИЯ_МУЗЫКА"});
+        full.Close();
         check(project==original&&draft==quickText&&line==oldLine&&
             Parse(CursorScript).Select(x=>x.Action).SequenceEqual(["@БЫСТРЫЙ_ДОСТУП","@ПЕСНИ","@ГЛАВНАЯ"]),"standalone cursor check preserves draft and project");
         check(RouteNeedsTrack("@ПЕСНИ>@ТРЕК>D|data")&&!RouteNeedsTrack("D|@ТРЕКИ")&&
