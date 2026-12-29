@@ -65,7 +65,7 @@ internal sealed class ButtonListener : IDisposable {
             // Give rejected narration and singular names real alternatives to
             // a command without lowering confidence thresholds.
             for(int i=0;i<4;i++){
-                foreach(var prefix in new[]{"кто","что","я","ты","он","ну","а","и"}){
+                foreach(var prefix in new[]{"кто","что","я","ты","он","ну","а","и","ой"}){
                     lines.Add(prefix+" открываю");
                     lines.Add(prefix+" открой");
                 }
@@ -275,7 +275,9 @@ internal sealed class ButtonListener : IDisposable {
         double duration=words[0].GetProperty("end").GetDouble()-onset;
         if(verb is "открываю" or "открой" && DetachedPrefix(levels,onset,duration))return false;
         if(sensitiveStart&&first>=onset&&onset>0)return false;
-        double minFirst=cmd.Bare ? .82 : verb=="открой" ? .56 : .64;
+        // The lower cutoff helps short, clipped imperatives. A longer
+        // first word may also contain a swallowed pronoun or interjection.
+        double minFirst=cmd.Bare ? .82 : verb=="открой"&&duration<.42 ? .56 : .64;
         // A noisy "стой, открой" can decode as "открой, открой".
         // A restart is safe only when both copies are high-confidence.
         if(words.GetArrayLength()>=3&&verb=="открой"&&
@@ -506,6 +508,12 @@ internal sealed class ButtonListener : IDisposable {
         var song=commands.Match("нажми песни");
         check(Reliable(root,song,.04,1)&&!Reliable(root,song,.04,1.26)&&!Reliable(root,bare.Match("песни"),.04,1),
             "require aligned word boundaries and confidence");
+        using var joined=JsonDocument.Parse("""{"result":[{"word":"открой","start":0.00,"end":0.51,"conf":0.58},{"word":"песни","start":0.51,"end":0.94,"conf":0.98}]}""");
+        using var quick=JsonDocument.Parse("""{"result":[{"word":"открой","start":0.00,"end":0.30,"conf":0.58},{"word":"песни","start":0.30,"end":0.75,"conf":0.98}]}""");
+        var open=commands.Match("открой песни");
+        check(!Reliable(joined.RootElement,open,.04,1)&&Reliable(quick.RootElement,open,.04,.80)&&
+              commands.Match("ой открой песни")==default&&commands.Grammar().Contains("ой открой",StringComparison.Ordinal),
+              "preserve a clipped imperative without accepting a merged introduction");
         using var uncertain=JsonDocument.Parse("""{"result":[{"word":"нажми","start":0.03,"end":0.49,"conf":1},{"word":"фотоконкурс","start":0.51,"end":1.26,"conf":0.67}]}""");
         check(!Reliable(uncertain.RootElement,commands.Match("нажми фотоконкурс"),.04,1.28),
             "a short click requires an unambiguous destination as well as a clear verb");
