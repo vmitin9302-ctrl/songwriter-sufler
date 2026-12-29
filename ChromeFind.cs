@@ -77,7 +77,7 @@ static partial class ChromeDemo {
         }
         return false;
     }
-    static Condition By(AutomationProperty property,object value)=>new PropertyCondition(property,value);
+    static PropertyCondition By(AutomationProperty property,object value)=>new(property,value);
     static Condition ByNames(IEnumerable<string> names){
         var filters=names.Distinct().Select(n=>By(E.NameProperty,n)).ToArray();
         return filters.Length switch{0=>Condition.FalseCondition,1=>filters[0],_=>new OrCondition(filters)};

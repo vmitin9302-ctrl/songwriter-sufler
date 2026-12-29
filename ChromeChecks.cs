@@ -10,16 +10,19 @@ namespace Studio;
 // process, its temporary Chrome profile, and files in the CI test directory.
 static partial class ChromeDemo {
     static string testRoot;
+    static readonly string[] ExpectedWalkScreens=["/webapp/","/webapp/songs","/webapp/create","/webapp/split"];
+    static readonly string[] ExpectedNestedPath=["Главная","Разделы","Подсказки","Подробнее"];
+    static readonly string[] ExpectedHelpPath=[..ExpectedNestedPath,"Справка"];
     public static async Task<string> TestBrowserAsync(CancellationToken token){
         // A cold Chrome profile may not expose the accessibility tree on
         // first launch. Retry startup only, never a click or a failed test.
-        try{return await TestProfileAsync(token,false);}
+        try{return await TestProfileAsync(false,token);}
         catch(TimeoutException e)when(e.Message=="Chrome test window not found"){
             File.AppendAllText("smoke.txt","Retrying Chrome startup with a fresh profile.\n");
-            return await TestProfileAsync(token,true);
+            return await TestProfileAsync(true,token);
         }
     }
-    static async Task<string> TestProfileAsync(CancellationToken token,bool tab){
+    static async Task<string> TestProfileAsync(bool tab,CancellationToken token){
         testRoot=Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,"fixtures"));
         var path=Path.Combine(testRoot,"home.html");
         if(!File.Exists(path))throw new FileNotFoundException("Missing browser fixtures");
@@ -179,7 +182,7 @@ static partial class ChromeDemo {
             if(vocal.Length!=1||vocal[0].Trail!="@ВСЕ_ФУНКЦИИ"||
                 !rows.Any(e=>e.Path=="/webapp/split"&&e.Trail=="@ВСЕ_ФУНКЦИИ>@УБРАТЬ_ВОКАЛ"))
                 throw new IOException("An already expanded grid lost its reveal step.");
-            if(!new[]{"/webapp/","/webapp/songs","/webapp/create","/webapp/split"}.All(p=>rows.Any(e=>e.Path==p))
+            if(!ExpectedWalkScreens.All(p=>rows.Any(e=>e.Path==p))
                 ||!rows.Any(e=>e.Path=="/webapp/split"&&e.State==Steps["@УБРАТЬ_ВОКАЛ"].Label)
                 ||!rows.Any(e=>e.Path=="/webapp/songs"&&e.Label=="Создать инструментал"))
                 throw new IOException("Walk missed a screen, preset or song creation menu.");
@@ -192,7 +195,7 @@ static partial class ChromeDemo {
             Log("Chrome instrumental mode, publish, releases and confirmed return home OK");
             await CheckDeepWalk(b,reports,rows,token);
             Log("Chrome nested disclosures, tab, help link cycle, saved route, verified hover and no unsafe clicks OK");
-            await CheckPlayback(b,token,Log);
+            await CheckPlayback(b,Log,token);
             string[] sequence=("ФОТО_AI ФОТОКОНКУРС МОИ_РАБОТЫ ПРАВИЛА ДАТЫ ПРОГРЕСС ПОДТВЕРЖДЕНИЕ ЧЕСТНОСТЬ РЕЙТИНГ КОНКУРС_НАЗАД СОЗДАТЬ_КАРТИНКУ "+
                 "КВАДРАТ МОДЕЛЬ ШАБЛОНЫ ОПИСАНИЕ ГЛАВНАЯ ФОТОКОНКУРС ЗАКРЫТЬ_КОНКУРС БЫСТРЫЙ_ДОСТУП АРТИСТ ПРОФИЛЬ ТРЕКИ_АРТИСТА ОТКРЫТЬ_СТРАНИЦУ "+
                 "ПЕСНИ ТРЕК СКАЧАТЬ_НАВЕСТИ ЗАКРЫТЬ_МЕНЮ ТРЕК ПОДЕЛИТЬСЯ НАВЕСТИ НАВЕСТИ_ПОДАРОК НАВЕСТИ_СТОРИС НАВЕСТИ_СТРАНИЦА ПОДАРОК "+
@@ -219,7 +222,7 @@ static partial class ChromeDemo {
                 if(sight.Points!=1||sight.Clicks!=2)throw new IOException("Incorrect quick rehearsal");
                 Log("Rehearsal quick test OK - one hover, two clicks, back home");
             }
-            await CheckAdditionalRoutes(b,token,Log,sequence);
+            await CheckAdditionalRoutes(b,Log,sequence,token);
             return "Chrome + MiniSkydive pointer, focus, map, scroll, click and navigation OK "+sequence.Length;
         }catch{
             if(b!=null)try{
@@ -276,7 +279,7 @@ static partial class ChromeDemo {
         var title=TrailTitle(item);
         var tag=TrailTag(item);
         if(string.IsNullOrEmpty(item.Trail)||!Regex.IsMatch(tag,@"\A@МАРШРУТ [0-9A-F]{16}\z")||
-            title.Contains(label)||!new[]{"Главная","Разделы","Подсказки","Подробнее"}.All(s=>title.Contains(s,StringComparison.OrdinalIgnoreCase)))
+            title.Contains(label)||!ExpectedNestedPath.All(s=>title.Contains(s,StringComparison.OrdinalIgnoreCase)))
             throw new IOException("Nested target lacks its replay tag or readable route.");
         const string helpPath="/webapp/help";
         var help=reports.Where(d=>d.Controls?.Any(e=>e.Path==helpPath)==true).ToList();
@@ -286,13 +289,13 @@ static partial class ChromeDemo {
         var contents=help[0].Controls.Single(e=>e.Path==helpPath&&e.Label=="Оглавление"&&e.Kind=="Кнопка");
         var helpTitle=TrailTitle(contents);
         if(!MainRoute(contents)||string.IsNullOrEmpty(contents.Trail)||helpTitle.Contains(contents.Label)||
-            !new[]{"Главная","Разделы","Подсказки","Подробнее","Справка"}.All(s=>helpTitle.Contains(s,StringComparison.OrdinalIgnoreCase))||
+            !ExpectedHelpPath.All(s=>helpTitle.Contains(s,StringComparison.OrdinalIgnoreCase))||
             helpTitle.IndexOf("Справка",StringComparison.OrdinalIgnoreCase)<helpTitle.IndexOf("Подробнее",StringComparison.OrdinalIgnoreCase))
             throw new IOException("Help target lost the route through the nested link.");
         var dir=Directory.CreateTempSubdirectory("SuflerReplay-");
         Seen saved;
         try{
-            new LearnedMap(dir.FullName).Save(rows);
+            new LearnedMap(dir.FullName).Save(rows,token);
             saved=new LearnedMap(dir.FullName).Load().FirstOrDefault(e=>e.Path==path&&e.Id==item.Id&&e.Label==label&&e.Trail==item.Trail);
             if(saved==null||saved.Shown||TrailTag(saved)!=tag||TrailTitle(saved)!=title)
                 throw new IOException("Saved map lost a nested control, its route or stable tag.");

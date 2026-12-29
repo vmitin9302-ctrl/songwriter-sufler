@@ -7,12 +7,12 @@ namespace Studio;
 static partial class ChromeDemo {
     // Runs only inside the temporary Windows fixture profile. Public actions
     // and cue offsets only. No profile, recording or presenter text is needed.
-    static async Task CheckPlayback(Binding b,CancellationToken token,Action<string> log){
+    static async Task CheckPlayback(Binding b,Action<string> log,CancellationToken token){
         string Song(string tag)=>TakeTools.Instrument(tag)?"Без вокала":"Проверка звука";
         async Task<RehearsalObservation> Act(string tag, string title=null){
             log("FOCUS "+tag);
             var info=new RehearsalObservation();
-            var result=await RunStationAsync(tag,title??Song(tag),b,token,info);
+            var result=await RunStationAsync(tag,title??Song(tag),b,info,token);
             if(result==null||info.Evidence==""||info.Before==""||info.After=="")
                 throw new IOException("No confirmed outcome for "+tag);
             return info;
@@ -80,7 +80,7 @@ static partial class ChromeDemo {
         var cues=new List<Cue>();
         foreach(string row in File.ReadAllLines(Path.Combine(testRoot,"rehearsal.tsv"))){
             var parts=row.Split(' ');
-            int index=int.Parse(parts[0])-1;
+            int index=int.Parse(parts[0],System.Globalization.CultureInfo.InvariantCulture)-1;
             while(cues.Count<index)cues.Add(new Cue{Text="Соединительная реплика"});
             bool manual=parts[1]=="screen";
             cues.Add(new Cue{Text="Проверка",Section=manual?"ЭКРАН | [необязательно] Пример":"ГОЛОС",Screen=manual,Action=manual?"":parts[1]});
@@ -100,7 +100,7 @@ static partial class ChromeDemo {
                 if(plan.Blocker()!="")throw new IOException("Unexpected dependency "+tag);
                 var timer=Stopwatch.StartNew();
                 int before=sight.Points+sight.Clicks;
-                var result=await RunStationAsync(tag,Song(tag),b,token,obs);
+                var result=await RunStationAsync(tag,Song(tag),b,obs,token);
                 if(result==null||obs.Before==""||obs.After==""||obs.Evidence==""||
                    !obs.Already&&before==sight.Points+sight.Clicks||!obs.Already&&Steps[tag].Click&&!obs.Clicked)
                     throw new IOException("Unverified result "+tag);

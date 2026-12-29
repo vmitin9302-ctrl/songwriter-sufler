@@ -6,6 +6,10 @@ static class SpeechChecks {
             int end=MatchRu.Align(MatchRu.Words(script),committed,spoken);
             check(end==expected,$"{label} (expected {expected}, got {end})");
         }
+        check(SpeechApi.Utf8Z("пёс").AsSpan().SequenceEqual("пёс\0"u8),"Vosk strings are null-terminated UTF-8");
+        bool embeddedZeroRejected=false;
+        try{SpeechApi.Utf8Z("песни\0стоп");}catch(ArgumentException){embeddedZeroRejected=true;}
+        check(embeddedZeroRejected,"native strings cannot conceal a suffix");
         const string greeting="Друзья, всем привет! С вами Владимир, модератор Сонграйтера.";
         Test("greeting and full name",greeting,"друзья всем привет с вами владимир модератор сонг рай тера",8);
         Test("explicit correction",greeting,"друзья всем привет с вами борис вернее владимир модератор сон рай терра",8);
@@ -49,7 +53,7 @@ static class SpeechChecks {
               MatchRu.Align(command,0,request+" [unk]",true)==0,"uncertain command endings");
         check(MatchRu.Align(command,0,request+" ой нет")==4,"ordinary reading permits trailing digression");
         check(MatchRu.Align(MatchRu.Words("Я не спешу"),0,"я не спешу",true)==3,"scripted negation");
-        var split=new MatchRu.Stream();
+        var split=new MatchRu.SpeechAligner();
         var demo=MatchRu.Words("Открываю раздел Сонграйтера");
         check(split.Align(demo,0,"открываю раздел сонг",true,true)==2&&
               split.Align(demo,2,"рай",true,true)==2&&
@@ -97,7 +101,7 @@ static class SpeechChecks {
     static void CheckLive(Action<bool,string> check){
         void Read(string label,string script,int expected,params string[] utterances){
             var t=MatchRu.Words(script);
-            var engine=new MatchRu.Stream();
+            var engine=new MatchRu.SpeechAligner();
             int at=0;
             foreach(string raw in utterances){
                 int preview=engine.Align(t,at,raw,false,false);
@@ -123,7 +127,7 @@ static class SpeechChecks {
         foreach(string script in new[]{"Для примера эта кнопка просто не нужна","Иногда ролик записан а потом не можешь найти нужный файл"}){
             var t=MatchRu.Words(script);
             for(int i=1;i<t.Length;i++){
-                var engine=new MatchRu.Stream();
+                var engine=new MatchRu.SpeechAligner();
                 string left=string.Join(' ',t[..i].Select(MatchRu.Say)),right=string.Join(' ',t[i..].Select(MatchRu.Say));
                 int at=engine.Align(t,0,left,true,true);
                 check(at==i&&!TakeTools.CancelScript(t,0,left)&&!TakeTools.CancelScript(t,at,right)&&
@@ -141,7 +145,7 @@ static class SpeechChecks {
         Read("weak words alone","Сейчас у нас будет новый выпуск",0,"у нас");
         Read("no advance in silence",example,1,"давайте","[unk]","","эм");
         Read("no jump to repeated words","Очень очень хорошо",1,"очень хорошо");
-        var stream=new MatchRu.Stream();
+        var stream=new MatchRu.SpeechAligner();
         var text=MatchRu.Words(example);
         check(stream.Align(text,0,"давайте посмотрим как работает",false,false)==5&&
             stream.Align(text,0,"давайте вместе",true,false)==2,"discard a revised speculative recovery");
@@ -160,7 +164,7 @@ static class SpeechChecks {
                 "cancel across final hypotheses: "+stop);
         }
         var mixed=MatchRu.Words("Сегодня быстро проверим микрофон "+cmd);
-        int Run(string phrase)=>new MatchRu.Stream().Align(mixed,0,phrase,true,true,4);
+        int Run(string phrase)=>new MatchRu.SpeechAligner().Align(mixed,0,phrase,true,true,4);
         check(Run("сегодня проверим микрофон "+cmd)==mixed.Length,"free prologue then a complete action");
         check(Run("сегодня быстро проверим "+cmd)==mixed.Length,"return on a verified command start");
         check(Run("сегодня быстро проверим не проверим "+cmd)<mixed.Length,"replay cannot hide negation at a boundary");

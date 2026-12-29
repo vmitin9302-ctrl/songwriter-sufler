@@ -236,7 +236,7 @@ public static class MatchRu {
     static bool Canceled(string s)=>s is "не" or "нет" or "стоп" or "подождите" or "подожди" or
         "отмена" or "отменяю" or "отменить" or "стой" or "погоди" or "остановись" or "пауза" or "отбой" or "минутку" or "сначала" or "ошибся" or "повторю";
     // Exact single-utterance matching is still used by microphone calibration.
-    // Live reading uses Stream below, with explicit boundaries for Chrome.
+    // Live reading uses SpeechAligner below, with explicit boundaries for Chrome.
     public static int Align(string[] tokens,int committed,string raw)=>Align(tokens,committed,raw,false);
     public static int Align(string[] tokens,int committed,string raw,bool strictEnd)=>
         AlignCore(vocabulary,tokens,committed,Parts(Normalize(raw).Replace('ё','е')),strictEnd,out _);
@@ -307,7 +307,7 @@ public static class MatchRu {
     // Vosk revises partial hypotheses. Only final results can seed the next
     // utterance. Retain a short unresolved suffix to recognize a return to
     // the script even if Vosk split the matching words across a pause.
-    public sealed class Stream {
+    public sealed class SpeechAligner {
         Vocabulary source;
         string[] window;
         int index,guard;

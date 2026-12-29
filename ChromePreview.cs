@@ -233,7 +233,7 @@ static partial class ChromeDemo {
         if(step.Result is "studio" or "studioClosed" or "contest" or "rules" or "closed" or
             "track" or "dismiss" or "formats" or "tools" or "editor" or "tab")
             if(!SamePage(clicked.Page,page))return false;
-        return EffectVisible(page,step,track,token,true);
+        return EffectVisible(page,step,track,true,token);
     }
 
     // Asking Chromium to hit-test empty space can cache the whole document

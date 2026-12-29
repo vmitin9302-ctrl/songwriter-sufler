@@ -68,7 +68,7 @@ sealed partial class AppWindow {
         if(TakeTools.Retake(raw)||TakeTools.Veto(raw))return;
         int safe=commandBoundary;
         if(confirmed>=safe){feedback.Text="Переход завершён. Скажи следующую команду отдельно.";return;}
-        var progress=new MatchRu.Stream().Align(tokens[..safe],confirmed,raw,true,false);
+        var progress=new MatchRu.SpeechAligner().Align(tokens[..safe],confirmed,raw,true,false);
         if(progress>confirmed)CommitText(Math.Min(progress,safe));
     }
     void CommitText(int end){
@@ -125,7 +125,7 @@ sealed partial class AppWindow {
         if(source!=voice||ticket!=session||stamp!=revision||project==null||blocked||line!=at||!ready)return;
         if(neural?.Failed==true){feedback.Text="Дополнительная проверка недоступна. Основное распознавание работает.";return;}
         if(string.IsNullOrWhiteSpace(result?.words)||TakeTools.Veto(result.words)||TakeTools.Retake(result.words))return;
-        int aligned=new MatchRu.Stream().Align(tokens[..end],start,result.words,true,false);
+        int aligned=new MatchRu.SpeechAligner().Align(tokens[..end],start,result.words,true,false);
         if(TakeTools.CanAlign(result.words,rest,result.score))aligned=end;
         if(aligned<=confirmed||aligned>end||aligned<=start+1)return;
         CommitText(aligned);

@@ -5,6 +5,8 @@ using System.Text.Json;
 namespace Studio;
 
 public static class StorageChecks {
+    static readonly string[] BlockTexts=["Раз","Два","Три"];
+    static readonly string[] ExpectedTags=["@ПЕСНИ","@ТРЕК","@ПОДЕЛИТЬСЯ","@НАВЕСТИ",""];
     // Real writes, replacements and corruption tests, confined to a disposable profile.
     public static void Run(Action<bool,string> check){
         var root=Directory.CreateTempSubdirectory("Sufler5-").FullName;
@@ -25,7 +27,7 @@ public static class StorageChecks {
             var store=new LibraryStore(root);
             var db=store.Load();
             var p=db.Projects.Single();
-            check(store.Folder==Path.Combine(root,"Sufler54")&&p.Id==id&&p.Title==old.Title&&p.Script==script&&p.At==1&&p.Word==0&&p.Done.SequenceEqual(old.Done),"v2.1 project ID, cue and completed blocks survive migration");
+            check(store.Folder==Path.Combine(root,"Sufler541")&&p.Id==id&&p.Title==old.Title&&p.Script==script&&p.At==1&&p.Word==0&&p.Done.SequenceEqual(old.Done),"v2.1 project ID, cue and completed blocks survive migration");
             check(db.Font==66&&db.Fade==0&&db.Mark==2&&!db.Next&&!db.Room&&!db.Tips&&db.Device=="USB"&&db.Pronunciation==data.Pronunciation,"v2.1 audio, text, pronunciation settings");
             check(store.LoadDraft()?.Script=="Вторая версия"&&File.ReadAllBytes(store.FilePath+".bak").SequenceEqual(bytes["projects.json.bak"]),"v2.1 draft and previous revision");
             check(bytes.All(pair=>{
@@ -38,6 +40,7 @@ public static class StorageChecks {
             CheckTags(check);
             CheckArchives(root,check);
             CheckSideBySide(root,check);
+            CheckUpgrade54(root,check);
             CheckUpgrade(root,check);
             CheckAutosaves(root,check);
             p.Word=3;store.Save(db);
@@ -129,7 +132,7 @@ public static class StorageChecks {
         var lines=TextTools.Parse("Открою песни.\r**@ПЕСНИ**\rНа главную.\r@ГЛАВНАЯЯ",d);
         check(d.Invalid==1&&d.FirstLine==4&&lines.Count==2&&lines[0].Action=="@ПЕСНИ"&&lines[1].Action=="","unknown command after bold tag and CR-only newlines");
         var many=TextTools.Parse("```text\nРаз\n@ПЕСНИ\n```\n```\nДва\n```\nТри");
-        check(many.Select(c=>c.Text).SequenceEqual(new[]{"Раз","Два","Три"})&&many[0].Action=="@ПЕСНИ","multiple GPT blocks plus closing words retained");
+        check(many.Select(c=>c.Text).SequenceEqual(BlockTexts)&&many[0].Action=="@ПЕСНИ","multiple GPT blocks plus closing words retained");
         var repeat=new TextTools.Diagnostics();
         TextTools.Parse("Раз\n@ПЕСНИ\n@ГЛАВНАЯ\n## ЭКРАН\nДальше\n@АРТИСТ",repeat);
         check(repeat.Invalid==2&&repeat.FirstLine==3,"repeated and screen tags counted separately");
@@ -151,7 +154,7 @@ public static class StorageChecks {
         var store=new LibraryStore(test);
         var db=store.Load();
         var item=db.Projects.Single();
-        check(store.Folder==Path.Combine(test,"Sufler54")&&store.SnapshotFolder==Path.Combine(store.Folder,"Backup-5.3")&&
+        check(store.Folder==Path.Combine(test,"Sufler541")&&store.SnapshotFolder==Path.Combine(store.Folder,"Backup-5.3")&&
               db.Font==64&&db.PresenterQuietMs==1250&&db.Device==src.Device&&item.Id==p.Id&&store.LoadQuick()=="Короткий текст"&&store.LoadDraft()?.Script=="Черновик"&&
               files.All(pair=>File.ReadAllBytes(Path.Combine(store.Folder,pair.Key)).SequenceEqual(pair.Value)),
               "5.3 migration preserves library, drafts, settings and map byte for byte");
@@ -188,6 +191,65 @@ public static class StorageChecks {
         File.WriteAllBytes(Path.Combine(marker,"Sufler3","projects.json"),files["projects.json"]);
         var migrated=new LibraryStore(marker);
         check(migrated.Load().Projects.Single().Id==p.Id&&migrated.Notice.Contains("профиле"),"marker alone does not hide an existing library");
+    }
+
+    static void CheckUpgrade54(string root,Action<bool,string> check){
+        string test=Path.Combine(root,"upgrade-540");
+        string origin=Directory.CreateDirectory(Path.Combine(test,"Sufler54")).FullName;
+        string earlier=Directory.CreateDirectory(Path.Combine(test,"Sufler5")).FullName;
+        File.WriteAllText(Path.Combine(earlier,"projects.json"),"{bad");
+        var p=new Project{Title="Старый обзор",Script="Первая реплика.\nВторая реплика."};
+        var db=new Library{Projects=[p],DeviceId="test-device",PresenterQuietMs=950,Font=45};
+        byte[] Json(object obj)=>JsonSerializer.SerializeToUtf8Bytes(obj,Library.Json);
+        var files=new Dictionary<string,byte[]>{
+            ["projects.json"]=Json(db),
+            ["projects.json.bak"]=Json(new Library{Font=63}),
+            ["unsaved.json"]=Json(new Project{Script="Текущий черновик"}),
+            ["unsaved.json.bak"]=Json(new Project{Script="Предыдущий черновик"}),
+            ["quick.json"]=Json(new Project{Script="Текущий текст"}),
+            ["quick.json.bak"]=Json(new Project{Script="Предыдущий текст"}),
+            ["chrome-map.dat"]=[11,8,15],
+            ["progress.json"]=Json(new{p.Id,Revision=p.Changed,At=1,Word=1,Font=57}),
+            ["progress.json.bak"]=Json(new{p.Id,Revision=p.Changed,At=0,Word=1,Font=58})
+        };
+        foreach(var f in files)File.WriteAllBytes(Path.Combine(origin,f.Key),f.Value);
+        var store=new LibraryStore(test);
+        var migrated=store.Load();
+        var current=migrated.Projects.Single();
+        check(store.Folder==Path.Combine(test,"Sufler541")&&store.SnapshotFolder==Path.Combine(store.Folder,"Backup-5.4.0")&&
+            current.Id==p.Id&&current.At==1&&current.Word==1&&migrated.Font==57&&migrated.DeviceId==db.DeviceId&&
+            store.LoadDraft()?.Script=="Текущий черновик"&&store.LoadQuick()=="Текущий текст"&&
+            files.All(f=>File.ReadAllBytes(Path.Combine(store.Folder,f.Key)).SequenceEqual(f.Value)),
+            "5.4.0 precedes 5.3 and restores cursor, drafts, settings, encrypted map and backups");
+        File.Delete(Path.Combine(store.Folder,"progress.json"));
+        var restart=new LibraryStore(test).Load();
+        check(restart.Projects.Single().At==0&&restart.Projects.Single().Word==1&&restart.Font==58,
+            "migrated 5.4.0 cursor backup usable on restart");
+        current.Title="Версия 5.4.1";store.Save(migrated);
+        store.ClearDraft();store.SaveQuick("");
+        check(new LibraryStore(test).Load().Projects.Single().Title==current.Title&&store.LoadDraft()==null&&store.LoadQuick()==""&&
+            files.All(f=>File.ReadAllBytes(Path.Combine(origin,f.Key)).SequenceEqual(f.Value)&&
+                File.ReadAllBytes(Path.Combine(store.SnapshotFolder,f.Key)).SequenceEqual(f.Value)&&
+                File.GetAttributes(Path.Combine(store.SnapshotFolder,f.Key)).HasFlag(FileAttributes.ReadOnly)),
+            "5.4.1 restarts never overwrite the old profile or protected 5.4.0 snapshot");
+        string interrupted=Path.Combine(root,"upgrade-540-interrupted");
+        var next=new LibraryStore(interrupted);
+        string partial=Directory.CreateDirectory(Path.Combine(next.Folder,"Backup-5.4.0")).FullName;
+        File.WriteAllBytes(Path.Combine(partial,"projects.json"),files["projects.json"]);
+        var previous=Directory.CreateDirectory(Path.Combine(interrupted,"Sufler54")).FullName;
+        foreach(var f in files)File.WriteAllBytes(Path.Combine(previous,f.Key),f.Value);
+        foreach(var name in files.Keys.Where(n=>n.StartsWith("progress.",StringComparison.Ordinal)))
+            File.SetLastWriteTimeUtc(Path.Combine(previous,name),DateTime.UtcNow.AddHours(-1));
+        var resumed=next.Load();
+        check(resumed.Font==45&&resumed.Projects.Single().At==0&&next.LoadQuick()=="Текущий текст"&&
+            File.ReadAllBytes(Path.Combine(next.Folder,"chrome-map.dat")).SequenceEqual(files["chrome-map.dat"]),
+            "resume interrupted 5.4.0 snapshot without replaying obsolete progress");
+        string orphan=Path.Combine(root,"orphan");
+        var old=Directory.CreateDirectory(Path.Combine(orphan,"Sufler5")).FullName;
+        var empty=Directory.CreateDirectory(Path.Combine(orphan,"Sufler54")).FullName;
+        File.WriteAllBytes(Path.Combine(old,"projects.json"),files["projects.json"]);
+        File.WriteAllBytes(Path.Combine(empty,"progress.json"),files["progress.json"]);
+        check(new LibraryStore(orphan).Load().Projects.Single().Id==p.Id,"orphan 5.4.0 cursor does not hide earlier library");
     }
 
     static void CheckAutosaves(string root,Action<bool,string> check){
@@ -237,7 +299,7 @@ public static class StorageChecks {
 
     static void CheckTags(Action<bool,string> check){
         var four=TextTools.Parse("## ГОЛОС | Проба\nРаз\n\n@песни\nДва\n@ТРЕК\nТри\n@Поделиться\nЧетыре\n@НАВЕСТИ\nПять");
-        check(four.Count==5&&four.Select(c=>c.Action).SequenceEqual(new[]{"@ПЕСНИ","@ТРЕК","@ПОДЕЛИТЬСЯ","@НАВЕСТИ",""}),"only supported cues attach, normalized, blank lines ignored");
+        check(four.Count==5&&four.Select(c=>c.Action).SequenceEqual(ExpectedTags),"only supported cues attach, normalized, blank lines ignored");
         var invalid=TextTools.Parse("@ПЕСНИ\nОдин\n@ПОКАЗАТЬ\n@ТРЕК\nДва\n> Вдох\n@ТРЕК\nТри\n## ГОЛОС | Новая глава\n@НАВЕСТИ\nЧетыре\n@ТРЕК файл\n## ЭКРАН | Показ\nПять\n@ПОДЕЛИТЬСЯ");
         check(invalid.Count==5&&invalid.All(c=>c.Action=="")&&invalid[2].Hint=="Вдох"&&invalid[^1].Screen,"unknown, dangling, parameterized, screen and interrupted tags never run or become speech");
         var repeated=TextTools.Parse("Раз\n@ТРЕК\n@ПЕСНИ\n@ТРЕК\nДва");

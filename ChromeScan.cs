@@ -38,7 +38,7 @@ static partial class ChromeDemo {
     // requested for controls. A document's Value is read only to check its URL.
     static CacheRequest ScanRequest(){
         var types=ControlNames.Keys.Concat(new[]{ControlType.Document,ControlType.Window});
-        var filters=types.Select(type=>By(E.ControlTypeProperty,type)).ToList();
+        List<Condition> filters=[..types.Select(type=>By(E.ControlTypeProperty,type))];
         foreach(var p in new[]{E.IsInvokePatternAvailableProperty,E.IsTogglePatternAvailableProperty,
             E.IsExpandCollapsePatternAvailableProperty,E.IsSelectionItemPatternAvailableProperty})
             filters.Add(By(p,true));

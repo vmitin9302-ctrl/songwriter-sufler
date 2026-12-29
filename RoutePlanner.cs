@@ -75,6 +75,7 @@ static partial class ChromeDemo {
         return plan.ToArray();
     }
 
+    static readonly string[] UnresolvedHoverPaths=["split","video-cover","create","postcards","photo","songs","artist","texts","earn","publish","unknown"];
     static void CheckPlans(Action<bool,string> check){
         static bool Is(string page,string action,params string[] expected)=>
             Plan(new Uri("https://easysong.ru/webapp/"+page),action).SequenceEqual(expected);
@@ -87,8 +88,7 @@ static partial class ChromeDemo {
             Is("","@СТЕМЫ","@ВСЕ_ФУНКЦИИ")&&Is("","@ВСЕ_ФУНКЦИИ")&&
             Is("songs","@ВСЕ_ФУНКЦИИ","@ГЛАВНАЯ")&&Is("songs","@ЧАРТЫ")&&Is("songs","@МУЛЬТИК","@ГЛАВНАЯ"),
             "fixed tool and direct link prerequisites");
-        check(new[]{"split","video-cover","create","postcards","photo","songs","artist","texts","earn","publish","unknown"}
-                .All(path=>Is("","@ПОКАЗАТЬ /webapp/"+path+" | Кнопка"))&&
+        check(UnresolvedHoverPaths.All(path=>Is("","@ПОКАЗАТЬ /webapp/"+path+" | Кнопка"))&&
             Is("","@ПОКАЗАТЬ /webapp/split?tool=stems | Текст")&&Is("","@ПОКАЗАТЬ /webapp/ | @КАРАОКЕ"),
             "no guesses for presets, private screens or arbitrary hover text");
         const string gift="share-editor?song_id=42&mode=gift",simple="share-editor?song_id=42&mode=simple",story="story-editor?song_id=42";

@@ -10,7 +10,7 @@ static partial class ChromeDemo {
     static bool AlreadyDone(Page page,Step step,string track,CancellationToken token){
         token.ThrowIfCancellationRequested();
         if(page==null||!step.Click||!ReadCurrent(page)||!IsExpected(page,step))return false;
-        return EffectVisible(page,step,track,token,false);
+        return EffectVisible(page,step,track,false,token);
     }
 
     static bool ActiveOption(E e){
@@ -129,7 +129,7 @@ static partial class ChromeDemo {
         return !options.Any(e=>e.Cached.Name.Contains(music?"Все четыре дорожки":"Сведение инструментов"));
     }
 
-    static bool EffectVisible(Page page,Step step,string track,CancellationToken token,bool clicked){
+    static bool EffectVisible(Page page,Step step,string track,bool clicked,CancellationToken token){
         string result=step.Result;
         switch(result){
             case "editor":case "tab":return EditorChoice(page,step,token);

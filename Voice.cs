@@ -23,6 +23,7 @@ sealed partial class Voice : IDisposable {
     readonly BlockingCollection<byte[]> q=new(1600/PacketMs);
     readonly int index;
     Capture source;
+    Task worker;
     byte[][] catchup=[];
     int epoch,muted;
     public bool ProtectPlayback {get;set;}=true;
@@ -147,8 +148,12 @@ sealed partial class Voice : IDisposable {
                 source.Close();source=null;
             }
             if(source==null){
+#if BROWSER_CHECK
+                throw new IOException("Audio fixture missing. Refusing to open a physical microphone.");
+#else
                 source=new Capture(this);
                 source.Start();
+#endif
             }
             if(Inactive)return;
             if(index>=0&&EndpointId!=""&&Endpoint(index)!=EndpointId)
@@ -165,7 +170,7 @@ sealed partial class Voice : IDisposable {
             }
         }
         // The audio queue must not occupy a worker needed by WinMM.
-        _=Task.Factory.StartNew(()=>Work(rec,buttons,tokens,names,bare),
+        worker=Task.Factory.StartNew(()=>Work(rec,buttons,tokens,names,bare),
             CancellationToken.None,TaskCreationOptions.LongRunning,TaskScheduler.Default);
     }
     IEnumerable<byte[]> Packets(int timeout){

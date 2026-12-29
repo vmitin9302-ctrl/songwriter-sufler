@@ -124,12 +124,13 @@ public static class IntentRu {
     public static bool Matches(string phrase,string tag)=>
         !string.IsNullOrEmpty(tag)&&Phrases.ContainsKey(tag)&&Resolve(phrase)==tag;
 
+    static readonly string[] NegativePhrases=["давайте не","теперь не","не откроем","не перейдём","не открываем",
+            "не переходим","не заходим","давайте не заходить","посмотрим не","если откроем"];
     static IEnumerable<string> SharedGrammar(){
         foreach(var phrase in Reject)yield return phrase;
         foreach(var prefix in Intro)yield return prefix;
         foreach(var prefix in Parts)yield return prefix;
-        foreach(var phrase in new[]{"давайте не","теперь не","не откроем","не перейдём","не открываем",
-            "не переходим","не заходим","давайте не заходить","посмотрим не","если откроем"})
+        foreach(var phrase in NegativePhrases)
             yield return phrase;
         foreach(var verb in Open.Concat(Go)){
             yield return verb;
@@ -171,13 +172,14 @@ public static class IntentRu {
             }
         }
     }
+    static readonly string[] RejectedExamples=["сюда мы пока заходить не будем","не откроем песни","если откроем песни","откроем песни потом",
+            "песни","откроем песни и медиа","теперь переходим не к песням","откроем песни стоп","я сказал откроем песни",
+            "посмотрим где хранятся наши композиции [unk]","как открыть песни?","откроем песни?"];
     internal static void Check(Action<bool,string> check){
         string[] examples=["Давайте зайдём в наши песни","Теперь переходим к песням",
             "Посмотрим, где хранятся наши композиции.","Откроем раздел «Песни»"];
         check(examples.All(s=>Matches(s,"@ПЕСНИ")&&!Matches(s,"@МЕДИА")),"paraphrased navigation uses full destination");
-        check(new[]{"сюда мы пока заходить не будем","не откроем песни","если откроем песни","откроем песни потом",
-            "песни","откроем песни и медиа","теперь переходим не к песням","откроем песни стоп","я сказал откроем песни",
-            "посмотрим где хранятся наши композиции [unk]","как открыть песни?","откроем песни?"}
+        check(RejectedExamples
             .All(s=>!Matches(s,"@ПЕСНИ"))&&!Matches("откроем студию","@СТУДИЯ_ВОКАЛ")&&Hints("@ТРЕК").Length==0,
             "no guesses on cancellation, discourse, competing targets or unrelated tags");
         check(new Screen(["песни"]).Match(examples[0])==null&&

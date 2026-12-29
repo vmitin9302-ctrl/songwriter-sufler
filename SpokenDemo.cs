@@ -207,7 +207,7 @@ static partial class ChromeDemo {
         }else if(tag=="+instrument"){
             await OpenInstrument(b,path,token);
         }else if(Steps.TryGetValue(tag,out var s)&&s.Click){
-            return await RunBound(tag,tag=="@СТУДИЯ_МУЗЫКА"?instrument:track,b,token,live);
+            return await RunBound(tag,tag=="@СТУДИЯ_МУЗЫКА"?instrument:track,b,live,token);
         }else{
             var jump=ExtraJumps(live.Url.AbsolutePath).SingleOrDefault(j=>j.Edge==tag)
                 ??throw new IOException("Нет проверенного перехода.");

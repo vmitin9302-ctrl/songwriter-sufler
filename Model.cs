@@ -189,9 +189,10 @@ internal static class ProjectArchive {
 
 // Separate store instances keep the smoke test away from the user's real profile.
 internal sealed class LibraryStore {
-    readonly string v2,v3,v4,v5;
+    readonly string v2,v3,v4,v5,v54;
     static readonly string[] Sources={"projects.json","projects.json.bak","unsaved.json","unsaved.json.bak","quick.json","quick.json.bak"};
     static readonly string[] WithMap=[..Sources,"chrome-map.dat"];
+    static readonly string[] WithProgress=[..WithMap,"progress.json","progress.json.bak"];
     public string Folder {get;}
     public string FilePath => Path.Combine(Folder,"projects.json");
     public string DraftPath => Path.Combine(Folder,"unsaved.json");
@@ -203,13 +204,15 @@ internal sealed class LibraryStore {
         v3=Path.Combine(songwriter,"Sufler3");
         v4=Path.Combine(songwriter,"Sufler4");
         v5=Path.Combine(songwriter,"Sufler5");
-        Folder=Path.Combine(songwriter,"Sufler54");
+        v54=Path.Combine(songwriter,"Sufler54");
+        Folder=Path.Combine(songwriter,"Sufler541");
     }
     // A marker alone has no content. A real empty projects.json, on the other
     // hand, must be respected, since the user may have deleted everything.
     (string Origin,string Snapshot,string Version,string[] Names) MigrationSource(){
         var sources=new (string Origin,string Snapshot,string Version,string[] Names)[]{
-            (v5,Path.Combine(Folder,"Backup-5.3"),"5.x",WithMap),
+            (v54,Path.Combine(Folder,"Backup-5.4.0"),"5.4.0",WithProgress),
+            (v5,Path.Combine(Folder,"Backup-5.3"),"5.0–5.3",WithMap),
             (v4,Path.Combine(Folder,"Backup-4.3.1"),"4",WithMap),
             (v3,Path.Combine(Folder,"Backup-3.0"),"3",Sources),
             (v2,Path.Combine(Folder,"Backup-2.1"),"2.1",Sources[..4])
@@ -217,7 +220,10 @@ internal sealed class LibraryStore {
         // Pin the same source after an interruption. Never merge two profiles.
         foreach(var src in sources)if(Directory.Exists(src.Snapshot))return src;
         foreach(var src in sources)
-            if(src.Names.Any(name=>File.Exists(Path.Combine(src.Origin,name))))return src;
+            // A cursor alone cannot restore a project. Ignore orphaned
+            // progress files when choosing a source, but keep them in a real profile.
+            if(src.Names.Any(name=>!name.StartsWith("progress.",StringComparison.Ordinal)&&
+                File.Exists(Path.Combine(src.Origin,name))))return src;
         return sources[^1];
     }
     void Report(string note){
@@ -225,7 +231,7 @@ internal sealed class LibraryStore {
     }
     // Flush the new file on the same volume before replacing the previous version.
     // When repairing, preserve the good backup and archive the damaged file separately.
-    static void Atomic(string path,byte[] data,bool repair=false){
+    static void Atomic(string path,byte[] data,bool repair=false,DateTime? modified=null){
         string dir=Path.GetDirectoryName(path);
         Directory.CreateDirectory(dir);
         string tmp=Path.Combine(dir,Guid.NewGuid()+".tmp");
@@ -234,6 +240,9 @@ internal sealed class LibraryStore {
                 stream.Write(data);
                 stream.Flush(true);
             }
+            // File timestamps determine whether a temporary cursor is newer
+            // than the library. Apply them before the atomic migration rename.
+            if(modified.HasValue)File.SetLastWriteTimeUtc(tmp,modified.Value);
             if(File.Exists(path)) File.Replace(tmp,path,repair?path+".damaged-"+Guid.NewGuid():path+".bak");
             else File.Move(tmp,path);
         }finally{File.Delete(tmp);}
@@ -396,11 +405,11 @@ internal sealed class LibraryStore {
     void Migrate(){
         // Only data files are eligible. No automation permission is imported.
         var (legacy,folder,version,names)=MigrationSource();
-        if(legacy!=v5&&File.Exists(Path.Combine(v5,".initialized"))||
-           legacy!=v5&&legacy!=v4&&File.Exists(Path.Combine(v4,".initialized")))
+        var versions=new[]{v54,v5,v4,v3,v2};
+        if(versions.TakeWhile(v=>v!=legacy).Any(v=>File.Exists(Path.Combine(v,".initialized"))))
             Report("В более новом профиле нет данных. Проверена предыдущая библиотека.");
         if(!Exists(Path.Combine(legacy,"projects.json"))){
-            foreach(var other in new[]{v5,v4,v3,v2}.SkipWhile(v=>v!=legacy).Skip(1)){
+            foreach(var other in versions.SkipWhile(v=>v!=legacy).Skip(1)){
                 if(!Exists(Path.Combine(other,"projects.json")))continue;
                 Report("В другой версии есть проекты. Для переноса выбери «Импорт JSON» и файл из "+other);
                 break;
@@ -412,7 +421,7 @@ internal sealed class LibraryStore {
                 if(name=="chrome-map.dat"&&new FileInfo(source).Length>20*1024*1024){
                     Report("Старая карта больше 20 МБ. Оригинал сохранён. Повтори изучение сайта.");continue;
                 }
-                Atomic(snapshot,File.ReadAllBytes(source));
+                Atomic(snapshot,File.ReadAllBytes(source),modified:File.GetLastWriteTimeUtc(source));
             }
             if(File.Exists(snapshot)&&!File.GetAttributes(snapshot).HasFlag(FileAttributes.ReadOnly))
                 File.SetAttributes(snapshot,File.GetAttributes(snapshot)|FileAttributes.ReadOnly);
@@ -421,7 +430,8 @@ internal sealed class LibraryStore {
         foreach(var name in names){
             string snapshot=Path.Combine(folder,name);
             string target=Path.Combine(Folder,name);
-            if(File.Exists(snapshot)&&!File.Exists(target))Atomic(target,File.ReadAllBytes(snapshot));
+            if(File.Exists(snapshot)&&!File.Exists(target))
+                Atomic(target,File.ReadAllBytes(snapshot),modified:File.GetLastWriteTimeUtc(snapshot));
         }
         Report("Данные версии "+version+" скопированы. Оригиналы остались на месте.");
     }
@@ -429,7 +439,7 @@ internal sealed class LibraryStore {
         var first=!File.Exists(Marker);
         if(first){
             if(Directory.Exists(SnapshotFolder)||(!Exists(FilePath)&&!Exists(DraftPath)&&!Exists(QuickPath)))Migrate();
-            Atomic(Marker,Encoding.UTF8.GetBytes("Sufler54"));
+            Atomic(Marker,Encoding.UTF8.GetBytes("Sufler541"));
         }
         var db=Read<Library>(FilePath,"Список проектов");
         if(db!=null){
@@ -470,7 +480,7 @@ public static class TextTools {
 
 Если я прошу управлять голосом без меток, пиши команду отдельной короткой репликой. Примеры — «Открываю Песни», «Нажимаю Все функции» или «Наведи курсор на Песни». Отдели объяснение паузой. В подсказке попроси дождаться «Слушаю». Не добавляй метки @ в таком сценарии.
 
-Если я прошу автопрогон в Суфлёре 5.4.0, подготовь один сценарий для проверки и записи. Веди по реальному пути на сайте. На одну реплику ставь не более одной метки. Прогон без микрофона проверяет только действия. При записи ведущий управляет темпом голосом.
+Если я прошу автопрогон в Суфлёре 5.4.1, подготовь один сценарий для проверки и записи. Веди по реальному пути на сайте. На одну реплику ставь не более одной метки. Прогон без микрофона проверяет только действия. При записи ведущий управляет темпом голосом.
 Учитывай выбранную глубину показа. Краткий обзор включает главные функции и два или три характерных оформления. Стандартный обзор включает основные настройки и полезные примеры. Подробное обучение показывает все необходимые кнопки и параметры по порядку. По умолчанию выбери стандартный обзор.
 В заголовке ручного шага укажи категорию. Пример заголовка
 ## ЭКРАН | [обязательно] Выбор файла

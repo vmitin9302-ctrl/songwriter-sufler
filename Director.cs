@@ -152,7 +152,7 @@ sealed partial class AppWindow {
         bool standalone=project==null;
         Stop();Disarm();PaintPlan();
         var marked=cues.Select((c,i)=>(c,i)).Where(x=>!standalone&&x.c.Action!="").ToList();
-        var d=Dialog("Показ в Chrome   ·   Суфлёр 5.4",756,814);
+        var d=Dialog("Показ в Chrome   ·   Суфлёр 5.4.1",756,814);
         d.Background=Twilight;
         var layout=new DockPanel{Margin=new Thickness(22,18,22,18)};
         d.Content=layout;
@@ -194,7 +194,7 @@ sealed partial class AppWindow {
             if(displays.SelectedItem is not MiniSkydive.Display chosen||!MiniSkydive.Displays().Contains(chosen)){
                 alert.Text="Список экранов изменился. Открой настройки показа заново.";return;
             }
-            if(!MiniSkydive.Installed){alert.Text="Переустанови Суфлёр 5.4. Модуль MiniSkydive отсутствует.";return;}
+            if(!MiniSkydive.Installed){alert.Text="Переустанови Суфлёр 5.4.1. Модуль MiniSkydive отсутствует.";return;}
             int firstContest=marked.FirstOrDefault(x=>x.c.Action=="@ФОТОКОНКУРС").i;
             bool commands=spoken.IsChecked==true;
             int at=standalone||fromStart.IsChecked==true?0:!commands&&marked.Count>0&&jumpToFirst.IsChecked==true?marked[0].i:line;
@@ -332,7 +332,7 @@ sealed partial class AppWindow {
             else if(cue.Action=="@МОИ_РЕЛИЗЫ_НАВЕСТИ"&&Winter(project)&&
                 await ChromeDemo.OptionalReleasesMissing(live.Window,cts.Token))
                 result="Пункта «Мои релизы» нет. Объясни путь словами.";
-            else using(MiniSkydive.Prepare())result=await ChromeDemo.RunAsync(cue.Action,selected,live.Window,cts.Token,observed);
+            else using(MiniSkydive.Prepare())result=await ChromeDemo.RunAsync(cue.Action,selected,live.Window,observed,cts.Token);
             if(move!=cts||plan!=live)return;
             cts.Token.ThrowIfCancellationRequested();
             checkedAt=stamp;pendingResult=null;

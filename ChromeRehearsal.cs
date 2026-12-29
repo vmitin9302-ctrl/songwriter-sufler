@@ -44,7 +44,7 @@ static partial class ChromeDemo {
             return null;
         KeepMouse(anchor);
         using var pointer=MiniSkydive.Prepare();
-        return await RunBound(tag,track,b,token,screen).ConfigureAwait(false);
+        return await RunBound(tag,track,b,screen,token).ConfigureAwait(false);
     }
     public static async Task QuietDelay(int ms,Binding b,CancellationToken token){
         var anchor=MouseAnchor();

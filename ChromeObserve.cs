@@ -211,11 +211,11 @@ static partial class ChromeDemo {
         return issue;
     }
 
-    public static Task<string> RunStationAsync(string tag,string track,Binding b,CancellationToken token,RehearsalObservation obs)=>
-        ObservedAsync(tag,track,b,token,obs,true);
-    public static Task<string> RunAsync(string action,string track,Binding b,CancellationToken token,RehearsalObservation obs)=>
-        ObservedAsync(action,track,b,token,obs,false);
-    static async Task<string> ObservedAsync(string tag,string track,Binding b,CancellationToken token,RehearsalObservation obs,bool rehearsal){
+    public static Task<string> RunStationAsync(string tag,string track,Binding b,RehearsalObservation obs,CancellationToken token)=>
+        ObservedAsync(tag,track,b,obs,true,token);
+    public static Task<string> RunAsync(string action,string track,Binding b,RehearsalObservation obs,CancellationToken token)=>
+        ObservedAsync(action,track,b,obs,false,token);
+    static async Task<string> ObservedAsync(string tag,string track,Binding b,RehearsalObservation obs,bool rehearsal,CancellationToken token){
         var previous=observing.Value;
         var trace=new Observation(tag,obs);
         observing.Value=trace;
@@ -229,7 +229,7 @@ static partial class ChromeDemo {
                 return p;
             },token).ConfigureAwait(false);
             var answer=rehearsal?await RunStationAsync(tag,track,b,token).ConfigureAwait(false)
-                :await RunBound(tag,track,b,token,first).ConfigureAwait(false);
+                :await RunBound(tag,track,b,first,token).ConfigureAwait(false);
             if(answer==null)return null;
             ok=true;
             if(obs.Evidence==""&&(TextTools.HoverTag(tag)||TextTools.RouteTag(tag)))

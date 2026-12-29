@@ -1,7 +1,6 @@
 using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
-using System.Text;
 using System.Text.RegularExpressions;
 using System.Windows;
 using System.Windows.Automation;
@@ -62,7 +61,7 @@ static partial class ChromeDemo {
     [DllImport("user32.dll")] static extern IntPtr MonitorFromWindow(IntPtr h,uint flags);
     [DllImport("user32.dll")] static extern IntPtr MonitorFromPoint(XY point,uint flags);
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h,out int pid);
-    [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr h,StringBuilder name,int n);
+    [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr h,[Out] char[] name,int n);
     [DllImport("user32.dll")] static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
     [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h,int attr,out int result,int size);
 
@@ -76,8 +75,9 @@ static partial class ChromeDemo {
     static int Pid(IntPtr h)=>GetWindowThreadProcessId(h,out var pid)==0?0:pid;
     static bool Chrome(IntPtr h,long monitor,int pid){
         if(!IsWindowVisible(h)||IsIconic(h)||(monitor!=0&&MonitorFromWindow(h,0).ToInt64()!=monitor))return false;
-        var name=new StringBuilder(100);
-        if(GetClassName(h,name,name.Capacity)==0||!name.ToString().StartsWith("Chrome_WidgetWin_",StringComparison.Ordinal))return false;
+        var name=new char[256];
+        int length=GetClassName(h,name,name.Length);
+        if(length<=0||!name.AsSpan(0,length).StartsWith("Chrome_WidgetWin_",StringComparison.Ordinal))return false;
         if(DwmGetWindowAttribute(h,14,out int cloaked,4)==0&&cloaked!=0)return false;
         int owner=Pid(h);
         if(owner<=0||(pid!=0&&owner!=pid))return false;
@@ -253,8 +253,8 @@ static partial class ChromeDemo {
             throw new IOException("Не удалось подтвердить песню. Закрой меню и вернись к реплике выбора трека.");
     }
     public static Task<string> RunAsync(string action,string track,Binding b,CancellationToken token)=>
-        RunBound(action,track,b,token,null);
-    static async Task<string> RunBound(string action,string track,Binding b,CancellationToken token,Page origin){
+        RunBound(action,track,b,null,token);
+    static async Task<string> RunBound(string action,string track,Binding b,Page origin,CancellationToken token){
         if(TextTools.RouteTag(action)){
             var item=await Task.Run(()=>ResolveTrail(action),token).ConfigureAwait(false);
             return await ReplayBoundAsync(b,item,track,token).ConfigureAwait(false);

@@ -14,7 +14,23 @@ using W=System.Windows;
 using static Studio.TextTools;
 using System.Linq;
 namespace Studio;
-sealed partial class AppWindow:Window {
+sealed partial class AppWindow:Window,IDisposable {
+    static readonly string[] MarkModes=["Скрывать","Закрашивать","Зачёркивать"];
+    static readonly string[] FadeSpeeds=["Быстро","Плавно","Медленно"];
+    bool disposed;
+    public void Dispose(){
+        if(disposed)return;
+        VerifyAccess();
+        disposed=true;
+        saveDelay.Stop();
+        draftDelay.Stop();
+        // Dispose must also run when Application.Run exits exceptionally.
+        try{Disarm();}
+        finally{
+            try{Stop();}
+            finally{EndReader();}
+        }
+    }
     static readonly SolidColorBrush Ink=Paint("#101116"),Panel=Paint("#1a1d24"),Muted=Paint("#AEB5C5"),Gold=Paint("#F3CA87"),Paper=Paint("#f5f4f0"),Soft=Paint("#282C35"),Green=Paint("#94dbb3");
     static SolidColorBrush Paint(string color){
         var b=(SolidColorBrush)new BrushConverter().ConvertFromString(color);b.Freeze();return b;
@@ -97,7 +113,7 @@ sealed partial class AppWindow:Window {
     void Note(string s)=>MessageBox.Show(this,s,"Суфлёр",MessageBoxButton.OK,MessageBoxImage.Information);
     bool Ask(string s)=>MessageBox.Show(this,s,"Суфлёр",MessageBoxButton.YesNo,MessageBoxImage.Question)==MessageBoxResult.Yes;
     AppWindow(Library data,bool test=false){
-        db=data;smoke=test;PresenterControl.QuietMs=data.PresenterQuietMs;Title="Суфлёр   /   Сонграйтер     ·     5.4.0";Width=1220;Height=845;
+        db=data;smoke=test;PresenterControl.QuietMs=data.PresenterQuietMs;Title="Суфлёр   /   Сонграйтер     ·     5.4.1";Width=1220;Height=845;
         MinWidth=850;MinHeight=570;Background=Ink;Foreground=Paper;FontFamily=StudioFont;UseLayoutRounding=true;
         WindowStartupLocation=WindowStartupLocation.CenterScreen;
         WindowFit.Attach(this);
@@ -114,6 +130,7 @@ sealed partial class AppWindow:Window {
             }
         };
         Closing+=(_,e)=>{EndReader();Disarm();Stop();if((!Draft()||!Save())&&!Ask("Закрыть без сохранения последних изменений?"))e.Cancel=true;};
+        Closed+=(_,_)=>Dispose();
         PreviewKeyDown+=KeyDownApp;
         Home();
     }
@@ -155,7 +172,7 @@ sealed partial class AppWindow:Window {
         if(project!=null)Save();
         project=null;editing=false;
         root=new DockPanel{Margin=new Thickness(30,22,30,19)};
-        var brand=Stack(T("СОНГРАЙТЕР   /   СУФЛЁР",18,Gold,true),T("СТУДИЯ     5.4.0",11,Muted,true));
+        var brand=Stack(T("СОНГРАЙТЕР   /   СУФЛЁР",18,Gold,true),T("СТУДИЯ     5.4.1",11,Muted,true));
         var top=new DockPanel{Margin=new Thickness(3,0,3,16)};
         Put(top,Row(B("＋ Новый проект",()=>Edit(null),true),B("Микрофон",()=>Settings(true)),B("Настройки",()=>Settings(false))),Dock.Right);
         Put(top,brand);Put(root,top);
@@ -489,7 +506,7 @@ sealed partial class AppWindow:Window {
         if(!ready||voice==null||project==null)return;
         ApplySpeech(raw,final);
     }
-    readonly MatchRu.Stream aligner=new();
+    readonly MatchRu.SpeechAligner aligner=new();
     void ApplySpeech(string raw,bool final){
         if(string.IsNullOrWhiteSpace(raw)&&pending==confirmed)return;
         int previous=pending,wasConfirmed=confirmed;
@@ -796,8 +813,8 @@ sealed partial class AppWindow:Window {
             Add(Row(test,B("Готово",()=>{if(Set())window.Close();})));
         }else{
             Add(T("Настройки чтения",24,Gold,true));
-            var mode=Choose("Прочитанные слова",new[]{"Скрывать","Закрашивать","Зачёркивать"},db.Mark);
-            var fade=Choose("Скорость исчезновения",new[]{"Быстро","Плавно","Медленно"},db.Fade);
+            var mode=Choose("Прочитанные слова",MarkModes,db.Mark);
+            var fade=Choose("Скорость исчезновения",FadeSpeeds,db.Fade);
             int[] idle=[500,750,950,1250,1500,2000];
             var quiet=Choose("Пауза после ручного управления",idle.Select(ms=>ms+" мс").ToArray(),Array.IndexOf(idle,PresenterControl.QuietMs));
             Add(T("После паузы проверяется экран. Курсор двигается только по новой реплике.",13,Muted));
@@ -853,7 +870,7 @@ sealed partial class AppWindow:Window {
         Check(!CommitProjects(l,()=>l.Projects.Remove(p),()=>false)&&l.Projects.Single()==p,"failed delete rolls back");
         Check(!CommitProjects(l,()=>l.Projects.Insert(0,new Project()),()=>false)&&l.Projects.Single()==p,"failed import rolls back");
         Check(!CommitProjects(l,()=>l.Projects[0]=new Project(),()=>false)&&l.Projects.Single()==p,"failed edit rolls back");
-        var screen=new AppWindow(l,true);
+        using var screen=new AppWindow(l,true);
         screen.ShowInTaskbar=false;screen.Show();screen.UpdateLayout();screen.Read(p);screen.UpdateLayout();
         Check(Fonts.GetFontFamilies(new Uri("pack://application:,,,/"),"./Fonts/").Any(x=>x.FamilyNames.Values.Contains("Manrope")),"bundled Manrope font");
         screen.BeginWindow(0);
@@ -937,7 +954,15 @@ sealed partial class AppWindow:Window {
         Check(steps==450&&screen.line==449&&screen.complete,"2700 words through bounded UI and recognizer windows");
         screen.CheckDirector(Check);screen.CheckSession(Check);screen.CheckPresenter(Check);
         RehearsalSight.Check(Check);RehearsalPlan.Check(Check);screen.CheckRehearsal(Check);WindowFit.Check(screen,Check);
-        screen.Home();screen.Edit(p);screen.UpdateLayout();screen.Close();
+        screen.Home();screen.Edit(p);screen.UpdateLayout();
+        screen.voice=new Voice(-1,true);
+        screen.neural=new NeuralReader();
+        screen.preview=new CancellationTokenSource();
+        var signal=screen.preview.Token;
+        screen.Close();
+        screen.Dispose();
+        Check(screen.disposed&&screen.voice==null&&screen.neural==null&&screen.preview==null&&signal.IsCancellationRequested,
+            "window close releases voice, preview and neural reader, repeated disposal is safe");
         Check(true,"desktop UI and fullscreen");
     }
     [STAThread]
@@ -951,6 +976,8 @@ sealed partial class AppWindow:Window {
 #if BROWSER_CHECK
             if(browser){
                 using var limit=new CancellationTokenSource(TimeSpan.FromSeconds(750));
+                Voice.CheckRestarts(Environment.GetEnvironmentVariable("SUFLER_SPEECH_TEST"),100,limit.Token).GetAwaiter().GetResult();
+                File.AppendAllText("smoke.txt","OK  100 simulated capture restarts with real Vosk and synthetic Russian audio"+Environment.NewLine);
                 string result=ChromeDemo.TestBrowserAsync(limit.Token).GetAwaiter().GetResult();
                 File.AppendAllText("smoke.txt",result);
                 return 0;
@@ -963,7 +990,8 @@ sealed partial class AppWindow:Window {
             app.DispatcherUnhandledException+=(_,e)=>{
                 MessageBox.Show(e.Exception.Message,"Суфлёр",MessageBoxButton.OK,MessageBoxImage.Warning);e.Handled=true;
             };
-            return app.Run(new AppWindow(Library.Load()));
+            using var window=new AppWindow(Library.Load());
+            return app.Run(window);
         }catch(Exception ex){
             if(test)File.AppendAllText(Path.Combine(Environment.CurrentDirectory,"smoke.txt"),ex.ToString());
             else MessageBox.Show("Не удалось открыть суфлёр.\n"+ex.Message+"\nБиблиотека хранится в "+Library.Folder,"Суфлёр");
