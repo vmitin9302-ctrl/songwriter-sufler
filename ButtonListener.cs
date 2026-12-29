@@ -62,6 +62,31 @@ internal sealed class ButtonListener : IDisposable {
                     lines.Add(verb+" "+verb);
                 }
             }
+            // Give rejected narration and singular names real alternatives to
+            // a command without lowering confidence thresholds.
+            for(int i=0;i<4;i++){
+                foreach(var prefix in new[]{"кто","что","я","ты","он","ну","а","и"}){
+                    lines.Add(prefix+" открываю");
+                    lines.Add(prefix+" открой");
+                }
+                lines.Add("кто открывает");
+                lines.Add("давай открою");
+                lines.Add("открывает песни");
+                lines.Add("открою песни");
+            }
+            // Vosk learns bigram weights from example counts. A repeated
+            // «открой» competes against every visible destination plus the
+            // nearly homophonic «свой». Penalize «песню» as a command by
+            // preserving its own distinct acoustic path.
+            lines.AddRange(Enumerable.Repeat("открой песню",6));
+            lines.AddRange(Enumerable.Repeat("открой открой",620));
+            if(names.Contains("все функции"))
+                lines.AddRange(Enumerable.Repeat("открываю все функции",180));
+            if(names.Contains("песни"))
+                for(int i=0;i<24;i++){
+                    lines.Add("открой песни");
+                    lines.Add("открываю песни");
+                }
             // Model common menu links and negations explicitly so a quiet
             // "не" is less likely to be absorbed into the next word.
             foreach(var name in names){
@@ -208,6 +233,26 @@ internal sealed class ButtonListener : IDisposable {
         decoder=new Decoder(model,grammar);
         vosk_recognizer_set_words(decoder,1);
     }
+    // A reduced initial «а», «и» or «я» may merge with an opening verb
+    // and disappear from the transcript. Reject a separate loud burst
+    // followed by a long energy valley within that same decoded word.
+    static bool DetachedPrefix(List<double> levels,double onset,double duration){
+        int start=Math.Max(0,(int)Math.Round(onset*100));
+        if(levels==null||duration<.33||levels.Count<start+25)return false;
+        double peak=levels.Max(),early=0;
+        int at=start;
+        for(int i=start;i<start+8;i++){
+            if(levels[i]<=early)continue;
+            early=levels[i];at=i;
+        }
+        if(early<peak*.37||early<120)return false;
+        int gap=0;
+        for(int i=at+1;i<start+25;i++){
+            if(levels[i]>early*.26)gap=0;
+            else if(++gap>=8)return true;
+        }
+        return false;
+    }
     static bool Reliable(JsonElement result,Command cmd,double onset,double end,List<double> levels=null,double gate=0){
         bool QuietGap(double from,double to){
             if(levels==null||cmd.Bare||to-from>.315)return false;
@@ -223,9 +268,21 @@ internal sealed class ButtonListener : IDisposable {
         if(cmd.Name==null||!result.TryGetProperty("result",out var words)||words.GetArrayLength()==0)return false;
         double first=words[0].GetProperty("start").GetDouble();
         double last=words[words.GetArrayLength()-1].GetProperty("end").GetDouble();
-        bool narration=words[0].GetProperty("word").GetString() is "открываю" or "нажимаю";
-        if(narration&&first>=onset&&onset>0)return false;
-        double minFirst=cmd.Bare ? .82 : words[0].GetProperty("word").GetString()=="открой" ? .56 : .64;
+        // A delayed first-person verb or "открой" can hide a lost leading
+        // pronoun. Reject it even inside the normal 45 ms tolerance.
+        string verb=words[0].GetProperty("word").GetString();
+        bool sensitiveStart=verb is "открываю" or "нажимаю" or "открой";
+        double duration=words[0].GetProperty("end").GetDouble()-onset;
+        if(verb is "открываю" or "открой" && DetachedPrefix(levels,onset,duration))return false;
+        if(sensitiveStart&&first>=onset&&onset>0)return false;
+        double minFirst=cmd.Bare ? .82 : verb=="открой" ? .56 : .64;
+        // A noisy "стой, открой" can decode as "открой, открой".
+        // A restart is safe only when both copies are high-confidence.
+        if(words.GetArrayLength()>=3&&verb=="открой"&&
+           words[1].GetProperty("word").GetString()=="открой"){
+            minFirst=.95;
+            if(words[1].GetProperty("conf").GetDouble()<minFirst)return false;
+        }
         if(words[0].GetProperty("conf").GetDouble()<minFirst)return false;
         // A leading syllable such as “я” or “не” may be missing from the transcript.
         if(first-onset>.045||end-last>.105||last-first<(cmd.Bare ? .27 : .32))return false;
@@ -450,6 +507,25 @@ internal sealed class ButtonListener : IDisposable {
         check(!Reliable(stray.RootElement,commands.Match("открываю песни"),.04,1.21)&&
             commands.Match("я открываю песни")==default&&commands.Match("ты открой песни")==default,
             "a dropped leading syllable must not turn narration into a click");
+        using var clipped=JsonDocument.Parse("""{"result":[{"word":"открой","start":0.06,"end":0.43,"conf":0.99},{"word":"песни","start":0.43,"end":0.95,"conf":1}]}""");
+        check(!Reliable(clipped.RootElement,commands.Match("открой песни"),.04,1),
+            "reject a delayed «открой» even at high confidence");
+        using var restart=JsonDocument.Parse("""{"result":[{"word":"открой","start":0,"end":0.27,"conf":0.7},{"word":"открой","start":0.27,"end":0.60,"conf":1},{"word":"песни","start":0.60,"end":1.05,"conf":1}]}""");
+        check(!Reliable(restart.RootElement,commands.Match("открой открой песни"),.04,1.06),
+            "low-confidence repeated verb cannot override a possible stop");
+        var burst=Enumerable.Repeat(300d,100).ToList();
+        for(int i=5;i<11;i++)burst[i]=2600;
+        burst[31]=4500;
+        check(DetachedPrefix(burst,.04,.59)&&!DetachedPrefix(burst,.04,.27),
+            "separate leading syllable inside prolonged verb");
+        for(int i=11;i<25;i++)burst[i]=1200;
+        check(!DetachedPrefix(burst,.04,.59),"continuous onset is not a separate syllable");
+        var nav=new Commands(["песни","все функции",IntentRu.Marker+"@ПЕСНИ",IntentRu.Marker+"@ВСЕ_ФУНКЦИИ"],false);
+        foreach(var phrase in new[]{"кто открывает песни","он открывает песни","давай открою песни","что открываю все функции",
+            "открой я песни","открой не открой песни","открой открой песни стоп","открой песню","я открой песни"})
+            check(nav.Match(phrase)==default,"keep narration, self-cancellation and incomplete labels out of navigation: "+phrase);
+        check(nav.Match("открой открой песни")==new Command("песни",true,false)
+            &&nav.Match("открываю все функции")==new Command("все функции",true,false),"complete restarts and tool names");
         using var delayed=JsonDocument.Parse("""{"result":[{"word":"нажми","start":0.04,"end":0.38,"conf":1},{"word":"песни","start":0.60,"end":0.97,"conf":1}]}""");
         var gap=Enumerable.Repeat(0d,120).ToList();
         check(Reliable(delayed.RootElement,song,.04,1,gap,60),"quiet pause in button command");

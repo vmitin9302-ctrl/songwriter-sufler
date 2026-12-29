@@ -97,20 +97,21 @@ sealed partial class AppWindow {
         // tagged line. Remember the abort even if it precedes the boundary.
         bool veto=final&&ArmedTag!=""&&TakeTools.CancelScript(tokens,confirmed,raw);
         if(veto)vetoUntil=Environment.TickCount64+2000;
-        if(veto&&confirmed>=commandBoundary){
-            aligner.Reset();confirmed=commandBoundary;RestoreConfirmed();
+        if(ArmedTag!=""&&Environment.TickCount64<vetoUntil){
+            // A later hypothesis can finish the narration and begin a command
+            // in the same packet. Never save its first words or compound carry.
+            if(!final)return;
+            int boundary=commandBoundary;
+            if(confirmed<boundary)
+                confirmed=Math.Min(boundary,aligner.Align(tokens,confirmed,raw,true,true,boundary));
+            else confirmed=boundary;
+            aligner.Reset();RestoreConfirmed();
             feedback.Text="Переход отменён. Подожди две секунды и начни реплику с начала.";return;
-        }else if(final&&ArmedTag!=""&&confirmed==commandBoundary&&Environment.TickCount64<vetoUntil){
-            aligner.Reset();RestoreConfirmed();feedback.Text="Отмена. Подожди две секунды перед следующей командой.";return;
         }
         // Tagged narration requires the line itself. Conversational intents
         // belong to ButtonListener in the explicitly selected free mode.
         Hear(raw,final);
         if(!final||source!=voice||at<first||at>=limit)return;
-        if(veto&&confirmed==commandBoundary){
-            feedback.Text="Переход отменён. Подожди две секунды и начни реплику с начала.";
-            return;
-        }
         ReleaseScreenHint();
         if(line>at){previousCue=line-1;lastEnd=DateTime.UtcNow;return;}
         if(line!=at||TakeTools.Veto(raw))return;
@@ -214,6 +215,14 @@ sealed partial class AppWindow {
         ProcessSpeech(voice,"давайте перейдем в наши песни",true,null);
         check(confirmed<=commandBoundary&&move==null,"no queued action behind a spoken stop");
         vetoUntil=0;
+        Jump(0);BeginWindow(0);voice=new Voice(-1,true);ready=true;
+        ProcessSpeech(voice,"в начале стоп",true,null);
+        vetoUntil=Environment.TickCount64+60_000;
+        ProcessSpeech(voice,"показываю главную страницу давайте",true,null);
+        check(confirmed==commandBoundary&&pending==commandBoundary&&move==null,"cooldown never retains part of the next command");
+        vetoUntil=0;
+        ApplySpeech("перейдем в наши песни",true);
+        check(confirmed==commandBoundary&&move==null,"a suffix cannot authorize a command after cooldown");
         Jump(0);BeginWindow(0);voice=new Voice(-1,true);ready=true;
         CatchText(voice,"в начале показываю главную страницу давайте перейдем в наши песни",true);
         check(confirmed==5&&line==1&&move==null&&commandBoundary==5,"buffered reading cannot execute even a correct command");

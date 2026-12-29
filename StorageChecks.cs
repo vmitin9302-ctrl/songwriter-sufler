@@ -27,7 +27,7 @@ public static class StorageChecks {
             var store=new LibraryStore(root);
             var db=store.Load();
             var p=db.Projects.Single();
-            check(store.Folder==Path.Combine(root,"Sufler542")&&p.Id==id&&p.Title==old.Title&&p.Script==script&&p.At==1&&p.Word==0&&p.Done.SequenceEqual(old.Done),"v2.1 project ID, cue and completed blocks survive migration");
+            check(store.Folder==Path.Combine(root,"Sufler543")&&p.Id==id&&p.Title==old.Title&&p.Script==script&&p.At==1&&p.Word==0&&p.Done.SequenceEqual(old.Done),"v2.1 project ID, cue and completed blocks survive migration");
             check(db.Font==66&&db.Fade==0&&db.Mark==2&&!db.Next&&!db.Room&&!db.Tips&&db.Device=="USB"&&db.Pronunciation==data.Pronunciation,"v2.1 audio, text, pronunciation settings");
             check(store.LoadDraft()?.Script=="Вторая версия"&&File.ReadAllBytes(store.FilePath+".bak").SequenceEqual(bytes["projects.json.bak"]),"v2.1 draft and previous revision");
             check(bytes.All(pair=>{
@@ -42,8 +42,15 @@ public static class StorageChecks {
             CheckSideBySide(root,check);
             CheckUpgrade54(root,check,"Sufler54","5.4.0","Sufler5");
             CheckUpgrade54(root,check,"Sufler541","5.4.1","Sufler54");
+            CheckUpgrade54(root,check,"Sufler542","5.4.2","Sufler541");
             CheckUpgrade(root,check);
             CheckAutosaves(root,check);
+            CheckPositionRecovery(root,check);
+            var prefix=new string('а',144);
+            check(TextTools.FitTitle(prefix+"🎙️ текст",145)==prefix&&
+                TextTools.FitTitle(prefix+"е\u0301 текст",145)==prefix&&
+                TextTools.FitTitle(prefix+"🎙️ текст",147)==prefix+"🎙️",
+                "duplicate and generated titles keep complete Unicode text elements");
             p.Word=3;store.Save(db);
             var copy=store.Load().Projects.Single();
             check(copy.At==1&&copy.Word==3&&Library.Import(JsonSerializer.Serialize(db)).Single().Word==3,"word offset in saved and exported projects");
@@ -155,7 +162,7 @@ public static class StorageChecks {
         var store=new LibraryStore(test);
         var db=store.Load();
         var item=db.Projects.Single();
-        check(store.Folder==Path.Combine(test,"Sufler542")&&store.SnapshotFolder==Path.Combine(store.Folder,"Backup-5.3")&&
+        check(store.Folder==Path.Combine(test,"Sufler543")&&store.SnapshotFolder==Path.Combine(store.Folder,"Backup-5.3")&&
               db.Font==64&&db.PresenterQuietMs==1250&&db.Device==src.Device&&item.Id==p.Id&&store.LoadQuick()=="Короткий текст"&&store.LoadDraft()?.Script=="Черновик"&&
               files.All(pair=>File.ReadAllBytes(Path.Combine(store.Folder,pair.Key)).SequenceEqual(pair.Value)),
               "5.3 migration preserves library, drafts, settings and map byte for byte");
@@ -217,7 +224,7 @@ public static class StorageChecks {
         var store=new LibraryStore(test);
         var migrated=store.Load();
         var current=migrated.Projects.Single();
-        check(store.Folder==Path.Combine(test,"Sufler542")&&store.SnapshotFolder==Path.Combine(store.Folder,"Backup-"+version)&&
+        check(store.Folder==Path.Combine(test,"Sufler543")&&store.SnapshotFolder==Path.Combine(store.Folder,"Backup-"+version)&&
             current.Id==p.Id&&current.At==1&&current.Word==1&&migrated.Font==57&&migrated.DeviceId==db.DeviceId&&
             store.LoadDraft()?.Script=="Текущий черновик"&&store.LoadQuick()=="Текущий текст"&&
             files.All(f=>File.ReadAllBytes(Path.Combine(store.Folder,f.Key)).SequenceEqual(f.Value)),
@@ -226,13 +233,13 @@ public static class StorageChecks {
         var restart=new LibraryStore(test).Load();
         check(restart.Projects.Single().At==0&&restart.Projects.Single().Word==1&&restart.Font==58,
             "migrated "+version+" cursor backup usable on restart");
-        current.Title="Версия 5.4.2";store.Save(migrated);
+        current.Title="Версия 5.4.3";store.Save(migrated);
         store.ClearDraft();store.SaveQuick("");
         check(new LibraryStore(test).Load().Projects.Single().Title==current.Title&&store.LoadDraft()==null&&store.LoadQuick()==""&&
             files.All(f=>File.ReadAllBytes(Path.Combine(origin,f.Key)).SequenceEqual(f.Value)&&
                 File.ReadAllBytes(Path.Combine(store.SnapshotFolder,f.Key)).SequenceEqual(f.Value)&&
                 File.GetAttributes(Path.Combine(store.SnapshotFolder,f.Key)).HasFlag(FileAttributes.ReadOnly)),
-            "5.4.2 restarts never overwrite the old profile or protected "+version+" snapshot");
+            "5.4.3 restarts never overwrite the old profile or protected "+version+" snapshot");
         string interrupted=Path.Combine(root,"interrupted-"+version);
         var next=new LibraryStore(interrupted);
         string partial=Directory.CreateDirectory(Path.Combine(next.Folder,"Backup-"+version)).FullName;
@@ -253,6 +260,42 @@ public static class StorageChecks {
         check(new LibraryStore(orphan).Load().Projects.Single().Id==p.Id,"orphan "+version+" cursor does not hide earlier library");
     }
 
+    static void CheckPositionRecovery(string root,Action<bool,string> check){
+        foreach(string fault in new[]{"empty","missing","negative","no-id","damaged-library","absent-library","stale"}){
+            string test=Path.Combine(root,"resume-"+fault);
+            var store=new LibraryStore(test);
+            var db=store.Load();
+            var p=new Project{Title="Проба",Script="Начало.\nОткрываю раздел песен.\nВозвращаюсь на главную."};
+            db.Projects.Add(p);store.Save(db);
+            db.Font=68;store.Save(db);
+            p.At=p.Word=1;store.SaveProgress(p,60).GetAwaiter().GetResult();
+            p.At=p.Word=2;store.SaveProgress(p,62).GetAwaiter().GetResult();
+            string path=Path.Combine(store.Folder,"progress.json");
+            foreach(string file in new[]{store.FilePath,store.FilePath+".bak"})
+                File.SetLastWriteTimeUtc(file,DateTime.UtcNow.AddHours(-3));
+            foreach(string file in new[]{path,path+".bak"})
+                File.SetLastWriteTimeUtc(file,DateTime.UtcNow.AddHours(-1));
+            int expected=1;
+            switch(fault){
+                case "damaged-library":File.WriteAllText(store.FilePath,"{");expected=2;break;
+                case "absent-library":File.Delete(store.FilePath);expected=2;break;
+                case "stale":
+                    File.WriteAllText(path,JsonSerializer.Serialize(new{p.Id,Revision=p.Changed.AddMinutes(-1),At=1,Word=1,Font=60}));
+                    expected=0;break;
+                default:
+                    File.WriteAllText(path,fault switch{
+                        "missing"=>JsonSerializer.Serialize(new{p.Id,Revision=p.Changed,At=2,Font=62}),
+                        "negative"=>JsonSerializer.Serialize(new{p.Id,Revision=p.Changed,At=-1,Word=0,Font=62}),
+                        "no-id"=>JsonSerializer.Serialize(new{Revision=p.Changed,At=2,Word=2,Font=62}),
+                        _=>"{}"
+                    });break;
+            }
+            var restored=new LibraryStore(test).Load();
+            var result=restored.Projects.Single();
+            check(result.Id==p.Id&&result.At==expected&&result.Word==expected&&restored.Font==(expected==0?68:58+2*expected),
+                "resume after storage fault "+fault);
+        }
+    }
     static void CheckAutosaves(string root,Action<bool,string> check){
         var store=new LibraryStore(Path.Combine(root,"autosaves"));
         var library=store.Load();

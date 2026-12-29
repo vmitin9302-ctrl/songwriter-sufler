@@ -14,20 +14,38 @@ sealed partial class AppWindow {
     // A fresh run cannot assume that an open studio belongs to the
     // requested song. Give the exact safe starting cue without moving text.
     static string RequiredOpener(List<Cue> all,int start){
-        for(int i=start;i<all.Count;i++){
+        // Validate the entire remaining sequence. Remember earlier openers only
+        // to suggest a restart point, never as evidence for a fresh session.
+        int menu=-1,formats=-1,studio=-1;
+        for(int i=0;i<all.Count;i++){
             string tag=all[i].Action;
             if(all[i].Screen||string.IsNullOrEmpty(tag))continue;
             string parent=ChromeDemo.RehearsalParent(tag);
-            if(parent is not ("studio" or "track" or "formats"))return "";
-            bool studio=parent=="studio";
-            string what=studio?"открытия студии":"выбора трека";
-            for(int j=i-1;j>=0;j--){
-                var prior=all[j].Action;
-                if(studio?prior is "@СТУДИЯ_ВОКАЛ" or "@СТУДИЯ_МУЗЫКА":prior=="@ТРЕК")
-                    return $"Для проверки песни начни с реплики {j+1} · {what}. Открой «Песни» в Chrome.";
-                if(prior is "@ПЕСНИ" or "@ГЛАВНАЯ" or "@ЗАКРЫТЬ_СТУДИЮ" or "@ЗАКРЫТЬ_МЕНЮ")break;
+            if(i>=start&&parent is "studio" or "track" or "formats"){
+                bool sound=parent=="studio";
+                int opener=sound?studio:menu;
+                if(opener<start){
+                    string what=sound?"открытия студии":"выбора трека";
+                    if(opener>=0)return $"Для проверки песни начни с реплики {opener+1} · {what}. Открой «Песни» в Chrome.";
+                    string missing=sound?"@СТУДИЯ_ВОКАЛ или @СТУДИЯ_МУЗЫКА":parent=="formats"?"@ТРЕК и @ПОДЕЛИТЬСЯ":"@ТРЕК";
+                    return $"Перед репликой {i+1} нужна подготовка. Добавь отдельные реплики с метками {missing}.";
+                }
+                if(parent=="formats"&&formats<menu)
+                    return $"Перед репликой {i+1} после выбора трека добавь реплику с меткой @ПОДЕЛИТЬСЯ.";
+                if(parent=="track"&&formats>=menu)
+                    return $"В реплике {i+1} меню трека уже сменилось выбором формата. Перенеси этот шаг перед @ПОДЕЛИТЬСЯ.";
+                if(tag=="@ВЫДЕЛИТЬ_ВОКАЛ"&&all[opener].Action=="@СТУДИЯ_МУЗЫКА")
+                    return $"Реплика {i+1} ссылается на вокал в студии инструментала. Перенеси её к песне с вокалом.";
             }
-            return $"Для проверки песни добавь реплику {what} перед репликой {i+1}.";
+            switch(tag){
+                case "@СТУДИЯ_ВОКАЛ":case "@СТУДИЯ_МУЗЫКА":
+                    studio=i;menu=formats=-1;break;
+                case "@ТРЕК":menu=i;formats=studio=-1;break;
+                case "@ПОДЕЛИТЬСЯ":formats=i;break;
+                case "@ГЛАВНАЯ":case "@ПЕСНИ":case "@ЗАКРЫТЬ_СТУДИЮ":case "@ЗАКРЫТЬ_МЕНЮ":
+                case "@СТОРИС":case "@СТРАНИЦА_ПЕСНИ":case "@ПОДАРОК":case "@АРТИСТ":
+                    studio=menu=formats=-1;break;
+            }
         }
         return "";
     }
@@ -64,7 +82,7 @@ sealed partial class AppWindow {
         var project=quick?new Project{Title="Проверка курсора   ·   Одно наведение и два клика",Script=CursorScript}:sample??this.project;
         var cues=quick||sample!=null?Parse(project.Script):this.cues;
         var line=quick||sample!=null?0:this.line;
-        var d=Dialog("Автопрогон   /   Суфлёр 5.4.2",792,794);
+        var d=Dialog("Автопрогон   /   Суфлёр 5.4.3",792,794);
         d.Background=Twilight;
         var page=new DockPanel{Margin=new Thickness(20,14,20,16),UseLayoutRounding=true};
         d.Content=page;
@@ -242,7 +260,7 @@ sealed partial class AppWindow {
                 if(picker.ShowDialog(d)==true){
                     AtomicExport.WriteText(picker.FileName,queue.Report(includeText.IsChecked==true));
                     Notice(imageError?"Отчёт сохранён. Некоторые снимки не записались.":
-                        capture.IsChecked==true?@"Отчёт сохранён. Доступные снимки ищи в %LOCALAPPDATA%\Songwriter\Sufler542\Проверки\"+runFolder:
+                        capture.IsChecked==true?@"Отчёт сохранён. Доступные снимки ищи в %LOCALAPPDATA%\Songwriter\Sufler543\Проверки\"+runFolder:
                         "Отчёт сохранён.");
                 }
             }catch(Exception e){Notice(e.Message);}
@@ -478,6 +496,19 @@ sealed partial class AppWindow {
         var rehearsed=Parse("Открываю.\n@СТУДИЯ_МУЗЫКА\nСлушаем.\nПокажи.\n@ВЫДЕЛИТЬ_МАСТЕРИНГ");
         check(RequiredOpener(rehearsed,0)==""&&RequiredOpener(rehearsed,1).Contains("реплики 1"),
             "rehearsal suggests exact studio opener before starting in the middle");
+        static string Issue(params string[] tags)=>RequiredOpener(tags.Select(t=>new Cue{Action=t}).ToList(),0);
+        check(Issue("@ГЛАВНАЯ","@ПЕСНИ","@ПОДЕЛИТЬСЯ").Contains("@ТРЕК")&&
+            Issue("@ПЕСНИ","@ТРЕК","@СТОРИС").Contains("@ПОДЕЛИТЬСЯ")&&
+            Issue("@ПЕСНИ","@ТРЕК","@ПОДЕЛИТЬСЯ","@СТОРИС")=="",
+            "late track and format commands require their complete sequence before recording");
+        check(Issue("@ТРЕК","@ЗАКРЫТЬ_МЕНЮ","@ПОДЕЛИТЬСЯ").Contains("@ТРЕК")&&
+            Issue("@ТРЕК","@ПОДЕЛИТЬСЯ","@СКАЧАТЬ_НАВЕСТИ").Contains("перед @ПОДЕЛИТЬСЯ")&&
+            Issue("@ТРЕК","@ПОДЕЛИТЬСЯ","@НАВЕСТИ","@СТОРИС","@ПОДАРОК").Contains("@ТРЕК"),
+            "closed and replaced menus do not satisfy later commands");
+        check(Issue("@ПЕСНИ","@СТУДИЯ_МУЗЫКА","@ВЫДЕЛИТЬ_ВОКАЛ").Contains("инструментала")&&
+            Issue("@СТУДИЯ_ВОКАЛ","@ЗАКРЫТЬ_СТУДИЮ","@ВЫДЕЛИТЬ_БАС").Contains("@СТУДИЯ_ВОКАЛ")&&
+            Issue("@СТУДИЯ_ВОКАЛ","@ВЫДЕЛИТЬ_ВОКАЛ","@ЗАКРЫТЬ_СТУДИЮ","@СТУДИЯ_МУЗЫКА","@ВЫДЕЛИТЬ_БАЛАНС")=="",
+            "studio preflight honors the active song type and close");
         var original=project;
         var draft=quickText;
         var sample=BuildRehearsal(true,check);sample.Close();

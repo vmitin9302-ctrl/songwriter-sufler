@@ -189,7 +189,7 @@ internal static class ProjectArchive {
 
 // Separate store instances keep the smoke test away from the user's real profile.
 internal sealed class LibraryStore {
-    readonly string v2,v3,v4,v5,v54,v541;
+    readonly string v2,v3,v4,v5,v54,v541,v542;
     static readonly string[] Sources={"projects.json","projects.json.bak","unsaved.json","unsaved.json.bak","quick.json","quick.json.bak"};
     static readonly string[] WithMap=[..Sources,"chrome-map.dat"];
     static readonly string[] WithProgress=[..WithMap,"progress.json","progress.json.bak"];
@@ -206,12 +206,14 @@ internal sealed class LibraryStore {
         v5=Path.Combine(songwriter,"Sufler5");
         v54=Path.Combine(songwriter,"Sufler54");
         v541=Path.Combine(songwriter,"Sufler541");
-        Folder=Path.Combine(songwriter,"Sufler542");
+        v542=Path.Combine(songwriter,"Sufler542");
+        Folder=Path.Combine(songwriter,"Sufler543");
     }
     // A marker alone has no content. A real empty projects.json, on the other
     // hand, must be respected, since the user may have deleted everything.
     (string Origin,string Snapshot,string Version,string[] Names) MigrationSource(){
         var sources=new (string Origin,string Snapshot,string Version,string[] Names)[]{
+            (v542,Path.Combine(Folder,"Backup-5.4.2"),"5.4.2",WithProgress),
             (v541,Path.Combine(Folder,"Backup-5.4.1"),"5.4.1",WithProgress),
             (v54,Path.Combine(Folder,"Backup-5.4.0"),"5.4.0",WithProgress),
             (v5,Path.Combine(Folder,"Backup-5.3"),"5.0–5.3",WithMap),
@@ -271,7 +273,8 @@ internal sealed class LibraryStore {
     }
     // During a take keep a single compact cursor file. Only immutable values
     // cross the dispatcher boundary. The most recent update wins while busy.
-    sealed record Cursor(Guid Id,DateTime Revision,int At,int Word,double Font);
+    sealed record Cursor([property:JsonRequired] Guid Id,[property:JsonRequired] DateTime Revision,
+        [property:JsonRequired] int At,[property:JsonRequired] int Word,[property:JsonRequired] double Font);
     string CursorPath=>Path.Combine(Folder,"progress.json");
     readonly object cursorGate=new();
     Cursor nextCursor;
@@ -317,6 +320,7 @@ internal sealed class LibraryStore {
             if(current==null){Report("Открыта позиция из библиотеки. Временная позиция повреждена.");return;}
             var target=data.Projects.FirstOrDefault(p=>p.Id==current.Id&&p.Changed==current.Revision);
             if(target==null||File.GetLastWriteTimeUtc(source)<File.GetLastWriteTimeUtc(FilePath))return;
+            if(source!=CursorPath)Report("Позиция чтения восстановлена из резервной копии.");
             target.At=current.At;target.Word=current.Word;Library.NormalizePosition(target);
             data.Font=Math.Clamp(current.Font,24,104);
         }catch(Exception e)when(e is IOException or UnauthorizedAccessException){
@@ -372,6 +376,8 @@ internal sealed class LibraryStore {
         try{
             var data=Decode<T>(File.ReadAllBytes(path));
             if(data is Project p&&!Valid(p))return null;
+            if(data is Cursor c&&(c.Id==Guid.Empty||c.Revision==default||c.At<0||c.Word<0||
+                !double.IsFinite(c.Font)||c.Font<=0))return null;
             if(data is Library db){
                 if(db.Projects==null||!db.Projects.All(Valid))return null;
                 db.Device??="";db.DeviceId??="";db.Pronunciation??="";
@@ -387,7 +393,8 @@ internal sealed class LibraryStore {
         if(current!=null)return current;
         var backup=TryRead<T>(path+".bak");
         if(backup!=null){
-            Atomic(path,File.ReadAllBytes(path+".bak"),true);
+            // Recovery must not make the library look newer than its last saved word.
+            Atomic(path,File.ReadAllBytes(path+".bak"),true,File.GetLastWriteTimeUtc(path+".bak"));
             Report(label+" восстановлен из резервной копии.");
         }
         return backup;
@@ -407,7 +414,7 @@ internal sealed class LibraryStore {
     void Migrate(){
         // Only data files are eligible. No automation permission is imported.
         var (legacy,folder,version,names)=MigrationSource();
-        var versions=new[]{v541,v54,v5,v4,v3,v2};
+        var versions=new[]{v542,v541,v54,v5,v4,v3,v2};
         if(versions.TakeWhile(v=>v!=legacy).Any(v=>File.Exists(Path.Combine(v,".initialized"))))
             Report("В более новом профиле нет данных. Проверена предыдущая библиотека.");
         if(!Exists(Path.Combine(legacy,"projects.json"))){
@@ -441,7 +448,7 @@ internal sealed class LibraryStore {
         var first=!File.Exists(Marker);
         if(first){
             if(Directory.Exists(SnapshotFolder)||(!Exists(FilePath)&&!Exists(DraftPath)&&!Exists(QuickPath)))Migrate();
-            Atomic(Marker,Encoding.UTF8.GetBytes("Sufler542"));
+            Atomic(Marker,Encoding.UTF8.GetBytes("Sufler543"));
         }
         var db=Read<Library>(FilePath,"Список проектов");
         if(db!=null){
@@ -484,7 +491,7 @@ public static class TextTools {
 
 Если я прошу автоматический показ по меткам, ставь одну метку отдельной строкой сразу после нужной реплики. Не добавляй к метке номера, маркеры списка, пояснения и обратные кавычки. В разделе ЭКРАН меток быть не должно.
 
-Если я прошу автопрогон в Суфлёре 5.4.2, подготовь один сценарий для проверки и записи. Веди по реальному пути на сайте. На одну реплику ставь не более одной метки. Прогон без микрофона проверяет только действия. При записи ведущий управляет темпом голосом.
+Если я прошу автопрогон в Суфлёре 5.4.3, подготовь один сценарий для проверки и записи. Веди по реальному пути на сайте. На одну реплику ставь не более одной метки. Прогон без микрофона проверяет только действия. При записи ведущий управляет темпом голосом.
 Учитывай выбранную глубину показа. Краткий обзор включает главные функции и два или три характерных оформления. Стандартный обзор включает основные настройки и полезные примеры. Подробное обучение показывает все необходимые кнопки и параметры по порядку. По умолчанию выбери стандартный обзор.
 В заголовке ручного шага укажи категорию. Пример заголовка
 ## ЭКРАН | [обязательно] Выбор файла
@@ -517,6 +524,16 @@ public static class TextTools {
             return value[1..^1];
         return value;
     }
+    // Preserve a complete text element at the title limit, including joined emoji.
+    internal static string FitTitle(string title,int limit){
+        if(title.Length<=limit)return title;
+        var it=System.Globalization.StringInfo.GetTextElementEnumerator(title);
+        while(it.MoveNext()){
+            int pos=it.ElementIndex;
+            if(pos+it.GetTextElement().Length>limit)return pos==0?"…":title[..pos];
+        }
+        return title;
+    }
     public static string Title(string script){
         string fallback="";
         foreach(string raw in Strip(script).Split('\n')){
@@ -527,7 +544,7 @@ public static class TextTools {
             if(fallback.Length==0&&line.Length!=0&&line[0] is not ('>' or '#' or '@')&&!Fence(line))
                 fallback=line;
         }
-        return fallback.Length>65?string.Concat(fallback.AsSpan(0,char.IsHighSurrogate(fallback[61])?61:62),"…"):fallback;
+        return fallback.Length>65?FitTitle(fallback,62)+"…":fallback;
     }
     internal sealed class Diagnostics {
         public int Invalid,FirstLine,Fences;

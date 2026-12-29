@@ -242,8 +242,11 @@ public static class MatchRu {
             p+=n;
             // A repeated non-factual word may surround the scripted
             // negation. The negation itself must occur exactly once.
-            if(n==1&&p<heard.Length&&heard[p]==heard[p-1]&&!word.Required&&!Canceled(heard[p])&&
-                (at==tokens.Length||Exact(dict.Get(tokens[at]),heard,p)==0))p++;
+            if(n==1&&p<heard.Length&&!word.Required&&!Canceled(heard[p-1])){
+                int echo=Hesitation(heard[p])?p+1:p;
+                if(echo<heard.Length&&heard[echo]==heard[p-1]&&
+                   (at==tokens.Length||Exact(dict.Get(tokens[at]),heard,echo)==0))p=echo+1;
+            }
         }
         return p==heard.Length;
     }
@@ -277,6 +280,12 @@ public static class MatchRu {
     // by a negated phrase or an abandoned take with other words after it.
     static bool Canceled(string s)=>s is "не" or "нет" or "стоп" or "подождите" or "подожди" or
         "отмена" or "отмени" or "отменяю" or "отменить" or "стой" or "погоди" or "остановись" or "пауза" or "отбой" or "минутку" or "сначала" or "ошибся" or "повторю";
+    // An exact echo of the unit leaves an already spoken quantity intact.
+    // A repeated numeral, sign or negation can change its meaning.
+    static bool UnitEcho(string word)=>word is "год" or "года" or "лет" or "месяц" or "месяца" or "месяцев"
+        or "день" or "дня" or "дней" or "час" or "часа" or "часов" or "минута" or "минуты" or "минут"
+        or "секунда" or "секунды" or "секунд" or "рубль" or "рубля" or "рублей" or "доллар" or "доллара"
+        or "долларов" or "евро" or "процент" or "процента" or "процентов" or "алмаз" or "алмаза" or "алмазов";
     // Exact single-utterance matching is still used by microphone calibration.
     // Live reading uses SpeechAligner below, with explicit boundaries for Chrome.
     public static int Align(string[] tokens,int committed,string raw)=>Align(tokens,committed,raw,false);
@@ -479,6 +488,9 @@ public static class MatchRu {
                 if(n==0)n=Compound(w,h,p);
                 if(n>0){at++;p+=n;continue;}
                 if(Prefix(w,h,p)){split=p;return at;}
+                if(h[p]=="сначала"&&at>boundary&&
+                    (p>0&&h[p-1]==h[p]||p>1&&Hesitation(h[p-1])&&h[p-2]==h[p])&&
+                    Exact(dict.Get(t[at-1]),h,p)>0&&p+1<h.Length&&Exact(w,h,p+1)>0){p++;continue;}
                 if(h[p]=="сначала"&&at>boundary&&Exact(dict.Get(t[boundary]),h,p)>0){
                     int replay=Replay(dict,t,at,h,p,boundary);
                     if(replay>0&&p+replay<h.Length&&Exact(w,h,p+replay)>0){p+=replay;continue;}
@@ -498,12 +510,20 @@ public static class MatchRu {
                 if(p==0&&w.Matches.Any(f=>f.Length>h.Length&&f.AsSpan(f.Length-h.Length).SequenceEqual(h)))return start;
                 return final?boundary:start;
             }
-            // Accept one immediate repeat of the final word only when the
-            // rest of this action also matched. Never repeat a number or a veto.
-            if(at==t.Length&&p>0&&p+1==h.Length&&t.Length-boundary>=2&&
-                h[p]==h[p-1]&&!dict.Get(t[^1]).Required&&!Canceled(h[p])&&
-                dict.Get(t[^1]).Matches.Any(form=>form[^1]==h[p]))
-                return at;
+            // A final echo may follow one short hesitation. Never let a
+            // hesitation on its own or a different word confirm an action.
+            if(at==t.Length&&p>0&&p<h.Length&&t.Length-boundary>=2){
+                var last=dict.Get(t[^1]);
+                string echo=h[p-1];
+                bool ratio=echo=="одному"&&t.Length-boundary>=3&&
+                    dict.Get(t[^2]).Speech[0]=="к"&&dict.Get(t[^3]).Speech[0]=="один";
+                int repeated=Hesitation(h[p])?p+1:p;
+                if(!last.Required&&repeated<h.Length-1&&Exact(last,h,repeated)==h.Length-repeated&&
+                    !Abort(h,repeated,h.Length))return at;
+                if((p+1==h.Length||p+2==h.Length&&Hesitation(h[p]))&&
+                    h[^1]==echo&&!Canceled(echo)&&(!last.Required||UnitEcho(echo)||ratio)&&
+                    last.Matches.Any(form=>form[^1]==echo))return at;
+            }
             return p==h.Length?at:final?boundary:start;
         }
         static bool Abort(string[] h,int start,int end){

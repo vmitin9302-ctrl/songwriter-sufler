@@ -13,9 +13,9 @@
     <Nullable>disable</Nullable>
     <SelfContained>true</SelfContained>
     <PublishSingleFile>false</PublishSingleFile>
-    <Product>Суфлёр 5.4.2</Product>
+    <Product>Суфлёр 5.4.3</Product>
     <ApplicationManifest>app.manifest</ApplicationManifest>
-    <Version>5.4.2</Version>
+    <Version>5.4.3</Version>
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
     <RestoreLockedMode>true</RestoreLockedMode>
     <AnalysisLevel>latest-recommended</AnalysisLevel>

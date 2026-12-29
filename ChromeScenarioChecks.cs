@@ -45,6 +45,10 @@ static partial class ChromeDemo {
             ForgetMenu();
             if(await Inspect(()=>OwnsMenu("Проверка звука"),token))
                 throw new IOException("Live menu ownership survived manual takeover.");
+            var beforeRetry=sight.Clicks;
+            var manual=await ResumeCheckAsync("@ПОДЕЛИТЬСЯ","Проверка звука",b,false,token);
+            if(manual is "ready" or "done"||sight.Clicks!=beforeRetry)
+                throw new IOException("An anonymous menu cannot be reused after manual takeover.");
             activeTrack=held; // read-only fixture probe above, same dialog and input generation
             await Act("@ПОДЕЛИТЬСЯ");
             await Act("@СТРАНИЦА_ПЕСНИ");

@@ -84,7 +84,7 @@ sealed partial class AppWindow {
         var tags=TextTools.Strip(p.Script).Split('\n').Select(s=>s.Trim()).Where(s=>s.StartsWith('@')).ToHashSet(StringComparer.OrdinalIgnoreCase);
         return tags.Contains("@ФОТОКОНКУРС")&&tags.Contains("@АРТИСТ")&&tags.Contains("@СТРАНИЦА_ПЕСНИ");
     }
-    Border LivePanel(){
+    Border LivePanel(Func<string,Action,bool,string,Button> action,out TextBlock label,out TextBlock captionText){
         var choices=db.Projects.Where(Winter).OrderByDescending(p=>p.Changed).ToList();
         void Load(){
             Project p=choices.Count==1?choices[0]:null;
@@ -121,14 +121,16 @@ sealed partial class AppWindow {
             }catch(Exception e){Note(e.Message);}
         }
         string caption=choices.Count switch{0=>"Загрузить обзор",1=>"Новогодний обзор",_=>$"Выбрать обзор · {choices.Count}"};
-        var content=Stack(T("Сонграйтер в Chrome",17,Gold,true),
-            Row(B("Проверка курсора",CursorTest,true,"Без микрофона и проекта"),B("Кнопки голосом",Demonstration),B("Карта приложения",ShowSiteMap),B(caption,Load)));
-        if(choices.Count==1){
-            var version=T(choices[0].Title,13,Muted);
-            version.TextWrapping=TextWrapping.NoWrap;version.TextTrimming=TextTrimming.CharacterEllipsis;
-            version.ToolTip=choices[0].Title;content.Children.Add(version);
-        }
-        var panel=Card(content,11);
+        var buttons=new System.Windows.Controls.Primitives.UniformGrid{Columns=2,Rows=2};
+        buttons.Children.Add(action("Проверка курсора",CursorTest,true,"Быстрая проба без микрофона и проекта"));
+        buttons.Children.Add(action("Кнопки голосом",Demonstration,false,"Отдельные голосовые команды без сценария"));
+        buttons.Children.Add(action("Карта приложения",ShowSiteMap,false,"Изученные элементы и маршруты"));
+        buttons.Children.Add(action(caption,Load,false,choices.Count==1?"Открыть проект «"+choices[0].Title+"»":caption));
+        label=T("Сонграйтер в Chrome",16,Gold,true);
+        captionText=T(choices.Count==1?"Проект · "+choices[0].Title:"",13,Muted);
+        captionText.TextWrapping=TextWrapping.NoWrap;captionText.TextTrimming=TextTrimming.CharacterEllipsis;
+        captionText.ToolTip=captionText.Text;
+        var panel=Card(Stack(label,buttons,captionText),8);
         panel.Background=Blend(.55,"#6834777A","#50265766","#472C3652");return panel;
     }
     static void OpenSite(){
@@ -152,7 +154,7 @@ sealed partial class AppWindow {
         bool standalone=project==null;
         Stop();Disarm();PaintPlan();
         var marked=cues.Select((c,i)=>(c,i)).Where(x=>!standalone&&x.c.Action!="").ToList();
-        var d=Dialog("Показ в Chrome   ·   Суфлёр 5.4.2",756,814);
+        var d=Dialog("Показ в Chrome   ·   Суфлёр 5.4.3",756,814);
         d.Background=Twilight;
         var layout=new DockPanel{Margin=new Thickness(22,18,22,18)};
         d.Content=layout;
@@ -194,7 +196,7 @@ sealed partial class AppWindow {
             if(displays.SelectedItem is not MiniSkydive.Display chosen||!MiniSkydive.Displays().Contains(chosen)){
                 alert.Text="Список экранов изменился. Открой настройки показа заново.";return;
             }
-            if(!MiniSkydive.Installed){alert.Text="Переустанови Суфлёр 5.4.2. Модуль MiniSkydive отсутствует.";return;}
+            if(!MiniSkydive.Installed){alert.Text="Переустанови Суфлёр 5.4.3. Модуль MiniSkydive отсутствует.";return;}
             int firstContest=marked.FirstOrDefault(x=>x.c.Action=="@ФОТОКОНКУРС").i;
             bool commands=spoken.IsChecked==true;
             int at=standalone||fromStart.IsChecked==true?0:!commands&&marked.Count>0&&jumpToFirst.IsChecked==true?marked[0].i:line;

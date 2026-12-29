@@ -51,7 +51,7 @@ sealed partial class AppWindow:Window,IDisposable {
     DockPanel root;
     FrameworkElement nav,scriptHead;
     ListBox list;
-    TextBox nameField,scriptField,query;
+    TextBox nameField,scriptField;
     ComboBox devices;
     readonly DispatcherTimer saveDelay=new(){Interval=TimeSpan.FromMilliseconds(400)};
     static FontFamily StudioFont=>new(new Uri("pack://application:,,,/"),"./Fonts/#Manrope");
@@ -113,7 +113,7 @@ sealed partial class AppWindow:Window,IDisposable {
     void Note(string s)=>MessageBox.Show(this,s,"Суфлёр",MessageBoxButton.OK,MessageBoxImage.Information);
     bool Ask(string s)=>MessageBox.Show(this,s,"Суфлёр",MessageBoxButton.YesNo,MessageBoxImage.Question)==MessageBoxResult.Yes;
     AppWindow(Library data,bool test=false){
-        db=data;smoke=test;PresenterControl.QuietMs=data.PresenterQuietMs;Title="Суфлёр   /   Сонграйтер     ·     5.4.2";Width=1220;Height=845;
+        db=data;smoke=test;PresenterControl.QuietMs=data.PresenterQuietMs;Title="Суфлёр   /   Сонграйтер     ·     5.4.3";Width=1220;Height=845;
         MinWidth=850;MinHeight=570;Background=Ink;Foreground=Paper;FontFamily=StudioFont;UseLayoutRounding=true;
         WindowStartupLocation=WindowStartupLocation.CenterScreen;
         WindowFit.Attach(this);
@@ -171,86 +171,8 @@ sealed partial class AppWindow:Window,IDisposable {
         EndReader();Disarm();Stop();if(full)ToggleFocus();Background=Twilight;
         if(project!=null)Save();
         project=null;editing=false;
-        root=new DockPanel{Margin=new Thickness(30,22,30,19)};
-        var brand=Stack(T("СОНГРАЙТЕР   /   СУФЛЁР",18,Gold,true),T("СТУДИЯ     5.4.2",11,Muted,true));
-        var top=new DockPanel{Margin=new Thickness(3,0,3,16)};
-        Put(top,Row(B("＋ Новый проект",()=>Edit(null),true),B("Микрофон",()=>Settings(true)),B("Настройки",()=>Settings(false))),Dock.Right);
-        Put(top,brand);Put(root,top);
-        var center=new Grid();
-        center.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(1.04,GridUnitType.Star)});
-        center.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(1,GridUnitType.Star)});
-        var left=new DockPanel();
-        Put(left,T("Быстрый старт",26,Paper,true));
-        var box=Named(Input(quickText,true),"Сценарий для быстрого старта");box.FontSize=19;
-        box.ToolTip="Вставь текст помощника или открой файл со сценарием";
         var draft=smoke?null:Library.LoadDraft();
-        if(draft!=null&&(!string.IsNullOrWhiteSpace(draft.Script)||!string.IsNullOrWhiteSpace(draft.Title)))
-            Put(left,B("Продолжить несохранённый текст",()=>Edit(null,draft.Script,draft.Title,true)));
-        Put(left,T("Вставь текст от GPT или открой файл со сценарием.",14,Muted));
-        box.TextChanged+=(_,_)=>{quickText=box.Text;QueueDraft();};
-        Put(left,Stack(Row(B("Вставить",()=>box.Paste()),B("Файл",()=>LoadText(box)),B("Пример",()=>{if(box.Text==""||Ask("Заменить введённый текст примером?"))box.Text=Example;})),
-            Row(B("Создать и читать",()=>{if(string.IsNullOrWhiteSpace(box.Text)){Edit(null);return;}Create(null,TextTools.Title(box.Text),box.Text,true);},true),B("Инструкция для GPT",ShowPrompt))),Dock.Bottom);
-        Put(left,box);
-        var right=new DockPanel();
-        var head=new DockPanel();Put(head,T(db.Projects.Count.ToString("00",System.Globalization.CultureInfo.InvariantCulture),18,Gold,true),Dock.Right);
-        Put(head,T("Мои проекты",26,Paper,true));Put(right,head);Put(right,LivePanel());
-        query=Named(Input(""),"Поиск проектов по названию");query.ToolTip="Поиск по названию";
-        if(db.Projects.Count>=4){Put(right,T("Поиск по названию",13,Muted));Put(right,query);}
-        Put(right,Row(B("Скачать архив",Backup,false,"Сохранённые проекты, позиции и снятые разделы. Карта, настройки и несохранённый текст не входят."),
-            B("Импорт JSON",Restore,false,"Добавить копии из JSON или ZIP")),Dock.Bottom);
-        FrameworkElement ProjectCard(Project p){
-                var lineRow=new DockPanel{Margin=new Thickness(0,5,0,6)};
-                Put(lineRow,Row(B("•••",()=>Manage(p),false,"Действия с проектом")),Dock.Right);
-                var open=B("",()=>Read(p));
-                open.HorizontalContentAlignment=HorizontalAlignment.Stretch;
-                var name=T(p.Title,17,Paper,true);name.MaxHeight=50;name.TextTrimming=TextTrimming.CharacterEllipsis;
-                string progress=string.IsNullOrWhiteSpace(p.Script)?"Черновик":$"Реплика {p.At+1}   ·   Слово {p.Word+1}";
-                var label=Stack(name,T(progress+"     /     "+p.Changed.ToString("dd.MM.yy",System.Globalization.CultureInfo.InvariantCulture),13,Muted));
-                if(p.Done.Count>0)label.Children.Add(T("Снято разделов   "+p.Done.Count,12,Green,true));
-                open.Content=label;open.ToolTip=p.Title;AutomationProperties.SetName(open,p.Title+"  "+progress);
-                Put(lineRow,open);return lineRow;
-        }
-        var cards=Named(new ProjectList(ProjectCard){Background=Brushes.Transparent,BorderThickness=new Thickness(0)},"Сохранённые проекты");
-        VirtualizingPanel.SetIsVirtualizing(cards,true);
-        VirtualizingPanel.SetVirtualizationMode(cards,VirtualizationMode.Recycling);
-        VirtualizingPanel.SetScrollUnit(cards,ScrollUnit.Pixel);
-        ScrollViewer.SetCanContentScroll(cards,true);
-        ScrollViewer.SetHorizontalScrollBarVisibility(cards,ScrollBarVisibility.Disabled);
-        var emptyTitle=T("",21,Gold,true);var hint=T("",16,Muted);
-        var empty=Stack(emptyTitle,hint,B("Открыть пример",()=>Edit(null,Example,"Проверяем звук")));
-        var host=new Grid();host.Children.Add(cards);host.Children.Add(empty);Put(right,host);
-        var ordered=db.Projects.OrderByDescending(x=>x.Changed).ToArray();
-        var field=query;
-        var filter=new DispatcherTimer(DispatcherPriority.Background){Interval=TimeSpan.FromMilliseconds(130)};
-        void Refresh(){
-            filter.Stop();
-            var matches=ordered.Where(p=>p.Title.Contains(field.Text,StringComparison.CurrentCultureIgnoreCase)).ToArray();
-            cards.ItemsSource=matches;
-            cards.Visibility=matches.Length==0?Visibility.Collapsed:Visibility.Visible;
-            empty.Visibility=matches.Length==0?Visibility.Visible:Visibility.Collapsed;
-            emptyTitle.Text=field.Text.Length>0?"Нет совпадений":"Первый сценарий";
-            hint.Text=field.Text.Length>0?"Попробуй другую часть названия.":"Открой пример, нажми «По голосу» и прочитай приветствие.";
-        }
-        filter.Tick+=(_,_)=>Refresh();
-        field.TextChanged+=(_,_)=>{filter.Stop();filter.Start();};
-        field.Unloaded+=(_,_)=>filter.Stop();Refresh();
-        var leftCard=Card(left);var rightCard=Card(right);
-        center.Children.Add(leftCard);center.Children.Add(rightCard);Grid.SetColumn(rightCard,1);
-        center.RowDefinitions.Add(new RowDefinition());center.RowDefinitions.Add(new RowDefinition{Height=new GridLength(0)});
-        // Stack the two panels on small work areas. Scroll the page as a whole,
-        // retaining a bounded viewport for the virtualized project list.
-        var viewportHome=new ScrollViewer{Content=center,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled,
-            VerticalScrollBarVisibility=ScrollBarVisibility.Auto};
-        void ArrangeHome(){
-            bool stack=viewportHome.ActualWidth<890;
-            center.ColumnDefinitions[1].Width=stack?new GridLength(0):new GridLength(1,GridUnitType.Star);
-            center.RowDefinitions[1].Height=stack?new GridLength(1.24,GridUnitType.Star):new GridLength(0);
-            Grid.SetColumn(rightCard,stack?0:1);Grid.SetRow(rightCard,stack?1:0);
-            center.Height=Math.Max(stack?1130:595,viewportHome.ActualHeight-1);
-        }
-        viewportHome.SizeChanged+=(_,_)=>ArrangeHome();ArrangeHome();
-        Put(root,T(string.IsNullOrEmpty(Library.Notice)?"Микрофон работает локально    ·    Запись видео запускай в FocuSee":Library.Notice,13,Muted),Dock.Bottom);
-        Put(root,viewportHome);Content=root;
+        Content=BuildHome(draft,smoke?"":Library.Notice);
     }
     void ShowPrompt(){
         var d=Dialog("Инструкция для GPT",700,540);
@@ -301,12 +223,13 @@ sealed partial class AppWindow:Window,IDisposable {
     }
     void Manage(Project p){
         var d=Dialog("Мои проекты",560,440);
-        d.Content=Card(Stack(T(p.Title,22,Gold,true),T("При изменении сценария отметки съёмки и позиция сбросятся. Можно создать отдельную версию.",15,Muted),
+        var options=Stack(T(p.Title,22,Gold,true),T("При изменении сценария отметки съёмки и позиция сбросятся. Можно создать отдельную версию.",15,Muted),
             Row(B("Править",()=>{d.Close();Edit(p);},true),B("Создать копию",()=>{d.Close();Edit(null,p.Script,p.Title+" · копия");})),
             Row(B("Сохранить текст",()=>{
                 var file=new SaveFileDialog{Filter="Текст|*.txt",FileName="Сценарий.txt"};
                 if(file.ShowDialog(d)==true)ExportFile(file.FileName,p.Script);
-            }),B("Удалить",()=>{if(!Ask("Удалить из библиотеки «"+p.Title+"»?\nВ резервной копии .bak может остаться предыдущая версия. При восстановлении она может появиться снова. Архивы и исходная библиотека останутся на месте."))return;if(!CommitProjects(db,()=>db.Projects.Remove(p),Save))return;d.Close();Home();})),B("Готово",d.Close)));
+            }),B("Удалить",()=>{if(!Ask("Удалить из библиотеки «"+p.Title+"»?\nВ резервной копии .bak может остаться предыдущая версия. При восстановлении она может появиться снова. Архивы и исходная библиотека останутся на месте."))return;if(!CommitProjects(db,()=>db.Projects.Remove(p),Save))return;d.Close();Home();})),B("Готово",d.Close));
+        d.Content=Card(new ScrollViewer{Content=options,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled});
         d.ShowDialog();
     }
     async Task<TValue> StoreWork<TValue>(Func<TValue> work){
@@ -347,7 +270,7 @@ sealed partial class AppWindow:Window,IDisposable {
                 foreach(var p in ps){
                     var original=p.Title;
                     for(int n=2;!titles.Add(p.Title);n++)
-                        p.Title=original[..Math.Min(original.Length,145)]+" · "+n;
+                        p.Title=FitTitle(original,145)+" · "+n;
                 }
                 db.Projects.InsertRange(0,ps);
             },Save))return;
@@ -355,8 +278,8 @@ sealed partial class AppWindow:Window,IDisposable {
         }catch(Exception e){Note("Не удалось открыть архив.\n"+e.Message);}
     }
     string Unique(string title,Project current){
-        string t=title.Trim();if(t.Length>145)t=t[..145];string chosen=t;int n=2;
-        while(db.Projects.Any(p=>p!=current&&string.Equals(p.Title,chosen,StringComparison.OrdinalIgnoreCase)))chosen=t+" · "+n++;
+        string t=FitTitle(title.Trim(),160);string chosen=t;int n=2;
+        while(db.Projects.Any(p=>p!=current&&string.Equals(p.Title,chosen,StringComparison.OrdinalIgnoreCase)))chosen=FitTitle(t,145)+" · "+n++;
         return chosen;
     }
     void Edit(Project p,string script="",string title="",bool recovered=false){
@@ -376,11 +299,18 @@ sealed partial class AppWindow:Window,IDisposable {
                 $"Реплик — {lines.Count}    /    Команд — {lines.Count(c=>c.Action!="")}    /    {scriptField.Text.Length} знаков"+
                 (diagnostics.Fences>0?"    ·    Включён весь текст между блоками и за их пределами.":"");
         }
-        scriptField.TextChanged+=(_,_)=>{Refresh();QueueDraft();};nameField.TextChanged+=(_,_)=>QueueDraft();Refresh();
+        // Coalesce diagnostics while typing. Save and Read always parse the live text.
+        var analysis=new DispatcherTimer(DispatcherPriority.Background){Interval=TimeSpan.FromMilliseconds(160)};
+        analysis.Tick+=(_,_)=>{analysis.Stop();if(ReferenceEquals(Content,layout))Refresh();};
+        scriptField.Unloaded+=(_,_)=>analysis.Stop();
+        scriptField.TextChanged+=(_,_)=>{analysis.Stop();analysis.Start();QueueDraft();};
+        nameField.TextChanged+=(_,_)=>QueueDraft();Refresh();
         void Leave(){if(!Draft())return;editing=false;Home();}
         Put(layout,Bar(p==null?"Новый проект":"Изменить проект",B("К проектам",Leave),B("Карта приложения",ShowSiteMap),B("Инструкция для GPT",ShowPrompt)));
         Put(layout,T("Название проекта",16,Gold,true));Put(layout,nameField);
         Put(layout,T("Сценарий    /    Одна реплика на строку. Знак > перед строкой добавляет подсказку.",15,Muted));
+        info.MaxHeight=64;info.TextTrimming=TextTrimming.CharacterEllipsis;
+        info.SetBinding(ToolTipProperty,new System.Windows.Data.Binding(nameof(TextBlock.Text)){Source=info});
         Put(layout,Stack(Row(B("Вставить",scriptField.Paste),B("Открыть файл",()=>LoadText(scriptField)),B("Вставить пример",()=>{if(scriptField.Text==""||Ask("Заменить текущий текст примером?"))scriptField.Text=Example;})),info,
             Row(B("Сохранить в проекты",()=>Create(p,nameField.Text,scriptField.Text,false)),B("Создать и читать",()=>Create(p,nameField.Text,scriptField.Text,true),true))),Dock.Bottom);
         Put(layout,scriptField);Content=layout;nameField.Focus();
@@ -871,7 +801,7 @@ sealed partial class AppWindow:Window,IDisposable {
         Check(!CommitProjects(l,()=>l.Projects.Insert(0,new Project()),()=>false)&&l.Projects.Single()==p,"failed import rolls back");
         Check(!CommitProjects(l,()=>l.Projects[0]=new Project(),()=>false)&&l.Projects.Single()==p,"failed edit rolls back");
         using var screen=new AppWindow(l,true);
-        screen.ShowInTaskbar=false;screen.Show();screen.UpdateLayout();screen.Read(p);screen.UpdateLayout();
+        screen.ShowInTaskbar=false;screen.Show();screen.UpdateLayout();screen.CheckHome(Check);screen.Read(p);screen.UpdateLayout();
         Check(Fonts.GetFontFamilies(new Uri("pack://application:,,,/"),"./Fonts/").Any(x=>x.FamilyNames.Values.Contains("Manrope")),"bundled Manrope font");
         screen.BeginWindow(0);
         screen.pending=screen.stable=2;
@@ -969,11 +899,21 @@ sealed partial class AppWindow:Window,IDisposable {
     public static int Main(string[] args){
         bool browser=false;
 #if BROWSER_CHECK
-        browser=args.Contains("--test-chrome");
+        browser=args.Contains("--test-chrome")||args.Contains("--test-layout");
 #endif
         bool test=args.Contains("--smoke-test")||browser;
         try{
 #if BROWSER_CHECK
+            if(args.Contains("--test-layout")){
+                var testApp=new Application{ShutdownMode=ShutdownMode.OnExplicitShutdown};
+                using var preview=new AppWindow(new Library(),true);
+                preview.ShowInTaskbar=false;preview.Show();preview.UpdateLayout();
+                preview.CheckHome((ok,what)=>{
+                    File.AppendAllText("smoke.txt",(ok?"OK  ":"FAILED ")+what+Environment.NewLine);
+                    if(!ok)throw new InvalidOperationException(what);
+                });
+                preview.Close();testApp.Shutdown();return 0;
+            }
             if(browser){
                 using var limit=new CancellationTokenSource(TimeSpan.FromSeconds(750));
                 Voice.CheckRestarts(Environment.GetEnvironmentVariable("SUFLER_SPEECH_TEST"),100,limit.Token).GetAwaiter().GetResult();

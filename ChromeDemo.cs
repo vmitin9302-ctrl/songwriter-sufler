@@ -197,11 +197,13 @@ static partial class ChromeDemo {
         var pair=new[]{Down(2),Down(4)};
         token.ThrowIfCancellationRequested();
         if(GetAsyncKeyState(0x77)<0)throw new OperationCanceledException(token);
+        // Reading the focused UIA element may block while Chrome redraws.
+        // Do it before the final native cursor, window and held-key checks.
+        GuardInput(target.Page);
         KeepMouse(target.Pt);
         if(!FocusOk(target.Page.H)||GetAncestor(WindowFromPoint(target.Pt),2)!=target.Page.H)
             throw new IOException("Окно изменилось. Нажатие отменено.");
         token.ThrowIfCancellationRequested();
-        GuardInput(target.Page);PresenterControl.Check();token.ThrowIfCancellationRequested();
         var n=SendInput(2,pair,Marshal.SizeOf<Packet>());
         if(n>0)TraceClick(action);
         if(n==1&&SendInput(1,[pair[1]],Marshal.SizeOf<Packet>())!=1)
