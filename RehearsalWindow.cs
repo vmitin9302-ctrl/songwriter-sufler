@@ -64,7 +64,7 @@ sealed partial class AppWindow {
         var project=quick?new Project{Title="Проверка курсора   ·   Одно наведение и два клика",Script=CursorScript}:sample??this.project;
         var cues=quick||sample!=null?Parse(project.Script):this.cues;
         var line=quick||sample!=null?0:this.line;
-        var d=Dialog("Автопрогон   /   Суфлёр 5.4.1",792,794);
+        var d=Dialog("Автопрогон   /   Суфлёр 5.4.2",792,794);
         d.Background=Twilight;
         var page=new DockPanel{Margin=new Thickness(20,14,20,16),UseLayoutRounding=true};
         d.Content=page;
@@ -242,7 +242,7 @@ sealed partial class AppWindow {
                 if(picker.ShowDialog(d)==true){
                     AtomicExport.WriteText(picker.FileName,queue.Report(includeText.IsChecked==true));
                     Notice(imageError?"Отчёт сохранён. Некоторые снимки не записались.":
-                        capture.IsChecked==true?@"Отчёт сохранён. Доступные снимки ищи в %LOCALAPPDATA%\Songwriter\Sufler541\Проверки\"+runFolder:
+                        capture.IsChecked==true?@"Отчёт сохранён. Доступные снимки ищи в %LOCALAPPDATA%\Songwriter\Sufler542\Проверки\"+runFolder:
                         "Отчёт сохранён.");
                 }
             }catch(Exception e){Notice(e.Message);}

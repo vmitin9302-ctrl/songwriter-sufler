@@ -113,7 +113,7 @@ sealed partial class AppWindow:Window,IDisposable {
     void Note(string s)=>MessageBox.Show(this,s,"Суфлёр",MessageBoxButton.OK,MessageBoxImage.Information);
     bool Ask(string s)=>MessageBox.Show(this,s,"Суфлёр",MessageBoxButton.YesNo,MessageBoxImage.Question)==MessageBoxResult.Yes;
     AppWindow(Library data,bool test=false){
-        db=data;smoke=test;PresenterControl.QuietMs=data.PresenterQuietMs;Title="Суфлёр   /   Сонграйтер     ·     5.4.1";Width=1220;Height=845;
+        db=data;smoke=test;PresenterControl.QuietMs=data.PresenterQuietMs;Title="Суфлёр   /   Сонграйтер     ·     5.4.2";Width=1220;Height=845;
         MinWidth=850;MinHeight=570;Background=Ink;Foreground=Paper;FontFamily=StudioFont;UseLayoutRounding=true;
         WindowStartupLocation=WindowStartupLocation.CenterScreen;
         WindowFit.Attach(this);
@@ -172,7 +172,7 @@ sealed partial class AppWindow:Window,IDisposable {
         if(project!=null)Save();
         project=null;editing=false;
         root=new DockPanel{Margin=new Thickness(30,22,30,19)};
-        var brand=Stack(T("СОНГРАЙТЕР   /   СУФЛЁР",18,Gold,true),T("СТУДИЯ     5.4.1",11,Muted,true));
+        var brand=Stack(T("СОНГРАЙТЕР   /   СУФЛЁР",18,Gold,true),T("СТУДИЯ     5.4.2",11,Muted,true));
         var top=new DockPanel{Margin=new Thickness(3,0,3,16)};
         Put(top,Row(B("＋ Новый проект",()=>Edit(null),true),B("Микрофон",()=>Settings(true)),B("Настройки",()=>Settings(false))),Dock.Right);
         Put(top,brand);Put(root,top);

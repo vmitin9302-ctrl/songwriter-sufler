@@ -189,7 +189,7 @@ internal static class ProjectArchive {
 
 // Separate store instances keep the smoke test away from the user's real profile.
 internal sealed class LibraryStore {
-    readonly string v2,v3,v4,v5,v54;
+    readonly string v2,v3,v4,v5,v54,v541;
     static readonly string[] Sources={"projects.json","projects.json.bak","unsaved.json","unsaved.json.bak","quick.json","quick.json.bak"};
     static readonly string[] WithMap=[..Sources,"chrome-map.dat"];
     static readonly string[] WithProgress=[..WithMap,"progress.json","progress.json.bak"];
@@ -205,12 +205,14 @@ internal sealed class LibraryStore {
         v4=Path.Combine(songwriter,"Sufler4");
         v5=Path.Combine(songwriter,"Sufler5");
         v54=Path.Combine(songwriter,"Sufler54");
-        Folder=Path.Combine(songwriter,"Sufler541");
+        v541=Path.Combine(songwriter,"Sufler541");
+        Folder=Path.Combine(songwriter,"Sufler542");
     }
     // A marker alone has no content. A real empty projects.json, on the other
     // hand, must be respected, since the user may have deleted everything.
     (string Origin,string Snapshot,string Version,string[] Names) MigrationSource(){
         var sources=new (string Origin,string Snapshot,string Version,string[] Names)[]{
+            (v541,Path.Combine(Folder,"Backup-5.4.1"),"5.4.1",WithProgress),
             (v54,Path.Combine(Folder,"Backup-5.4.0"),"5.4.0",WithProgress),
             (v5,Path.Combine(Folder,"Backup-5.3"),"5.0–5.3",WithMap),
             (v4,Path.Combine(Folder,"Backup-4.3.1"),"4",WithMap),
@@ -405,7 +407,7 @@ internal sealed class LibraryStore {
     void Migrate(){
         // Only data files are eligible. No automation permission is imported.
         var (legacy,folder,version,names)=MigrationSource();
-        var versions=new[]{v54,v5,v4,v3,v2};
+        var versions=new[]{v541,v54,v5,v4,v3,v2};
         if(versions.TakeWhile(v=>v!=legacy).Any(v=>File.Exists(Path.Combine(v,".initialized"))))
             Report("В более новом профиле нет данных. Проверена предыдущая библиотека.");
         if(!Exists(Path.Combine(legacy,"projects.json"))){
@@ -439,7 +441,7 @@ internal sealed class LibraryStore {
         var first=!File.Exists(Marker);
         if(first){
             if(Directory.Exists(SnapshotFolder)||(!Exists(FilePath)&&!Exists(DraftPath)&&!Exists(QuickPath)))Migrate();
-            Atomic(Marker,Encoding.UTF8.GetBytes("Sufler541"));
+            Atomic(Marker,Encoding.UTF8.GetBytes("Sufler542"));
         }
         var db=Read<Library>(FilePath,"Список проектов");
         if(db!=null){
@@ -480,23 +482,52 @@ public static class TextTools {
 
 Если я прошу управлять голосом без меток, пиши команду отдельной короткой репликой. Примеры — «Открываю Песни», «Нажимаю Все функции» или «Наведи курсор на Песни». Отдели объяснение паузой. В подсказке попроси дождаться «Слушаю». Не добавляй метки @ в таком сценарии.
 
-Если я прошу автопрогон в Суфлёре 5.4.1, подготовь один сценарий для проверки и записи. Веди по реальному пути на сайте. На одну реплику ставь не более одной метки. Прогон без микрофона проверяет только действия. При записи ведущий управляет темпом голосом.
+Если я прошу автоматический показ по меткам, ставь одну метку отдельной строкой сразу после нужной реплики. Не добавляй к метке номера, маркеры списка, пояснения и обратные кавычки. В разделе ЭКРАН меток быть не должно.
+
+Если я прошу автопрогон в Суфлёре 5.4.2, подготовь один сценарий для проверки и записи. Веди по реальному пути на сайте. На одну реплику ставь не более одной метки. Прогон без микрофона проверяет только действия. При записи ведущий управляет темпом голосом.
 Учитывай выбранную глубину показа. Краткий обзор включает главные функции и два или три характерных оформления. Стандартный обзор включает основные настройки и полезные примеры. Подробное обучение показывает все необходимые кнопки и параметры по порядку. По умолчанию выбери стандартный обзор.
 В заголовке ручного шага укажи категорию. Пример заголовка
 ## ЭКРАН | [обязательно] Выбор файла
 Используй [обязательно], если без действия нельзя идти дальше, [необязательно] для иллюстрации, [подготовка] для заранее подготовленного примера, [ведущий] для живого участия, [подтверждение] для решения о расходах или необратимой операции. Перед обязательным шагом объясни, что должно появиться. После шага вернись к ГОЛОС. Не автоматизируй оплату, создание, публикацию, удаление или отправку. Не обещай неподтверждённых подарков.
 
-Для автоматического показа ведущий читает реплику перед меткой целиком. Оставь на ней одну короткую мысль и отдели её от вольного рассказа. Для показа по меткам в Chrome ставь одну метку отдельной строкой сразу после нужной реплики. Перед репликой с действием кратко подскажи, что произойдёт. Например, после фразы о песнях поставь @ПЕСНИ. После выбора трека поставь @ТРЕК. После открытия меню поставь @ПОДЕЛИТЬСЯ. Чтобы показать другие элементы, используй без изменений метки из карты приложения. Метка @МАРШРУТ из изученной карты проводит мышь с главной страницы через меню до цели без нажатия на неё. Копируй код целиком из файла ведущего. Метка @ПОКАЗАТЬ с путём и подписью наводит курсор без клика. Метки в разделе ЭКРАН не работают. Не выдумывай команды или кнопки. Личные файлы, оплату, публикацию и отправку оставляй ведущему.";
+Для автоматического показа ведущий читает реплику перед меткой целиком. Оставь на ней одну короткую мысль и отдели её от вольного рассказа. В разделе ЭКРАН обязательно укажи действие отдельной строкой. Перед репликой с действием кратко подскажи, что произойдёт. Например, после фразы о песнях поставь @ПЕСНИ. После выбора трека поставь @ТРЕК. После открытия меню поставь @ПОДЕЛИТЬСЯ. Чтобы показать другие элементы, используй без изменений метки из карты приложения. Метка @МАРШРУТ из изученной карты проводит мышь с главной страницы через меню до цели без нажатия на неё. Копируй код целиком из файла ведущего. Метка @ПОКАЗАТЬ с путём и подписью наводит курсор без клика. Метки в разделе ЭКРАН не работают. Не выдумывай команды или кнопки. Личные файлы, оплату, публикацию и отправку оставляй ведущему.";
     static readonly HashSet<string> Actions = new(("@НАВЕСТИ @ГЛАВНАЯ @ФОТО_AI @ФОТОКОНКУРС @ПРАВИЛА @ДАТЫ @КОНКУРС_НАЗАД @СОЗДАТЬ_КАРТИНКУ @КВАДРАТ @МОДЕЛЬ @ШАБЛОНЫ @ОПИСАНИЕ @МОИ_РАБОТЫ @ПОДТВЕРЖДЕНИЕ @ЧЕСТНОСТЬ @ПРОГРЕСС @РЕЙТИНГ @ЗАКРЫТЬ_КОНКУРС @БЫСТРЫЙ_ДОСТУП @АРТИСТ @ПРОФИЛЬ @ТРЕКИ_АРТИСТА @ОТКРЫТЬ_СТРАНИЦУ @ПЕСНИ @ТРЕК @ПОДЕЛИТЬСЯ @НАВЕСТИ_ПОДАРОК @НАВЕСТИ_СТОРИС @НАВЕСТИ_СТРАНИЦА @ПОДАРОК @ФОТО @ТЕКСТ @ЦВЕТ @ПАЛИТРА_1 @ПОДОБРАТЬ_ПО_ФОТО @ПАЛИТРА_3 @ФОРМА @КРУГ @КВАДРАТ_ФОТО @СЕРДЦЕ @ОВАЛ @ВИНИЛ_ФОТО @POLAROID @ШРИФТ @РУКОПИСНЫЙ @ДЕКОРАТИВНЫЙ @ЭФФЕКТЫ @БЕЗ_ЭФФЕКТА @СНЕГ @ДОЖДЬ @ИСКРЫ @ПЫЛЬ @ЛЕПЕСТКИ @СЕРДЕЧКИ @ВИЗУАЛИЗАТОР @ВОЛНА @СТОЛБИКИ @КОЛЬЦО @ЭКВАЛАЙЗЕР @ИЗБРАННОЕ_НАВЕСТИ @ОТКРЫТИЕ @КОНВЕРТ @КОРОБКА @ЗАНАВЕС @ШАРЫ @К_ОФОРМЛЕНИЮ @ССЫЛКА_НАВЕСТИ @СТОРИС @ДИЗАЙН @КЛИП @СТРОКИ @ВИНИЛ @СТРАНИЦА_ПЕСНИ @БИЛЕТ @НЕОН @УЛУЧШИТЬ_ЗВУЧАНИЕ @ИНСТРУМЕНТАЛ @ВСЕ_ФУНКЦИИ @КЛОНИРОВАТЬ_ГОЛОС @СКАЧАТЬ_НАВЕСТИ @ЗАКРЫТЬ_МЕНЮ @ПУБЛИКАЦИЯ @ЗАГРУЗИТЬ_НАВЕСТИ @МОИ_РЕЛИЗЫ_НАВЕСТИ @МЕДИА @ЧАРТЫ @ТАРИФЫ @ЗАРАБОТАТЬ @СОЗДАТЬ_ПЕСНЮ @СОЗДАТЬ_КАВЕР @СТИХИ @ОБРЕЗАТЬ_ПЕСНЮ @УБРАТЬ_ВОКАЛ @ТОНАЛЬНОСТЬ @КАРАОКЕ @ВИДЕООБЛОЖКА @СТЕМЫ @ИЗОБРАЖЕНИЯ @НОВОГОДНЯЯ_ОТКРЫТКА @СТИКЕР @ОТКРЫТКА_GIF @ОТКРЫТКА_УЧИТЕЛЮ @ОТКРЫТКА_ПАПЕ @ОТКРЫТКА_БАБУШКЕ_И_ДЕДУШКЕ @ОТКРЫТКА_ХЭЛЛОУИН @ГЕНЕРАЦИЯ_ВИДЕО @ВИДЕО_ДЕДА_МОРОЗА @МУЛЬТИК @ВИДЕОШАБЛОНЫ @ОЖИВИТЬ_ФОТО @НЕЙРОАВАТАР @ПОЮЩЕЕ_ФОТО @ОЖИВИТЬ_РИСУНОК @СУБТИТРЫ @ОЗВУЧИТЬ_ТЕКСТ @МОИ_ТЕКСТЫ @ЧАРТЫ_НЕДЕЛИ @СТУДИЯ_ВОКАЛ @СТУДИЯ_МУЗЫКА @ЗАКРЫТЬ_СТУДИЮ @ВЫДЕЛИТЬ_ВОКАЛ @ВЫДЕЛИТЬ_МАСТЕРИНГ @ВЫДЕЛИТЬ_БАС @ВЫДЕЛИТЬ_БАЛАНС @ВЫДЕЛИТЬ_ОБЪЁМ @ВЫДЕЛИТЬ_ОРИГИНАЛ").Split(' '),StringComparer.Ordinal);
     public static bool RouteTag(string s)=>s!=null&&Regex.IsMatch(s,@"\A@МАРШРУТ [0-9A-F]{16}\z");
     public static bool HoverTag(string s)=>s!=null&&s.Length<=260&&Regex.IsMatch(s,@"^@ПОКАЗАТЬ /webapp(?:/[a-zA-Z0-9_-]+)*/? \| [^|\p{Cc}\p{Cf}]{1,160}\z");
     // Keep line numbers stable across Markdown, CRLF and old CR-only files.
     // A code fence is just a boundary. Never discard the surrounding script.
-    public static string Strip(string input)=>input.ReplaceLineEndings("\n").Replace("**","").Replace("\u200b","");
-    static bool Fence(string line)=>line.StartsWith("\x60\x60\x60",StringComparison.Ordinal);
+    public static string Strip(string input)=>input.ReplaceLineEndings("\n").Replace("**","").Replace("\u200b","").Replace("\ufeff","");
+    static bool Fence(string line)=>line.StartsWith("\x60\x60\x60",StringComparison.Ordinal)||line.StartsWith("~~~",StringComparison.Ordinal);
+    // Decorative symbols and numbering in a Markdown heading must not
+    // turn a manual screen action into a voice-triggered command.
+    static readonly Regex ManualHeading=new(@"^[^\p{L}]*ЭКРАН",RegexOptions.IgnoreCase|RegexOptions.CultureInvariant);
+    static readonly Regex EmbeddedTag=new(@"(?<![\p{L}\p{N}_])@[\p{L}\p{N}_]+");
+    static bool HasMisplacedTag(string text){
+        foreach(Match m in EmbeddedTag.Matches(text)){
+            var key=m.Value.ToUpperInvariant();
+            if(Actions.Contains(key)||key is "@ПОКАЗАТЬ" or "@МАРШРУТ")return true;
+        }
+        return false;
+    }
+    static string Line(string raw){
+        string value=raw.Trim();
+        // Accept a single, standalone code span. Never extract an action
+        // from a list item, a struck-through example or a sentence.
+        if(value.Length>2&&value[0]=='`'&&value[^1]=='`'&&value[1]=='@'&&value.AsSpan(1,value.Length-2).IndexOf('`')<0)
+            return value[1..^1];
+        return value;
+    }
     public static string Title(string script){
-        var t=Strip(script).Split('\n').FirstOrDefault(x=>x.StartsWith("# ",StringComparison.Ordinal))?.TrimStart('#',' ')??Strip(script).Split('\n').FirstOrDefault(x=>!Fence(x.TrimStart())&&!x.TrimStart().StartsWith('>')&&!x.TrimStart().StartsWith('#')&&!x.TrimStart().StartsWith('@')&&x.Trim().Length>0)?.Trim()??"";
-        return t.Length>65?string.Concat(t.AsSpan(0,char.IsHighSurrogate(t[61])?61:62),"…"):t;
+        string fallback="";
+        foreach(string raw in Strip(script).Split('\n')){
+            var line=Line(raw);
+            if(line.StartsWith("# ",StringComparison.Ordinal)){
+                fallback=line.TrimStart('#',' ');break;
+            }
+            if(fallback.Length==0&&line.Length!=0&&line[0] is not ('>' or '#' or '@')&&!Fence(line))
+                fallback=line;
+        }
+        return fallback.Length>65?string.Concat(fallback.AsSpan(0,char.IsHighSurrogate(fallback[61])?61:62),"…"):fallback;
     }
     internal sealed class Diagnostics {
         public int Invalid,FirstLine,Fences;
@@ -508,16 +539,22 @@ public static class TextTools {
     }
     public static List<Cue> Parse(string script)=>Parse(script,null);
     internal static List<Cue> Parse(string script,Diagnostics diagnostics){
+        const int MaxWords=26,MinTail=5;
         List<Cue> result=new();
-        string section="Начало",hint="";bool screen=false;int block=0;
+        string section="Начало";bool screen=false;int block=0;
+        var hint=new StringBuilder();
+        int emptyScreen=0;
+        string[] previousTokens=null;
         Cue previousSpoken=null;int number=0;
         foreach(var raw in Strip(script).Split('\n')){
-            number++;string line=raw.Trim();
+            number++;string line=Line(raw);
             if(line=="")continue;
             // Metadata belongs only to the preceding spoken line, never to screen actions,
             // notes or other metadata. An invalid or repeated directive consumes its slot.
             var target=previousSpoken;
             previousSpoken=null;
+            var prior=previousTokens;
+            previousTokens=null;
             if(line.StartsWith('@')){
                 string action=line.ToUpperInvariant();
                 if(target!=null&&(HoverTag(line)||RouteTag(line)))target.Action=line;
@@ -525,23 +562,46 @@ public static class TextTools {
                     target.Action=action;
                 else diagnostics?.Reject(number,screen?"В разделе ЭКРАН команды не выполняются.":
                     target==null?"Поставь одну метку после реплики.":"Неизвестная метка. Сверь её со справочником.");
+                // Keep the cue count stable, but do not arm just the last
+                // word when the parser itself split a long tagged line.
+                if(target!=null&&target.Action!=""&&prior is {Length:>MaxWords}&&prior.Length%MaxWords is >0 and <MinTail){
+                    int start=(prior.Length/MaxWords-1)*MaxWords;
+                    int end=prior.Length-MinTail;
+                    result[^2].Text=string.Join(" ",prior,start,end-start);
+                    target.Text=string.Join(" ",prior,end,MinTail);
+                }
                 continue;
             }
             if(Fence(line)){if(diagnostics!=null)diagnostics.Fences++;continue;}
             if(line.StartsWith("# ",StringComparison.Ordinal))continue;
             if(line.StartsWith("##",StringComparison.Ordinal)){
-                section=line.TrimStart('#',' ');screen=section.StartsWith("ЭКРАН",StringComparison.OrdinalIgnoreCase);
-                hint="";block++;continue;
+                if(emptyScreen>0)diagnostics?.Reject(emptyScreen,"Добавь действие на отдельной строке в разделе ЭКРАН.");
+                section=line.TrimStart('#').TrimStart();screen=ManualHeading.IsMatch(section);
+                emptyScreen=screen?number:0;
+                hint.Clear();block++;continue;
             }
-            if(line.StartsWith('>')){hint=(hint+" "+line.TrimStart('>',' ')).Trim();continue;}
+            if(line.StartsWith('>')){
+                var note=line.TrimStart('>',' ').Trim();
+                if(note.Length!=0){
+                    if(hint.Length!=0)hint.Append(' ');
+                    hint.Append(note);
+                }
+                continue;
+            }
+            // Keep the original line available when opening for reading
+            // only. It cannot accept another action on the following line.
+            bool misplaced=line.Contains('@')&&HasMisplacedTag(line);
+            if(misplaced)diagnostics?.Reject(number,"Поставь метку отдельной строкой после реплики, без списка и пояснений.");
             var tokens=MatchRu.Words(line);
             if(tokens.Length==0)continue;
-            foreach(var span in tokens.Chunk(26)){
-                result.Add(new Cue{Section=section,Hint=hint,Text=string.Join(" ",span),Screen=screen,Block=block});
-                hint="";
+            foreach(var span in tokens.Chunk(MaxWords)){
+                result.Add(new Cue{Section=section,Hint=hint.ToString(),Text=string.Join(" ",span),Screen=screen,Block=block});
+                hint.Clear();
             }
-            if(!screen)previousSpoken=result[^1];
+            emptyScreen=0;
+            if(!screen&&!misplaced){previousSpoken=result[^1];previousTokens=tokens;}
         }
+        if(emptyScreen>0)diagnostics?.Reject(emptyScreen,"Добавь действие на отдельной строке в разделе ЭКРАН.");
         return result;
     }
 }

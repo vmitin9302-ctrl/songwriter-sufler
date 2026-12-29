@@ -74,6 +74,7 @@ static class SpeechChecks {
         check(split.Align(amount,0,"бонус двадцать два",true,false)==1&&
               split.Align(amount,1,"процента",true,false)==2,"pause before unit");
         CheckLive(check);
+        CheckProtectedCues(check);
         string[] tokens=MatchRu.Words(greeting);
         bool strict=true;
         for(int i=0;i<tokens.Length;i++){
@@ -97,6 +98,48 @@ static class SpeechChecks {
                   MatchRu.Align(new[]{word},0,original)==0,"refresh personal pronunciation");
         }finally{MatchRu.Configure("");}
         check(MatchRu.Say("GPT")=="джи пи ти","reset personal pronunciation");
+    }
+    static void CheckProtectedCues(Action<bool,string> check){
+        static bool Complete(string text,string voice){
+            var tokens=MatchRu.Words(text);
+            return !TakeTools.CancelScript(tokens,0,voice)&&
+                new MatchRu.SpeechAligner().Align(tokens,0,voice,true,true)==tokens.Length;
+        }
+        foreach(var (written,spoken,incomplete) in new[]{
+            ("−3%","минус три процента","три процента"),("-5","минус пять","пять"),
+            ("$50","пятьдесят долларов","пятьдесят"),("€ 250","двести пятьдесят евро","двести пятьдесят"),
+            ("5,5%","пять целых пять десятых процента","пять пять"),
+            ("0,01%","ноль целых одна сотая процента","ноль целых одна сотая"),
+            ("20","двадцать","два двадцать"),("500","пятьсот","пять пятьсот")}){
+            check(Complete("Итого "+written+".","итого "+spoken)&&!Complete("Итого "+written+".","итого "+incomplete),
+                "preserve amounts, units and signs in speech "+written);
+        }
+        check(Complete("Открываю артист-страницу","открываю артист эм страницу")&&
+            Complete("Открываю артист-страницу","открываю артист ст страницу")&&
+            !Complete("Открываю артист-страницу","открываю артист не страницу")&&
+            !Complete("Открываю артист-страницу","открываю артист страницу отмена"),"compound label hesitation and cancellation");
+        check(Complete("Открою раздел песен","открою раздел песен песен")&&
+            !Complete("Открою раздел песен","открою раздел песен другое")&&
+            !Complete("Открою раздел песен","открою раздел песен нет"),"bounded final word repetition");
+        var mixed=MatchRu.Words("Вчера здесь мы проверяли микрофон открою раздел песен");
+        foreach(string stop in new[]{"не","нет","стоп","отмени","отмена","[unk]","пауза","отбой"}){
+            var engine=new MatchRu.SpeechAligner();
+            int at=engine.Align(mixed,0,"вчера здесь "+stop+" мы проверяли микрофон открою раздел песен",true,true,5);
+            check(at<=5&&engine.Align(mixed,at,"раздел песен",true,true,5)<mixed.Length,"veto before command boundary "+stop);
+        }
+        check(Complete("Сначала проверю студию","сначала сначала проверю студию")&&
+            !Complete("Сначала проверю студию","сначала проверю сначала студию"),"scripted first word versus an aborted take");
+        check(Complete("Тут он не нужен","тут он он не нужен")&&
+            !Complete("Тут он не нужен","тут он не не нужен"),"repetitions cannot insert another negative");
+        var tagged=MatchRu.Words("Для этой песни он не нужен");
+        check(!TakeTools.CancelScript(tagged,0,"для этой эм песни он не нужен")&&
+            !TakeTools.CancelScript(tagged,3,"для этой песни он не нужен")&&
+            TakeTools.CancelScript(tagged,3,"для этой песни он не не нужен")&&
+            TakeTools.CancelScript(tagged,3,"для этой песни он не нужен стоп"),"negative still has to match on a restart");
+        foreach(string word in new[]{"восьми","пятнадцатого","двухсот","второй","первой","восьмидесяти","половины","никому","ничем"}){
+            var tokens=MatchRu.Words("Здесь было "+word+" гостей на встрече");
+            check(new MatchRu.SpeechAligner().Align(tokens,0,"здесь было гостей на встрече",true,false)==2,"protected fact "+word);
+        }
     }
     static void CheckLive(Action<bool,string> check){
         void Read(string label,string script,int expected,params string[] utterances){

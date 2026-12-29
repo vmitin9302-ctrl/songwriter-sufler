@@ -19,7 +19,7 @@ internal sealed class ButtonListener : IDisposable {
     static readonly string[] Guards=[
         "[unk]","не","нет","стоп","стой","пауза","подожди","погоди","остановись","отбой","отмена","отмени",
         "не надо","пока не","я не","нет не","не нажимай","не открывай","не выбирай",
-        "я","мы","он","тут","здесь","как","есть","а","и","вот","это","что","если","уже","сначала",
+        "я","ты","мы","он","тут","здесь","как","есть","а","и","вот","это","что","если","уже","сначала",
         "сейчас","потом","можно","мне","надо","скажи","говорю","скажу","сказал","сказать","покажу",
         "например","пожалуйста","давайте","кнопка","как открыть","чтобы открыть","как нажать",
         "открываем","нажимаем","как открою","как открой","как открываю","я открываю","я нажимаю","открою","пишет","письма","почту","песню","песня","пестик","песни не","делать","открой мне"
@@ -46,7 +46,7 @@ internal sealed class ButtonListener : IDisposable {
         public string Grammar(){
             var lines=new List<string>(Guards);
             foreach(var verb in Click.Concat(Hover)){
-                foreach(var prefix in new[]{"не","нет","стоп","стой","я","сейчас","отмена"})
+                foreach(var prefix in new[]{"не","нет","стоп","стой","я","сейчас","отмена","ты"})
                     lines.Add(prefix+" "+verb);
                 lines.Add(verb+" не");
                 lines.Add(verb+" стоп");
@@ -66,6 +66,20 @@ internal sealed class ButtonListener : IDisposable {
             // "не" is less likely to be absorbed into the next word.
             foreach(var name in names){
                 lines.Add("не "+name);
+                if(name is "песни" or "все функции"){
+                    // Keep guard phrases competitive with first-person commands.
+                    for(int i=0;i<22;i++){
+                        // Two samples per competing narration prefix balance the bigram weights.
+                        lines.Add("открываю "+name);
+                        lines.Add("открываю "+name);
+                        lines.Add("я открываю");
+                        lines.Add("не открываю");
+                        lines.Add("ты открой");
+                        lines.Add("я открою");
+                        lines.Add("э "+name);
+                        lines.Add("эм "+name);
+                    }
+                }
                 if(name is "песни" or "медиа" or "главную" or "чарты" or "тарифы" or "мои тексты" or "мои релизы" or "публикацию музыки" or "мою артист страницу"){
                     for(int i=0;i<25;i++)lines.Add("открой "+name);
                     if(name=="песни")for(int i=0;i<20;i++){
@@ -209,9 +223,12 @@ internal sealed class ButtonListener : IDisposable {
         if(cmd.Name==null||!result.TryGetProperty("result",out var words)||words.GetArrayLength()==0)return false;
         double first=words[0].GetProperty("start").GetDouble();
         double last=words[words.GetArrayLength()-1].GetProperty("end").GetDouble();
+        bool narration=words[0].GetProperty("word").GetString() is "открываю" or "нажимаю";
+        if(narration&&first>=onset&&onset>0)return false;
         double minFirst=cmd.Bare ? .82 : words[0].GetProperty("word").GetString()=="открой" ? .56 : .64;
         if(words[0].GetProperty("conf").GetDouble()<minFirst)return false;
-        if(first-onset>.07||end-last>.105||last-first<(cmd.Bare ? .27 : .32))return false;
+        // A leading syllable such as “я” or “не” may be missing from the transcript.
+        if(first-onset>.045||end-last>.105||last-first<(cmd.Bare ? .27 : .32))return false;
         double previous=first;
         foreach(var word in words.EnumerateArray()){
             if(word.GetProperty("conf").GetDouble()<(cmd.Bare ? .82 : .52)
@@ -228,9 +245,31 @@ internal sealed class ButtonListener : IDisposable {
         double finish=last.GetProperty("end").GetDouble();
         if(end-finish is <=.105 or >.46||words.EnumerateArray().Any(w=>w.GetProperty("conf").GetDouble()<.94))return end;
         int a=(int)Math.Ceiling((finish+.09)*100), b=energy.Count-1;
+        // A reflected vowel decays for several frames. Only consider this
+        // path when the preceding audio confirmed a strong, unique echo.
+        if(lag>0&&end-finish<=.225){
+            int start=(int)Math.Ceiling(finish*100);
+            if(start+8<=energy.Count){
+                double top=0,prior=peak;
+                bool fades=true;
+                for(int j=start;j<Math.Min(energy.Count,(int)Math.Ceiling(end*100));j++){
+                    var value=energy[j];
+                    if(value>.13*peak||value>prior*1.35+threshold||crossings[j]>.23)fades=false;
+                    prior=value;top=Math.Max(value,top);
+                }
+                if(fades&&prior<top*.55)return finish;
+            }
+        }
         double floor=Math.Max(75,threshold);
         while(b>a&&energy[b]<=floor)b--;
-        if(a+3>=b||energy[a]>floor||energy[a+1]>floor)return end;
+        if(a+3>=b)return end;
+        if(energy[a]>floor||energy[a+1]>floor){
+            int start=(int)Math.Ceiling(finish*100);
+            int first=a;
+            while(first>start+1&&energy[first-1]>floor)first--;
+            if(first<=start+1||energy[first-2]>floor||energy[first-1]>floor)return end;
+            a=first;
+        }
         while(a<b&&energy[a]<=floor)a++;
         if(b-a is <8 or >25)return end;
         // Only the first and last bins may straddle a burst edge.
@@ -279,7 +318,7 @@ internal sealed class ButtonListener : IDisposable {
         if(data.Length<=Last+1)return;
         var f=new float[data.Length-1];double total=0;
         for(int i=0;i<f.Length;i++){f[i]=data[i+1]-data[i];total+=f[i]*f[i];}
-        double a=total,b=total,best=.40,runner=0;
+        double a=total,b=total,best=0,runner=0;
         for(int k=1;k<=Last;k++){
             a-=f[^k]*f[^k];b-=f[k-1]*f[k-1];
             if(k<First||Math.Min(a,b)<1e6)continue;
@@ -289,7 +328,7 @@ internal sealed class ButtonListener : IDisposable {
             if(similarity>best){runner=best;best=similarity;lag=k;echo=dot/a;}
             else runner=Math.Max(runner,similarity);
         }
-        if(runner>.87*best||echo is <.36 or >.8)lag=0;
+        if(best<=.40||runner>.87*best||echo is <.36 or >.8)lag=0;
         Array.Clear(delay);
     }
     void Process(byte[] pcm,double rms,Action<string,bool> recognized){
@@ -407,6 +446,10 @@ internal sealed class ButtonListener : IDisposable {
         var song=commands.Match("нажми песни");
         check(Reliable(root,song,.04,1)&&!Reliable(root,song,.04,1.26)&&!Reliable(root,bare.Match("песни"),.04,1),
             "require aligned word boundaries and confidence");
+        using var stray=JsonDocument.Parse("""{"result":[{"word":"открываю","start":0.10,"end":0.60,"conf":1},{"word":"песни","start":0.63,"end":1.2,"conf":1}]}""");
+        check(!Reliable(stray.RootElement,commands.Match("открываю песни"),.04,1.21)&&
+            commands.Match("я открываю песни")==default&&commands.Match("ты открой песни")==default,
+            "a dropped leading syllable must not turn narration into a click");
         using var delayed=JsonDocument.Parse("""{"result":[{"word":"нажми","start":0.04,"end":0.38,"conf":1},{"word":"песни","start":0.60,"end":0.97,"conf":1}]}""");
         var gap=Enumerable.Repeat(0d,120).ToList();
         check(Reliable(delayed.RootElement,song,.04,1,gap,60),"quiet pause in button command");

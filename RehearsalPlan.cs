@@ -33,6 +33,7 @@ static partial class ChromeDemo {
     // A failed opener blocks only the controls that require its context.
     // A missing hover or one failed option never blocks its siblings.
     internal static string RehearsalParent(string tag){
+        if(TextTools.RouteTag(tag))return "home";
         if(!Steps.TryGetValue(tag,out var s))return "";
         if(tag is "@ГЛАВНАЯ" or "@ПЕСНИ")return "";
         if(tag=="@К_ОФОРМЛЕНИЮ")return "preview";
@@ -55,6 +56,7 @@ static partial class ChromeDemo {
         return s.Result switch {
             "tab"=>tag,
             "gift" or "story" or "simple"=>"editor",
+            "goto:/webapp/photo" or "goto:/webapp/photo?sticker=1"=>"photo",
             "editor" when EditorTab(tag)=="@ОТКРЫТИЕ"=>"preview",
             "home" or "artist" or "photo" or "songs" or "studio" or "track" or "formats" or "rules" or "contest" or "tools"=>s.Result,
             _=>""
@@ -84,6 +86,7 @@ internal sealed class RehearsalPlan {
     readonly Trace[] traces;
     readonly Dictionary<string,string> blocked=new(StringComparer.Ordinal);
     readonly int start;
+    bool standalonePhoto;
     int position;
     public RehearsalPlan(IReadOnlyList<Cue> cues,int fromIndex=0){
         ArgumentNullException.ThrowIfNull(cues);
@@ -130,7 +133,7 @@ internal sealed class RehearsalPlan {
     // purchase. Flags only decide whether a dry run can pass the scene.
     static (string Label,bool Required) ManualInfo(Cue c){
         string title=c.Section.Split('|').Last().Trim();
-        bool Has(string flag)=>title.Contains("["+flag+"]",StringComparison.OrdinalIgnoreCase);
+        bool Has(string flag)=>c.Section.Contains("["+flag+"]",StringComparison.OrdinalIgnoreCase);
         if(Has("подтверждение"))return ("Требуется участие ведущего. Платное или необратимое действие. В автопрогоне не выполняется",true);
         if(Has("обязательно"))return ("Обязательно для продолжения",true);
         if(Has("необязательно"))return ("Необязательно для проверки",false);
@@ -186,18 +189,23 @@ internal sealed class RehearsalPlan {
         if(Finished||Current.Screen||Current.Action is "@ПЕСНИ" or "@ГЛАВНАЯ")return "";
         var parent=ChromeDemo.RehearsalParent(Current.Action);
         if(blocked.TryGetValue("manual",out var manual))return manual;
-        if(blocked.TryGetValue(parent,out var direct))return direct;
-        // A script can omit the tab step and rely on the dispatcher to open it.
-        // An unavailable editor still blocks the choice within that tab.
-        string required=parent switch{
-            "rules"=>"contest",
-            "formats"=>"track",
-            "track" or "studio"=>"songs",
-            "preview"=>"editor",
-            _ when parent.StartsWith('@')=>"editor",
-            _=>""
-        };
-        return blocked.GetValueOrDefault(required)??"";
+        // A script may omit several intermediate steps. Follow every failed
+        // ancestor back to its original cause, including implicit editor tabs.
+        while(parent.Length!=0){
+            if(blocked.TryGetValue(parent,out var cause))return cause;
+            parent=parent switch{
+                "rules"=>"contest",
+                "photo" when !standalonePhoto=>"contest",
+                "contest" or "tools"=>"home",
+                "preview"=>"@ОТКРЫТИЕ",
+                _ when parent.StartsWith('@')=>"editor",
+                "editor"=>"formats",
+                "formats"=>"track",
+                "track" or "studio"=>"songs",
+                _=>""
+            };
+        }
+        return "";
     }
     public void Block(string source){
         if(Finished||Current.Screen||source==""||source!=Blocker())throw new InvalidOperationException("Неверная зависимость.");
@@ -210,10 +218,23 @@ internal sealed class RehearsalPlan {
             return;
         }
         var context=ChromeDemo.RehearsalContext(Current.Action);
-        if(context is "home" or "songs")blocked.Clear();
-        if(context=="editor")foreach(var tab in blocked.Keys.Where(k=>k.StartsWith('@')||k=="preview").ToArray())blocked.Remove(tab);
-        if(context=="contest"&&Current.Action=="@ФОТОКОНКУРС")blocked.Remove("rules");
         if(context.Length==0)return;
+        // An unsuccessful reset cannot release skipped manual requirements.
+        // If rules never opened, the blocked Back step did not exit the contest.
+        if(Current.Action=="@КОНКУРС_НАЗАД"&&Row.BlockedBy!="")return;
+        if(passed){
+            if(context is "home" or "songs"){
+                blocked.Clear();
+                standalonePhoto=false;
+            }
+            if(context=="photo")standalonePhoto=Current.Action!="@СОЗДАТЬ_КАРТИНКУ";
+            if(context=="editor")
+                foreach(var tab in blocked.Keys.Where(k=>k.StartsWith('@')||k=="preview").ToArray())blocked.Remove(tab);
+            if(Current.Action=="@ФОТОКОНКУРС"){
+                standalonePhoto=false;
+                blocked.Remove("rules");
+            }
+        }
         if(passed)blocked.Remove(context);
         else blocked[context]=Row.BlockedBy.Length>0?Row.BlockedBy:Id;
     }
@@ -283,6 +304,8 @@ internal sealed class RehearsalPlan {
         if(traces.Any(r=>r.Capture))text.AppendLine("Снимки хранятся отдельно в личной папке Суфлёра. Поля ввода, личные окна и неизвестные цели не снимаются.");
         text.AppendLine();
         static string Known(string s)=>string.IsNullOrWhiteSpace(s)?"—":s;
+        var affectedBy=traces.Where(a=>a.Result==Outcome.Blocked)
+            .ToLookup(a=>a.BlockedBy,a=>a.Number,StringComparer.Ordinal);
         for(int i=0;i<steps.Length;i++){
             var c=steps[i];var r=traces[i];
             var status=Status(c,r);
@@ -303,8 +326,7 @@ internal sealed class RehearsalPlan {
                     text.AppendLine("    Проверь вкладку «Дизайн» на странице песни и отметку выбранного макета.");
                 if(c.Screen&&ManualInfo(c).Required){
                     text.AppendLine("    Требуется участие ведущего. Обязательный ручной шаг не подтверждён.");
-                    var affected=traces.Where(a=>a.Result==Outcome.Blocked&&a.BlockedBy==r.Number).Select(a=>a.Number).ToArray();
-                    if(affected.Length>0)text.AppendLine("    Заблокированы шаги "+string.Join(", ",affected)+".");
+                    if(affectedBy.Contains(r.Number))text.AppendLine("    Заблокированы шаги "+string.Join(", ",affectedBy[r.Number])+".");
                 }
             }
             if(r.Interventions+r.Recoveries>0)
@@ -378,6 +400,25 @@ internal sealed class RehearsalPlan {
         check(independent.AllButtons&&independent.RequiredSkipped==1&&independent.Blocked==0&&
             !independent.Report().Contains("Заблокированы шаги")&&independent.Report().Contains("Обязательный ручной шаг"),
             "required manual step reported apart from independent automatic steps");
+        var protectedStep=new RehearsalPlan(TextTools.Parse("## ЭКРАН | [подтверждение] Выбор | [ведущий] Пример\nПроверь.\n## ГОЛОС | Дальше\nДомой.\n@ГЛАВНАЯ\nПесни.\n@ТРЕК\nСначала.\n@ПЕСНИ\nТрек.\n@ТРЕК"));
+        check(protectedStep.ManualRequired,"manual flag before an extra title separator remains mandatory");
+        protectedStep.Advance(false,"");protectedStep.Advance(false,"");
+        check(protectedStep.Blocker()=="Р1","failed home navigation cannot discard a skipped confirmation");
+        protectedStep.Block(protectedStep.Blocker());protectedStep.Advance(true,"");
+        check(protectedStep.Blocker()=="","confirmed navigation restores an independent sequence");
+        var deep=Example("@ПЕСНИ","@ПОДАРОК","@СНЕГ");
+        deep.Advance(false,"");
+        check(deep.Blocker()=="001","missing library blocks an implicit track menu and format");
+        deep.Block(deep.Blocker());
+        check(deep.Blocker()=="001","editor choice preserves original library failure");
+        var contest=Example("@ФОТОКОНКУРС","@ПРАВИЛА","@КОНКУРС_НАЗАД","@ЗАКРЫТЬ_КОНКУРС");
+        contest.Advance(true,"");contest.Advance(false,"");contest.Block(contest.Blocker());
+        check(contest.Blocker()=="","blocked back after unavailable rules does not disable closing contest");
+        var photo=Example("@ФОТОКОНКУРС","@КВАДРАТ","@ИЗОБРАЖЕНИЯ","@КВАДРАТ");
+        photo.Advance(false,"");
+        check(photo.Blocker()=="001","missing contest blocks dependent photo choices");
+        photo.Block(photo.Blocker());photo.Advance(true,"");
+        check(photo.Blocker()=="","separate confirmed photo navigation restores photo choices");
         var full=new RehearsalPlan(TextTools.Parse("## ЭКРАН | 12 · Полные версии\nСравни.\n## ГОЛОС | Звук\nСтудия\n@СТУДИЯ_МУЗЫКА"));
         check(!full.ManualRequired&&full.Manual.Contains("копия"),"saved comparison is optional before original instrumental");
         full.Advance(false,"");full.Intervention();full.Recovered(true);full.Advance(true,"");

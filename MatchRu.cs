@@ -57,15 +57,17 @@ public static class MatchRu {
     // Never recover across a missing fact. Match on complete lexical tokens
     // (including written-out numbers), not arbitrary substrings of a word.
     static readonly Regex RequiredPart=new(
-        @"^(?:не|нет|ни|без|никогда|нельзя|никак|никто|ничего|никого|никак(?:ой|их|ая|ое)|" +
+        @"^(?:не|нет|ни|без|никогда|нельзя|никак|никто|ничего|никого|никому|ничему|ничем|никем|никак(?:ой|их|ая|ое|ими|ую|им|ому|ого)|" +
         @"н[оу]л[ьяюе]|один|одна|одно|одну|одн(?:ого|ой|ом|ому)|дв[ае]|двух|двум|тр[иёе]х?|четыр(?:е|ех)|" +
         @"(?:пят|шест|сем|восем|девят|десят)[ьи]|одиннадцат[ьи]|двенадцат[ьи]|тринадцат[ьи]|четырнадцат[ьи]|" +
         @"(?:пят|шест|сем|восем|девят)надцат[ьи]|двадцат[ьи]|тридцат[ьи]|сорок[а]?|(?:пят|шест|сем|восем)ьдесят|девяност[оа]|" +
+        @"восьм(?:и|ью)|(?:пят|шест|сем|девят|десят)ью|(?:пяти|шести|семи|восьми)десяти|" +
+        @"(?:двух|трех|четырех|пяти|шести|семи|восьми|девяти)сот|полтор[аы]|полутора|половин[аыеу]|четверт[ьи]|сотн[яиею]|" +
         @"сто|дв[еау]сти|триста|четыреста|(?:пят|шест|сем|восем|девят)ьсот|тысяч[а-я]*|миллион[а-я]*|миллиард[а-я]*|" +
-        @"(?:перв|втор|трет|четверт|пят|шест|седьм|восьм|девят|десят|двадцат|тридцат)(?:ый|ий|ое|ее|ого|его|ом|ем|ую|ая)|" +
+        @"(?:перв|втор|трет|четверт|пят|шест|седьм|восьм|девят|десят|(?:один|две|три|четыр|пят|шест|сем|восем|девят)надцат|двадцат|тридцат|сороков)(?:ый|ий|ой|ое|ее|ого|его|ом|ем|ую|ая|ых|ым|ому)|" +
         @"(?:январ|феврал|март|апрел|ма[йяею]|июн|июл|август|сентябр|октябр|ноябр|декабр)[ьяаею]?|" +
         @"год[ауе]?|лет|месяц(?:а|ев)?|день|дней|дня|сутки|час(?:а|ов)?|минут[аыу]?|секунд[аыу]?|мс|кг|мб|гб|гц|кгц|дб|" +
-        @"руб|рубл(?:ь|я|ей)|евро|доллар(?:а|ов)?|копе(?:ек|йка|йки)|процент(?:а|ов)?|алмаз(?:а|ов)?)$",
+        @"плюс|минус|руб|рубл(?:ь|я|ей)|евро|доллар(?:а|ов)?|копе(?:ек|йка|йки)|процент(?:а|ов)?|алмаз(?:а|ов)?)$",
         RegexOptions.Compiled|RegexOptions.CultureInvariant);
     internal static bool Required(string display)=>display.Any(c=>char.IsDigit(c)||c is '%' or '$' or '₽' or '€')||
         Parts(Normalize(display).Replace('ё','е')).Any(token=>RequiredPart.IsMatch(token));
@@ -99,7 +101,36 @@ public static class MatchRu {
         return string.Join(" ",a);
     }
     static readonly Regex Thousands=new(@"(?<=[0-9])[ \u00a0\u202f]+(?=[0-9]{3}(?:\D|$))",RegexOptions.Compiled);
-    static readonly Regex Quantity=new(@"^\D*?([0-9]{1,12})\s*([%₽$€])[^а-яёa-z0-9]*$",RegexOptions.Compiled);
+    static readonly Regex Quantity=new(
+        @"^[«""(\[]*(?<sign>[+−-]?)\s*(?<before>[$€₽]?)\s*(?<whole>[0-9]{1,12})(?:[,.](?<fraction>[0-9]{1,3}))?\s*(?<after>[%₽$€]?)[.,!?»""\])…:;]*$",
+        RegexOptions.Compiled|RegexOptions.NonBacktracking);
+    static readonly Regex PricePrefix=new(@"(?<!\S)(?<![0-9]\s+)([$€₽−+])[ \u00a0\u202f]+(?=[0-9])",RegexOptions.Compiled);
+    static string Feminine(long n){
+        var text=Number(n.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        if(n%100 is 11 or 12)return text;
+        return (n%10) switch {1=>text[..^4]+"одна",2=>text[..^3]+"две",_=>text};
+    }
+    static string Amount(Match m){
+        long n=long.Parse(m.Groups["whole"].Value,System.Globalization.CultureInfo.InvariantCulture);
+        string decimals=m.Groups["fraction"].Value;
+        string sign=m.Groups["sign"].Value switch{""=>"", "+"=>"плюс ",_=>"минус "};
+        string price=m.Groups["before"].Value+m.Groups["after"].Value;
+        string value=Number(m.Groups["whole"].Value);
+        if(decimals.Length>0){
+            int fractional=int.Parse(decimals,System.Globalization.CultureInfo.InvariantCulture);
+            string scale=decimals.Length switch{1=>"десят",2=>"сот",_=>"тысячн"};
+            value=Feminine(n)+Unit(n," целая "," целых "," целых ")+Feminine(fractional)+
+                " "+scale+Unit(fractional,"ая","ых","ых");
+            n=2; // A fractional quantity takes the genitive singular.
+        }
+        return sign+value+(price switch{
+            "%"=>" "+Unit(n,"процент","процента","процентов"),
+            "₽"=>" "+Unit(n,"рубль","рубля","рублей"),
+            "$"=>" "+Unit(n,"доллар","доллара","долларов"),
+            "€"=>" евро",
+            _=>""
+        });
+    }
     static readonly Regex Time=new(@"^\D*?([0-9]{1,2}):([0-9]{2})[^а-яёa-z0-9]*$",RegexOptions.Compiled);
 
     static readonly char[] Separators=[' ','\t','\r','\n'];
@@ -108,8 +139,9 @@ public static class MatchRu {
     public static string[] Words(string display){
         var words=new List<string>();
         string prefix="";
-        // Store thin spaces *only* inside grouped numbers, including on a second parse.
+        // Retain grouped numbers and prefixed amounts as one display token on reparse.
         string joined=Thousands.Replace(display.Replace('\u202f',' ').Replace('\u00a0',' '),"\u202f");
+        joined=PricePrefix.Replace(joined,"$1\u202f");
         foreach(string part in joined.Split(Separators,StringSplitOptions.RemoveEmptyEntries)){
             if(Rx.IsMatch(part)){words.Add(prefix+part);prefix="";}
             else if(words.Count>0)words[^1]+=" "+part;
@@ -153,16 +185,11 @@ public static class MatchRu {
         string primary=string.Join(" ",parts.Select(p=>Pronounce(p,personal)));
         var forms=new List<string>{primary};
         bool literal=!custom;
-        if(parts.Length==1&&Quantity.Match(s) is {Success:true} q){
-            long n=long.Parse(q.Groups[1].Value,System.Globalization.CultureInfo.InvariantCulture);
-            string unit=q.Groups[2].Value switch{
-                "%"=>Unit(n,"процент","процента","процентов"),
-                "₽"=>Unit(n,"рубль","рубля","рублей"),
-                "$"=>Unit(n,"доллар","доллара","долларов"),
-                _=>"евро"
-            };
-            forms[0]+=" "+unit;
-            literal=false; // "пять" must not finish "5%".
+        if(s.Any(char.IsAsciiDigit)&&Quantity.Match(s) is {Success:true} q&&
+           (q.Groups["before"].Length+q.Groups["after"].Length==1||q.Groups["sign"].Length!=0||
+            q.Groups["fraction"].Length!=0&&s.Contains(','))){
+            forms[0]=Amount(q);
+            literal=false;
         }
         else if(!custom&&parts.Length==2&&Time.Match(s) is {Success:true} clock&&
                 int.Parse(clock.Groups[1].Value,System.Globalization.CultureInfo.InvariantCulture)<24&&int.Parse(clock.Groups[2].Value,System.Globalization.CultureInfo.InvariantCulture)<60){
@@ -198,10 +225,25 @@ public static class MatchRu {
         if(at<0||heard.Length==0||heard.Contains("[unk]"))return false;
         int p=0;
         var dict=vocabulary;
+        // A restart may include an earlier, exactly matched scripted negative.
+        // An isolated "не" or "нет" must never serve as a restart prefix.
+        if(at>0&&at<tokens.Length&&!Canceled(heard[0])&&Exact(dict.Get(tokens[at]),heard,0)==0){
+            int replay=Replay(dict,tokens,at,heard,0);
+            if(replay>0&&replay<heard.Length&&Exact(dict.Get(tokens[at]),heard,replay)>0)p=replay;
+        }
         while(p<heard.Length&&at<tokens.Length){
-            int n=Exact(dict.Get(tokens[at++]),heard,p);
-            if(n==0)return false;
+            var word=dict.Get(tokens[at]);
+            int n=Exact(word,heard,p);
+            if(n==0){
+                if((heard[p] is "э" or "эм" or "ээ" or "мм")||Stutter(word,heard[p])&&!Canceled(heard[p])){p++;continue;}
+                return false;
+            }
+            at++;
             p+=n;
+            // A repeated non-factual word may surround the scripted
+            // negation. The negation itself must occur exactly once.
+            if(n==1&&p<heard.Length&&heard[p]==heard[p-1]&&!word.Required&&!Canceled(heard[p])&&
+                (at==tokens.Length||Exact(dict.Get(tokens[at]),heard,p)==0))p++;
         }
         return p==heard.Length;
     }
@@ -234,7 +276,7 @@ public static class MatchRu {
     // A command may not be confirmed
     // by a negated phrase or an abandoned take with other words after it.
     static bool Canceled(string s)=>s is "не" or "нет" or "стоп" or "подождите" or "подожди" or
-        "отмена" or "отменяю" or "отменить" or "стой" or "погоди" or "остановись" or "пауза" or "отбой" or "минутку" or "сначала" or "ошибся" or "повторю";
+        "отмена" or "отмени" or "отменяю" or "отменить" or "стой" or "погоди" or "остановись" or "пауза" or "отбой" or "минутку" or "сначала" or "ошибся" or "повторю";
     // Exact single-utterance matching is still used by microphone calibration.
     // Live reading uses SpeechAligner below, with explicit boundaries for Chrome.
     public static int Align(string[] tokens,int committed,string raw)=>Align(tokens,committed,raw,false);
@@ -249,7 +291,8 @@ public static class MatchRu {
             "сейчас" or "давайте" or "просто" or "теперь" or "тогда" or "будет" or "очень" or "можно" or "потом" or "чтобы" or "когда" or "надо");
     }
     static bool Stutter(Word word,string piece){
-        if(piece.Length<2||piece.Length>7||piece=="[unk]")return false;
+        if(piece.Length<2||piece.Length>7||piece=="[unk]"||
+           word.Required&&(piece.Length>2||RequiredPart.IsMatch(piece)||piece.Any(char.IsAsciiDigit)))return false;
         foreach(var form in word.Matches)
             if(piece.Length<form[0].Length&&form[0].StartsWith(piece,StringComparison.Ordinal))return true;
         return false;
@@ -379,7 +422,11 @@ public static class MatchRu {
                 p++;
             }
             if(strictEnd&&at>=boundary&&p<heard.Length){
-                at=Command(dict,tokens,at,heard,p,boundary,final,out split);
+                // A final hypothesis may contain both the end of the narration and
+                // an action. Recovery in the narration must never hide a veto.
+                if(committed<boundary&&(heard.Contains("[unk]")||TakeTools.CancelScript(tokens,committed,raw))){
+                    at=boundary;split=-1;
+                }else at=Command(dict,tokens,at,heard,p,boundary,final,out split);
             }
             if(final){
                 Reset();
@@ -412,14 +459,30 @@ public static class MatchRu {
             }
             return false;
         }
+        // A compound display token, e.g. "артист-страница", must still be
+        // spoken in full. Permit one hesitation before the second part.
+        static int Compound(Word w,string[] h,int p){
+            if(w.Required||p+2>=h.Length)return 0;
+            foreach(var form in w.Matches){
+                if(form.Length!=2||form[0]!=h[p]||form[1]!=h[p+2]||Canceled(h[p+1]))continue;
+                if(Hesitation(h[p+1])||h[p+1]==form[1]||
+                   h[p+1].Length is >=2 and <=7&&form[1].StartsWith(h[p+1],StringComparison.Ordinal))return 3;
+            }
+            return 0;
+        }
         static int Command(Vocabulary dict,string[] t,int at,string[] h,int p,int boundary,bool final,out int split){
             split=-1;
             int start=at;
             while(p<h.Length&&at<t.Length){
                 var w=dict.Get(t[at]);
                 int n=Exact(w,h,p);
+                if(n==0)n=Compound(w,h,p);
                 if(n>0){at++;p+=n;continue;}
                 if(Prefix(w,h,p)){split=p;return at;}
+                if(h[p]=="сначала"&&at>boundary&&Exact(dict.Get(t[boundary]),h,p)>0){
+                    int replay=Replay(dict,t,at,h,p,boundary);
+                    if(replay>0&&p+replay<h.Length&&Exact(w,h,p+replay)>0){p+=replay;continue;}
+                }
                 if(Canceled(h[p]))return final?boundary:start;
                 if(Hesitation(h[p])||Stutter(w,h[p])||h[p] is "извините" or "простите" or "так"||
                    at==boundary&&h[p] is "сейчас" or "я"){p++;continue;}
@@ -429,12 +492,18 @@ public static class MatchRu {
                 n=Replay(dict,t,at,h,p,boundary);
                 if(n>0){p+=n;continue;}
                 n=Interrupted(w,h,p);
-                if(n>0&&!Abort(h,p,p+n)){p+=n;continue;}
+                if(n>0&&!w.Required&&!Abort(h,p,p+n)){p+=n;continue;}
                 // An isolated suffix of a name after a pause is not a new
                 // word. Never consume it without the verified first half.
                 if(p==0&&w.Matches.Any(f=>f.Length>h.Length&&f.AsSpan(f.Length-h.Length).SequenceEqual(h)))return start;
                 return final?boundary:start;
             }
+            // Accept one immediate repeat of the final word only when the
+            // rest of this action also matched. Never repeat a number or a veto.
+            if(at==t.Length&&p>0&&p+1==h.Length&&t.Length-boundary>=2&&
+                h[p]==h[p-1]&&!dict.Get(t[^1]).Required&&!Canceled(h[p])&&
+                dict.Get(t[^1]).Matches.Any(form=>form[^1]==h[p]))
+                return at;
             return p==h.Length?at:final?boundary:start;
         }
         static bool Abort(string[] h,int start,int end){
