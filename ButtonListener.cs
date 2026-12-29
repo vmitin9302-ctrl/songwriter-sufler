@@ -236,9 +236,9 @@ internal sealed class ButtonListener : IDisposable {
     // A reduced initial «а», «и» or «я» may merge with an opening verb
     // and disappear from the transcript. Reject a separate loud burst
     // followed by a long energy valley within that same decoded word.
-    static bool DetachedPrefix(List<double> levels,double onset,double duration){
+    static bool DetachedPrefix(List<double> levels,double onset,double duration,bool imperative=false){
         int start=Math.Max(0,(int)Math.Round(onset*100));
-        if(levels==null||duration<.33||levels.Count<start+25)return false;
+        if(levels==null||duration<.30||levels.Count<start+25)return false;
         double peak=levels.Max(),early=0;
         int at=start;
         for(int i=start;i<start+8;i++){
@@ -249,7 +249,24 @@ internal sealed class ButtonListener : IDisposable {
         int gap=0;
         for(int i=at+1;i<start+25;i++){
             if(levels[i]>early*.26)gap=0;
-            else if(++gap>=8)return true;
+            else if(++gap>=8){
+                // In «от-крой» the consonant cluster can be almost silent.
+                // Only a sustained stressed vowel inside the same verb can
+                // explain that gap. Never borrow sound from the destination.
+                // The stressed syllable must also exceed the initial
+                // burst. An equally loud leading «а» can be a separate word.
+                if(!imperative)return true;
+                double prefix=early;
+                for(int j=at+1;j<=i-gap;j++)prefix=Math.Max(prefix,levels[j]);
+                int end=Math.Min(levels.Count,start+(int)Math.Floor(duration*100+1e-6));
+                int sustained=0;double stressed=0;
+                for(int j=i+1;j<end;j++){
+                    if(levels[j]<prefix*.37){sustained=0;stressed=0;continue;}
+                    stressed=Math.Max(stressed,levels[j]);
+                    if(++sustained>=14&&stressed>=prefix*1.2)return false;
+                }
+                return true;
+            }
         }
         return false;
     }
@@ -273,7 +290,7 @@ internal sealed class ButtonListener : IDisposable {
         string verb=words[0].GetProperty("word").GetString();
         bool sensitiveStart=verb is "открываю" or "нажимаю" or "открой";
         double duration=words[0].GetProperty("end").GetDouble()-onset;
-        if(verb is "открываю" or "открой" && DetachedPrefix(levels,onset,duration))return false;
+        if(verb is "открываю" or "открой" && DetachedPrefix(levels,onset,duration,verb=="открой"))return false;
         if(sensitiveStart&&first>=onset&&onset>0)return false;
         // The lower cutoff helps short, clipped imperatives. A longer
         // first word may also contain a swallowed pronoun or interjection.
@@ -532,6 +549,11 @@ internal sealed class ButtonListener : IDisposable {
         burst[31]=4500;
         check(DetachedPrefix(burst,.04,.59)&&!DetachedPrefix(burst,.04,.27),
             "separate leading syllable inside prolonged verb");
+        for(int i=25;i<41;i++)burst[i]=3200;
+        check(!DetachedPrefix(burst,.04,.43,true)&&DetachedPrefix(burst,.04,.34,true)&&
+            DetachedPrefix(burst,.04,.43),"distinguish a stressed verb ending from a separate prefix or the next word");
+        for(int i=25;i<41;i++)burst[i]=2500;
+        check(DetachedPrefix(burst,.04,.43,true),"a leading syllable louder than the verb still vetoes the command");
         for(int i=11;i<25;i++)burst[i]=1200;
         check(!DetachedPrefix(burst,.04,.59),"continuous onset is not a separate syllable");
         var nav=new Commands(["песни","все функции",IntentRu.Marker+"@ПЕСНИ",IntentRu.Marker+"@ВСЕ_ФУНКЦИИ"],false);
