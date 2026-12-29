@@ -16,7 +16,7 @@ static partial class ChromeDemo {
     static string Route(Uri url)=>Topic(url.AbsolutePath)?"topic":url.AbsolutePath.TrimEnd('/') switch {
         "/webapp"=>"home",
         "/webapp/story-editor"=>"story",
-        "/webapp/share-editor"=>url.Query.EndsWith("mode=simple")?"simple":"gift",
+        "/webapp/share-editor"=>url.Query.EndsWith("mode=simple",StringComparison.Ordinal)?"simple":"gift",
         _=>url.AbsolutePath.TrimEnd('/').Split('/').Last()
     };
     // A generic map can inspect more screens than the action dispatcher.
@@ -73,7 +73,7 @@ static partial class ChromeDemo {
         try{return query();}
         finally{if(old!=IntPtr.Zero)SetThreadDpiAwarenessContext(old);}
     },token);
-    static int Pid(IntPtr h){GetWindowThreadProcessId(h,out var pid);return pid;}
+    static int Pid(IntPtr h)=>GetWindowThreadProcessId(h,out var pid)==0?0:pid;
     static bool Chrome(IntPtr h,long monitor,int pid){
         if(!IsWindowVisible(h)||IsIconic(h)||(monitor!=0&&MonitorFromWindow(h,0).ToInt64()!=monitor))return false;
         var name=new StringBuilder(100);
@@ -188,8 +188,9 @@ static partial class ChromeDemo {
     [StructLayout(LayoutKind.Sequential)] struct Packet { public uint type; public Mouse mouse; }
     [DllImport("user32.dll")] static extern short GetAsyncKeyState(int key);
     [DllImport("user32.dll",SetLastError=true)] static extern uint SendInput(uint count,Packet[] packets,int size);
+    static readonly int[] HeldKeys=[1,2,4,5,6,16,17,18,27,91,92];
     static void Click(Target target,CancellationToken token,string action=null){
-        if(new[]{1,2,4,5,6,16,17,18,27,91,92}.Any(k=>GetAsyncKeyState(k)<0))
+        if(HeldKeys.Any(k=>GetAsyncKeyState(k)<0))
             throw new IOException("Отпусти кнопки мыши и клавиши управления.");
         if(!FocusOk(target.Page.H)||!AtPoint(target,true))throw new IOException("Окно или указатель сместились.");
         Packet Down(uint flags)=>new(){mouse=new Mouse{flags=flags,extra=0x534B5944}};
@@ -203,7 +204,8 @@ static partial class ChromeDemo {
         GuardInput(target.Page);PresenterControl.Check();token.ThrowIfCancellationRequested();
         var n=SendInput(2,pair,Marshal.SizeOf<Packet>());
         if(n>0)TraceClick(action);
-        if(n==1)SendInput(1,[pair[1]],Marshal.SizeOf<Packet>());
+        if(n==1&&SendInput(1,[pair[1]],Marshal.SizeOf<Packet>())!=1)
+            throw new IOException("Windows не отпустила кнопку мыши. Нажми и отпусти её вручную, затем проверь экран.");
         if(n!=2)throw new IOException("Windows не приняла нажатие. Проверь права Chrome и суфлёра.");
     }
     static bool CanClick(Rule r)=>r.Kind=="sound"&&r.Css=="soundbtn"&&r.Names.Length==2||
@@ -212,7 +214,7 @@ static partial class ChromeDemo {
     static bool IsExpected(Page page,Step s){
         string dest=s.Result;
         if(page==null)return false;
-        if(dest.StartsWith("goto:"))return ReachedRoute(page.Url,dest);
+        if(dest.StartsWith("goto:",StringComparison.Ordinal))return ReachedRoute(page.Url,dest);
         if(dest is "home" or "photo" or "songs" or "artist" or "voice-clone" or "story" or "gift" or "simple")return Route(page.Url)==dest;
         if(!s.Routes.Split(' ').Contains(Route(page.Url)))return false;
         return dest switch{
@@ -404,9 +406,9 @@ static partial class ChromeDemo {
         check(Steps.Values.All(s=>!s.Click||CanClick(s.Match)&&s.Result!="")&&
             !Steps["@ССЫЛКА_НАВЕСТИ"].Click&&!Steps["@ЗАГРУЗИТЬ_НАВЕСТИ"].Click&&!Steps["@СКАЧАТЬ_НАВЕСТИ"].Click
             &&!Steps.ContainsKey("@ОПЛАТИТЬ"),"clicks restricted to reviewed navigation and temporary styles");
-        check(TextTools.Parse("Наведение\n@ПОКАЗАТЬ /webapp/photo | Новая надпись").Single().Action.EndsWith("Новая надпись")
+        check(TextTools.Parse("Наведение\n@ПОКАЗАТЬ /webapp/photo | Новая надпись").Single().Action.EndsWith("Новая надпись",StringComparison.Ordinal)
             &&!TextTools.HoverTag("@ПОКАЗАТЬ /other | Delete")&&!TextTools.HoverTag("@ПОКАЗАТЬ /webapp/songs | Текст | Клик"),"custom map tags are hover-only");
-        check(Steps.Values.Count(s=>s.Result.StartsWith("goto:"))==33&&Steps.Values.Where(s=>s.Result.StartsWith("goto:")).All(s=>
+        check(Steps.Values.Count(s=>s.Result.StartsWith("goto:",StringComparison.Ordinal))==33&&Steps.Values.Where(s=>s.Result.StartsWith("goto:",StringComparison.Ordinal)).All(s=>
             Allowed("https://easysong.ru"+s.Result[5..],out var dest)&&ReachedRoute(dest,s.Result))
             &&!Allowed("https://easysong.ru/webapp/create?mode=cover&pay=1",out _)&&!Allowed("https://easysong.ru/webapp/photo?sticker=2",out _),"reviewed destinations");
         check(Steps.Keys.All(t=>TextTools.Parse("Пример\n"+t).Single().Action==t),"all directives recognized");

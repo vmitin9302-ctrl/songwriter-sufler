@@ -19,7 +19,7 @@ sealed partial class AppWindow {
     int paintedLine=-1;
     double DisplaySize=>Math.Max(24,Math.Min(db.Font,Math.Min(Math.Max(340,viewport.ActualWidth)/8,
         Math.Max(160,viewport.ActualHeight)/4.9)));
-    FrameworkElement CreateViewport(){
+    Canvas CreateViewport(){
         rows.Clear();anchor=double.NaN;paintedLine=-1;compensate=0;
         track.BeginAnimation(TranslateTransform.YProperty,null);
         track.Y=0;

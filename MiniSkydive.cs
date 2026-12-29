@@ -20,7 +20,7 @@ internal static class MiniSkydive {
     [DllImport("user32.dll")] static extern bool EnumDisplayMonitors(nint hdc,nint clip,MonitorProc proc,nint arg);
     [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern bool GetMonitorInfo(nint hMonitor,ref Info info);
     [DllImport("user32.dll")] internal static extern nint MonitorFromWindow(nint hwnd,uint flags);
-    internal record Display(long Handle,string Name,int X,int Y,int Width,int Height,bool Primary) {
+    internal sealed record Display(long Handle,string Name,int X,int Y,int Width,int Height,bool Primary) {
         public override string ToString()=>$"Монитор {Name}    ·    {Width} × {Height}    ·    {X:+0;-0;0}, {Y:+0;-0;0}"+(Primary?"    ·    основной":"");
     }
     public static List<Display> Displays(){

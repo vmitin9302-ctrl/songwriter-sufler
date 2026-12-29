@@ -48,7 +48,7 @@ static partial class ChromeDemo {
         if(path is "/webapp/publish" or "/webapp/releases")
             await VisitControl(b,path,ExitWizard,HomePath,token);
         else{
-            if(path.StartsWith("/webapp/share-editor?")||path.StartsWith("/webapp/story-editor?"))
+            if(path.StartsWith("/webapp/share-editor?",StringComparison.Ordinal)||path.StartsWith("/webapp/story-editor?",StringComparison.Ordinal))
                 await RunOne("@ПЕСНИ","",b,token);
             await RunOne("@ГЛАВНАЯ","",b,token);
         }
@@ -76,7 +76,7 @@ static partial class ChromeDemo {
                 await Task.Delay(250,token);
             }else if(key=="+help"&&path=="/webapp/video"){
                 await VisitControl(b,path,HelpOpen,"",token);
-            }else if(key.StartsWith('+')||key.StartsWith("V|")){
+            }else if(key.StartsWith('+')||key.StartsWith("V|",StringComparison.Ordinal)){
                 var edge=ExtraJumps(path).FirstOrDefault(x=>x.Edge==key);
                 if(edge==null)throw new IOException("Путь к разделу изменился.");
                 await VisitControl(b,path,edge.Control,edge.Destination,token);
@@ -89,7 +89,7 @@ static partial class ChromeDemo {
                 var rows=await StableControls(b,path,token,r=>FindPanel(r,key)!=null);
                 var p=Capability(FindPanel(rows,key));
                 if(p==null)throw new IOException("Не вижу «"+EdgeTitle(key)+"» в этом меню. Обнови карту.");
-                bool tab=p.Group.StartsWith("tab:");
+                bool tab=p.Group.StartsWith("tab:",StringComparison.Ordinal);
                 if(p.Open){
                     if(tab&&!ActiveTab(rows,p.Group,key))throw new IOException("Неясно, какая вкладка активна.");
                     continue;
@@ -114,7 +114,7 @@ static partial class ChromeDemo {
     static bool OpenPanel(List<Seen> rows,string edge){
         var panel=Capability(FindPanel(rows,edge,true));
         if(panel==null)return false;
-        if(panel.Group.StartsWith("tab:"))return ActiveTab(rows,panel.Group,edge);
+        if(panel.Group.StartsWith("tab:",StringComparison.Ordinal))return ActiveTab(rows,panel.Group,edge);
         return panel.Group=="toggle"&&(!panel.CanReadState||panel.Open);
     }
     // State may also hold a human-readable breadcrumb. A blank live state is
@@ -127,7 +127,7 @@ static partial class ChromeDemo {
         if(!item.Enabled||item.Label.EndsWith('…'))return null;
         if(last=="+help"&&!rows.Any(r=>OnScreen(r,HelpClose)))return null;
         foreach(var edge in parts.Reverse()){
-            if(!(edge.StartsWith("T|")||edge.StartsWith("D|")))break;
+            if(!(edge.StartsWith("T|",StringComparison.Ordinal)||edge.StartsWith("D|",StringComparison.Ordinal)))break;
             if(!OpenPanel(rows,edge))return null;
         }
         bool modal=HasModal(rows);
@@ -178,7 +178,7 @@ static partial class ChromeDemo {
     static bool HasModal(List<Seen> rows)=>rows.Any(e=>e.State is "Диалог" or "Пополнение" or TrackCaption or "Как поделиться песней" or "Фотоконкурс" or "Студия звука");
     static Seen ResolveTrail(string tag,bool verify=true){
         if(!TextTools.RouteTag(tag))throw new IOException("Неверная метка маршрута.");
-        return LearnedMap.Current.Lookup(tag,verify)??throw new IOException("Нет такого маршрута в локальной карте. Изучи сайт и скопируй метку заново.");
+        return LearnedMap.Current.Lookup(tag,verify)??throw new IOException("В карте нет подтверждённого маршрута. Выбери цель и нажми «Пройти путь».");
     }
     static string DescribeTrail(string tag){
         try{

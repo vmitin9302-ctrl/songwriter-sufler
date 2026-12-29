@@ -6,7 +6,7 @@ static partial class ChromeDemo {
         var page=Current(window);
         if(page==null||!FocusOk(window.H)||Route(page.Url)!="home")return false;
         var rows=Scan(page,token);
-        return rows.Count>0&&!HasModal(rows)&&rows.Any(x=>x.Label.StartsWith("Загрузить на площадки"))&&
-            !rows.Any(x=>x.Label.StartsWith("Мои релизы"))&&ReadCurrent(page);
+        return rows.Count>0&&!HasModal(rows)&&rows.Any(x=>x.Label.StartsWith("Загрузить на площадки",StringComparison.Ordinal))&&
+            !rows.Any(x=>x.Label.StartsWith("Мои релизы",StringComparison.Ordinal))&&ReadCurrent(page);
     },token);
 }

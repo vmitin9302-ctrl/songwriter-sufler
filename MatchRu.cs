@@ -84,7 +84,7 @@ public static class MatchRu {
     static readonly string[] Groups={"","тысяча тысячи тысяч","миллион миллиона миллионов","миллиард миллиарда миллиардов"};
     static string Number(string s){
         if(s.Length>12||s[0]=='0')return string.Join(" ",s.Select(c=>Small[c-'0']));
-        long n=long.Parse(s);List<string> a=new();
+        long n=long.Parse(s,System.Globalization.CultureInfo.InvariantCulture);List<string> a=new();
         for(int g=0;n>0;g++,n/=1000){
             int v=(int)(n%1000),r=v%100,u=v%10;
             if(v==0)continue;
@@ -102,12 +102,15 @@ public static class MatchRu {
     static readonly Regex Quantity=new(@"^\D*?([0-9]{1,12})\s*([%₽$€])[^а-яёa-z0-9]*$",RegexOptions.Compiled);
     static readonly Regex Time=new(@"^\D*?([0-9]{1,2}):([0-9]{2})[^а-яёa-z0-9]*$",RegexOptions.Compiled);
 
+    static readonly char[] Separators=[' ','\t','\r','\n'];
+    static readonly Word UnknownWord=new(["[unk]"],[]);
+    static readonly string[] OneForms=["одна","одно","одну"];
     public static string[] Words(string display){
         var words=new List<string>();
         string prefix="";
         // Store thin spaces *only* inside grouped numbers, including on a second parse.
         string joined=Thousands.Replace(display.Replace('\u202f',' ').Replace('\u00a0',' '),"\u202f");
-        foreach(string part in joined.Split(new[]{' ','\t','\r','\n'},StringSplitOptions.RemoveEmptyEntries)){
+        foreach(string part in joined.Split(Separators,StringSplitOptions.RemoveEmptyEntries)){
             if(Rx.IsMatch(part)){words.Add(prefix+part);prefix="";}
             else if(words.Count>0)words[^1]+=" "+part;
             else prefix+=part+" ";
@@ -126,9 +129,9 @@ public static class MatchRu {
     static IEnumerable<string> Alternatives(string s){
         if(s.StartsWith("сонг рай ",StringComparison.Ordinal)){
             yield return s.Replace("сонг ","сон ");
-            if(s.EndsWith("тера")){yield return "сон рай терра";yield return "сонг рай терра";}
-            if(s.EndsWith("тёр")){yield return "сон рай тор";yield return "сонг рай тор";}
-            if(s.EndsWith("те ре")){yield return "сон рай тери";yield return "сонг рай тери";}
+            if(s.EndsWith("тера",StringComparison.Ordinal)){yield return "сон рай терра";yield return "сонг рай терра";}
+            if(s.EndsWith("тёр",StringComparison.Ordinal)){yield return "сон рай тор";yield return "сонг рай тор";}
+            if(s.EndsWith("те ре",StringComparison.Ordinal)){yield return "сон рай тери";yield return "сонг рай тери";}
         }
         if(s=="телеграм")yield return "телеграмм";
         if(s=="вэйв")yield return "вейв";
@@ -136,7 +139,7 @@ public static class MatchRu {
         if(s=="плей")yield return "плэй";
         if(s=="эм пэ три")yield return "эм пи три";
         if(s=="ютуб")yield return "ютюб";
-        if(s=="кью ар"||s.StartsWith("кью ар "))yield return s.Replace("кью ар","ку ар");
+        if(s=="кью ар"||s.StartsWith("кью ар ",StringComparison.Ordinal))yield return s.Replace("кью ар","ку ар");
         if(s.Contains("одна тысяча"))yield return s.Replace("одна тысяча","тысяча");
     }
     static Word Prepare(string display,Dictionary<string,string> personal){
@@ -145,13 +148,13 @@ public static class MatchRu {
         // A hyphenated form is one display token too. Keep custom entries first.
         if(parts.Length==2&&parts[0]=="сонг"&&s.IndexOfAny(['-','\u2010','\u2011'])>=0&&Names.ContainsKey("сонг"+parts[1])
             &&!parts.Any(personal.ContainsKey))parts=["сонг"+parts[1]];
-        if(parts.Length==0||parts.Contains("[unk]"))return new Word(new[]{"[unk]"},Array.Empty<string[]>());
+        if(parts.Length==0||parts.Contains("[unk]"))return UnknownWord;
         bool custom=parts.Any(personal.ContainsKey);
         string primary=string.Join(" ",parts.Select(p=>Pronounce(p,personal)));
         var forms=new List<string>{primary};
         bool literal=!custom;
         if(parts.Length==1&&Quantity.Match(s) is {Success:true} q){
-            long n=long.Parse(q.Groups[1].Value);
+            long n=long.Parse(q.Groups[1].Value,System.Globalization.CultureInfo.InvariantCulture);
             string unit=q.Groups[2].Value switch{
                 "%"=>Unit(n,"процент","процента","процентов"),
                 "₽"=>Unit(n,"рубль","рубля","рублей"),
@@ -162,15 +165,15 @@ public static class MatchRu {
             literal=false; // "пять" must not finish "5%".
         }
         else if(!custom&&parts.Length==2&&Time.Match(s) is {Success:true} clock&&
-                int.Parse(clock.Groups[1].Value)<24&&int.Parse(clock.Groups[2].Value)<60){
-            int hour=int.Parse(clock.Groups[1].Value);
-            var hours=Number(hour.ToString());
+                int.Parse(clock.Groups[1].Value,System.Globalization.CultureInfo.InvariantCulture)<24&&int.Parse(clock.Groups[2].Value,System.Globalization.CultureInfo.InvariantCulture)<60){
+            int hour=int.Parse(clock.Groups[1].Value,System.Globalization.CultureInfo.InvariantCulture);
+            var hours=Number(hour.ToString(System.Globalization.CultureInfo.InvariantCulture));
             forms[0]=hours+" "+Number(clock.Groups[2].Value);
             if(clock.Groups[2].Value=="00")forms.Add(hours+" "+Unit(hour,"час","часа","часов"));
         }
         else if(!custom&&parts.Length==1&&parts[0].All(char.IsAsciiDigit)){
             if(primary=="два")forms.Add("две");
-            if(primary=="один")forms.AddRange(new[]{"одна","одно","одну"});
+            if(primary=="один")forms.AddRange(OneForms);
         }
         if(!custom)forms.AddRange(Alternatives(forms[0]));
         var speech=forms.Distinct().ToArray();

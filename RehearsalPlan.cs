@@ -94,7 +94,7 @@ internal sealed class RehearsalPlan {
         int manual=0,auto=0;
         for(int i=0;i<cues.Count;i++){
             if(!cues[i].Screen&&string.IsNullOrWhiteSpace(cues[i].Action))continue;
-            var number=cues[i].Screen?$"Р{++manual}":(++auto).ToString("000");
+            var number=cues[i].Screen?$"Р{++manual}":(++auto).ToString("000",System.Globalization.CultureInfo.InvariantCulture);
             if(i<start)continue;
             indices.Add(i);rows.Add(new(){Number=number});
         }
@@ -264,7 +264,7 @@ internal sealed class RehearsalPlan {
         if(row.Result==Outcome.Stopped)return "Остановка";
         if(row.Result==Outcome.Blocked)return "Заблокировано предыдущей ошибкой";
         if(cue.Screen)return row.Result==Outcome.Passed?"Ручное действие выполнено":"Ручное действие пропущено";
-        if(row.Result==Outcome.Skipped)return row.Reason.StartsWith("Пропуск")?"Пропуск":row.Reason;
+        if(row.Result==Outcome.Skipped)return row.Reason.StartsWith("Пропуск",StringComparison.Ordinal)?"Пропуск":row.Reason;
         if(row.Already)return "Уже выполнено";
         var type=ChromeDemo.RehearsalSpec(cue.Action).Type;
         return type switch{"Клик"=>"Клик подтверждён","Наведение"=>"Наведение выполнено",_=>"Успешно выполнено"};
@@ -274,11 +274,11 @@ internal sealed class RehearsalPlan {
 
     public string Report(bool includeText=false){
         var text=new StringBuilder("Суфлёр   /   Автопрогон в Chrome\r\n");
-        text.AppendLine(DateTime.Now.ToString("dd.MM.yyyy  HH:mm"));
-        if(start>0)text.AppendLine($"Проверка с реплики {start+1}. Номера шагов относятся ко всему проекту.");
-        text.AppendLine($"Проверено {Verified} из {Total}   ·   Пропущено {Skipped}   ·   Из них заблокировано {Blocked}   ·   Осталось {Total-Verified-Skipped}");
-        text.AppendLine($"Вручную выполнено {ManualDone} из {ManualTotal}   ·   Пропущено {ManualSkipped}   ·   Из них обязательных {RequiredSkipped}");
-        text.AppendLine($"Ручных вмешательств {traces.Sum(r=>r.Interventions)}   ·   Восстановлений {traces.Sum(r=>r.Recoveries)}   ·   Цель достигнута при ручном управлении {traces.Count(r=>r.ManuallyCompleted)}");
+        text.AppendLine(DateTime.Now.ToString("dd.MM.yyyy  HH:mm",System.Globalization.CultureInfo.InvariantCulture));
+        if(start>0)text.AppendLine(System.Globalization.CultureInfo.InvariantCulture,$"Проверка с реплики {start+1}. Номера шагов относятся ко всему проекту.");
+        text.AppendLine(System.Globalization.CultureInfo.InvariantCulture,$"Проверено {Verified} из {Total}   ·   Пропущено {Skipped}   ·   Из них заблокировано {Blocked}   ·   Осталось {Total-Verified-Skipped}");
+        text.AppendLine(System.Globalization.CultureInfo.InvariantCulture,$"Вручную выполнено {ManualDone} из {ManualTotal}   ·   Пропущено {ManualSkipped}   ·   Из них обязательных {RequiredSkipped}");
+        text.AppendLine(System.Globalization.CultureInfo.InvariantCulture,$"Ручных вмешательств {traces.Sum(r=>r.Interventions)}   ·   Восстановлений {traces.Sum(r=>r.Recoveries)}   ·   Цель достигнута при ручном управлении {traces.Count(r=>r.ManuallyCompleted)}");
         text.AppendLine(includeText?"В отчёте есть текст сценария. Проверь его перед отправкой.":"Тексты реплик скрыты. Сверяй их по номерам с исходным проектом.");
         if(traces.Any(r=>r.Capture))text.AppendLine("Снимки хранятся отдельно в личной папке Суфлёра. Поля ввода, личные окна и неизвестные цели не снимаются.");
         text.AppendLine();
@@ -287,9 +287,9 @@ internal sealed class RehearsalPlan {
             var c=steps[i];var r=traces[i];
             var status=Status(c,r);
             var (kind,name,expected)=c.Screen?("Вручную","Шаг ведущего",ManualInfo(c).Label):ChromeDemo.RehearsalSpec(c.Action);
-            text.AppendLine($"{r.Number}   {status}   /   Реплика {Indices[i]+1}   /   {kind} · {name}   {Tag(c)}");
+            text.AppendLine(System.Globalization.CultureInfo.InvariantCulture,$"{r.Number}   {status}   /   Реплика {Indices[i]+1}   /   {kind} · {name}   {Tag(c)}");
             if(includeText)text.AppendLine("    Текст — "+c.Text.Replace('\r',' ').Replace('\n',' '));
-            text.AppendLine($"    Страницы — {Known(r.Before)} → {Known(r.After)}   ·   Попыток {r.Attempts}   ·   {r.Time+(r.Clock?.ElapsedMilliseconds??0)} мс");
+            text.AppendLine(System.Globalization.CultureInfo.InvariantCulture,$"    Страницы — {Known(r.Before)} → {Known(r.After)}   ·   Попыток {r.Attempts}   ·   {r.Time+(r.Clock?.ElapsedMilliseconds??0)} мс");
             text.AppendLine("    Ожидалось — "+expected);
             text.AppendLine(r.Found.Length>0?"    Элемент найден — "+r.Found:"    Найденный элемент — нет сведений");
             text.AppendLine("    Итог — "+(r.Result is Outcome.Blocked or Outcome.Pending?status:r.Evidence.Length>0?r.Evidence:status));

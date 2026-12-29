@@ -33,6 +33,7 @@ internal sealed class ButtonListener : IDisposable {
     // tolerant script alignment for a command.
     readonly record struct Command(string Name,bool Click,bool Bare);
     sealed class Commands {
+        static readonly JsonSerializerOptions GrammarJson=new(){Encoder=JavaScriptEncoder.UnsafeRelaxedJsonEscaping};
         readonly HashSet<string> names;
         readonly bool bare;
         readonly IntentRu.Screen intents;
@@ -97,7 +98,7 @@ internal sealed class ButtonListener : IDisposable {
                 }
             }
             lines.AddRange(intents.Grammar());
-            return JsonSerializer.Serialize(lines,new JsonSerializerOptions{Encoder=JavaScriptEncoder.UnsafeRelaxedJsonEscaping});
+            return JsonSerializer.Serialize(lines,GrammarJson);
         }
         public Command Match(string text){
             if(string.IsNullOrWhiteSpace(text)||Cancel(text))return default;

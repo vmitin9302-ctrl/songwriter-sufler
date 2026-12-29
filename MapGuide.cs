@@ -47,8 +47,8 @@ static partial class ChromeDemo {
 Копируй только первый столбец. Источник указывает, где команда доступна после подготовительных переходов. Диалог или меню должны быть открыты. «В карте» означает, что совпадение встречалось при сканировании. Доступность на момент съёмки проверь отдельно.
 home — главная, songs — песни, artist — артист-страница, photo — изображения, gift — подарок, story — сторис, simple — страница песни. Остальные имена соответствуют разделам после /webapp/.
 """);
-        output.AppendLine($"Действий — {Steps.Count}. Совпадений в карте — {found.Count}.")
-            .AppendLine($"Маршрутов с подтверждённым наведением — {routesByTag.Count}. Ожидают «Пройти путь» — {snapshot.Pending}.")
+        output.AppendLine(System.Globalization.CultureInfo.InvariantCulture,$"Действий — {Steps.Count}. Совпадений в карте — {found.Count}.")
+            .AppendLine(System.Globalization.CultureInfo.InvariantCulture,$"Маршрутов с подтверждённым наведением — {routesByTag.Count}. Ожидают «Пройти путь» — {snapshot.Pending}.")
             .AppendLine("Метка | Действие | Цель | Источник | Подготовка | В карте");
         foreach(var (tag,step) in Steps){
             string routes=string.Join(", ",step.Routes.Split(' ',StringSplitOptions.RemoveEmptyEntries).Distinct());
@@ -90,10 +90,10 @@ home — главная, songs — песни, artist — артист-стра�
         check(text.Contains(TextTools.Prompt)&&Steps.Count==126&&Steps.All(pair=>lines.Count(line=>
             line.StartsWith(pair.Key+" | "+(pair.Value.Click?"Клик":"Наведение")+" | "+pair.Value.Label+" | ",
                 StringComparison.Ordinal))==1),"all guide actions use exact labels and click policy");
-        check(lines.Any(line=>line.StartsWith("@ПЕСНИ | ")&&line.EndsWith(" | да"))&&
-            lines.Any(line=>line.StartsWith("@ТОНАЛЬНОСТЬ | ")&&line.Contains("@ВСЕ_ФУНКЦИИ"))&&
-            lines.Any(line=>line.StartsWith("@СНЕГ | ")&&line.Contains("@ЭФФЕКТЫ")),"guide matches and prerequisites");
-        check(lines.Where(x=>x.StartsWith("@ПОКАЗАТЬ ")).SequenceEqual(["@ПОКАЗАТЬ /webapp/pitch | Аудиофайл"])&&
+        check(lines.Any(line=>line.StartsWith("@ПЕСНИ | ",StringComparison.Ordinal)&&line.EndsWith(" | да",StringComparison.Ordinal))&&
+            lines.Any(line=>line.StartsWith("@ТОНАЛЬНОСТЬ | ",StringComparison.Ordinal)&&line.Contains("@ВСЕ_ФУНКЦИИ"))&&
+            lines.Any(line=>line.StartsWith("@СНЕГ | ",StringComparison.Ordinal)&&line.Contains("@ЭФФЕКТЫ")),"guide matches and prerequisites");
+        check(lines.Where(x=>x.StartsWith("@ПОКАЗАТЬ ",StringComparison.Ordinal)).SequenceEqual(["@ПОКАЗАТЬ /webapp/pitch | Аудиофайл"])&&
             !text.Contains("PRIVATE")&&!text.Contains("Чужая подпись")&&!text.Contains("Аудиофайл №2")&&
             !text.Contains("@ОПЛАТИТЬ")&&BuildGuide([],catalogue)==BuildGuide([],[]),
             "only exact public path and label pairs, no private data or unobserved hover commands");
@@ -103,7 +103,7 @@ home — главная, songs — песни, artist — артист-стра�
             home with{Path="/webapp/songs"},home with{Label="Песни №2"}],[songs with{State="Главная",Id=""}]);
         check(marker!=""&&report.Contains(TrailTitle(home)+" → Песни")&&!report.Contains("PRIVATE")&&
             !report.Contains("Песни №2")&&report.Split('\n').Select(line=>line.TrimEnd('\r'))
-                .Where(line=>line.StartsWith("@МАРШРУТ ")).SequenceEqual([marker]),
+                .Where(line=>line.StartsWith("@МАРШРУТ ",StringComparison.Ordinal)).SequenceEqual([marker]),
             "guide exports only verified local trail tags for exact public targets");
         var menu=new Seen("/webapp/songs","PRIVATE_STATE","Пункт меню","Создать инструментал","PRIVATE_ID",false,true){
             Trail="@ПЕСНИ>D|createFab|Создать",ReplayedUtc=DateTimeOffset.UtcNow};

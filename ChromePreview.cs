@@ -158,7 +158,7 @@ static partial class ChromeDemo {
         return here;
     }
     static bool Near(XY a,XY b,int limit=1)=>Math.Abs((long)a.X-b.X)<=limit&&Math.Abs((long)a.Y-b.Y)<=limit;
-    static bool HandsOff()=>!new[]{1,2,4,5,6,16,17,18,27,91,92,0x77}.Any(k=>GetAsyncKeyState(k)<0);
+    static bool HandsOff()=>GetAsyncKeyState(0x77)>=0&&!HeldKeys.Any(k=>GetAsyncKeyState(k)<0);
     static void KeepMouse(XY expected){
         PresenterControl.Check();
         if(!HandsOff()||!Near(expected,MouseAnchor()))throw new IOException("Управление у тебя. Отпусти мышь, чтобы продолжить.");

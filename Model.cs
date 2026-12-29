@@ -300,10 +300,12 @@ internal sealed class LibraryStore {
     void RestoreProgress(Library data){
         if(!Exists(CursorPath))return;
         try{
-            var current=TryRead<Cursor>(CursorPath)??TryRead<Cursor>(CursorPath+".bak");
+            var source=CursorPath;
+            var current=TryRead<Cursor>(source);
+            if(current==null){source+=".bak";current=TryRead<Cursor>(source);}
             if(current==null){Report("Открыта позиция из библиотеки. Временная позиция повреждена.");return;}
             var target=data.Projects.FirstOrDefault(p=>p.Id==current.Id&&p.Changed==current.Revision);
-            if(target==null||File.GetLastWriteTimeUtc(CursorPath)<File.GetLastWriteTimeUtc(FilePath))return;
+            if(target==null||File.GetLastWriteTimeUtc(source)<File.GetLastWriteTimeUtc(FilePath))return;
             target.At=current.At;target.Word=current.Word;Library.NormalizePosition(target);
             data.Font=Math.Clamp(current.Font,24,104);
         }catch(Exception e)when(e is IOException or UnauthorizedAccessException){
@@ -424,12 +426,17 @@ internal sealed class LibraryStore {
         Report("Данные версии "+version+" скопированы. Оригиналы остались на месте.");
     }
     public Library Load(){
-        if(!File.Exists(Marker)){
+        var first=!File.Exists(Marker);
+        if(first){
             if(Directory.Exists(SnapshotFolder)||(!Exists(FilePath)&&!Exists(DraftPath)&&!Exists(QuickPath)))Migrate();
             Atomic(Marker,Encoding.UTF8.GetBytes("Sufler54"));
         }
         var db=Read<Library>(FilePath,"Список проектов");
-        if(db!=null){RestoreProgress(db);return db;}
+        if(db!=null){
+            if(first)foreach(var p in db.Projects)Library.NormalizePosition(p);
+            RestoreProgress(db);
+            return db;
+        }
         if(Exists(FilePath))
             throw new InvalidDataException("Не удалось прочитать проекты и резервную копию. Файлы оставлены без изменений.");
         return new Library();
@@ -478,8 +485,8 @@ public static class TextTools {
     public static string Strip(string input)=>input.ReplaceLineEndings("\n").Replace("**","").Replace("\u200b","");
     static bool Fence(string line)=>line.StartsWith("\x60\x60\x60",StringComparison.Ordinal);
     public static string Title(string script){
-        var t=Strip(script).Split('\n').FirstOrDefault(x=>x.StartsWith("# "))?.TrimStart('#',' ')??Strip(script).Split('\n').FirstOrDefault(x=>!Fence(x.TrimStart())&&!x.TrimStart().StartsWith(">")&&!x.TrimStart().StartsWith("#")&&!x.TrimStart().StartsWith("@")&&x.Trim().Length>0)?.Trim()??"";
-        return t.Length>65?t.Substring(0,62)+"…":t;
+        var t=Strip(script).Split('\n').FirstOrDefault(x=>x.StartsWith("# ",StringComparison.Ordinal))?.TrimStart('#',' ')??Strip(script).Split('\n').FirstOrDefault(x=>!Fence(x.TrimStart())&&!x.TrimStart().StartsWith('>')&&!x.TrimStart().StartsWith('#')&&!x.TrimStart().StartsWith('@')&&x.Trim().Length>0)?.Trim()??"";
+        return t.Length>65?string.Concat(t.AsSpan(0,char.IsHighSurrogate(t[61])?61:62),"…"):t;
     }
     internal sealed class Diagnostics {
         public int Invalid,FirstLine,Fences;
@@ -511,12 +518,12 @@ public static class TextTools {
                 continue;
             }
             if(Fence(line)){if(diagnostics!=null)diagnostics.Fences++;continue;}
-            if(line.StartsWith("# "))continue;
-            if(line.StartsWith("##")){
+            if(line.StartsWith("# ",StringComparison.Ordinal))continue;
+            if(line.StartsWith("##",StringComparison.Ordinal)){
                 section=line.TrimStart('#',' ');screen=section.StartsWith("ЭКРАН",StringComparison.OrdinalIgnoreCase);
                 hint="";block++;continue;
             }
-            if(line.StartsWith(">")){hint=(hint+" "+line.TrimStart('>',' ')).Trim();continue;}
+            if(line.StartsWith('>')){hint=(hint+" "+line.TrimStart('>',' ')).Trim();continue;}
             var tokens=MatchRu.Words(line);
             if(tokens.Length==0)continue;
             foreach(var span in tokens.Chunk(26)){

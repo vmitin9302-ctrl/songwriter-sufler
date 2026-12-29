@@ -13,7 +13,7 @@ sealed partial class AppWindow {
     static bool RouteNeedsTrack(string trail)=>trail?.Split('>').Any(t=>t is "@ТРЕК" or "@СТУДИЯ_ВОКАЛ")==true;
     // A fresh run cannot assume that an open studio belongs to the
     // requested song. Give the exact safe starting cue without moving text.
-    static string RequiredOpener(IReadOnlyList<Cue> all,int start){
+    static string RequiredOpener(List<Cue> all,int start){
         for(int i=start;i<all.Count;i++){
             string tag=all[i].Action;
             if(all[i].Screen||string.IsNullOrEmpty(tag))continue;
@@ -35,7 +35,7 @@ sealed partial class AppWindow {
         var required=remaining.ToList();
         foreach(var tag in remaining.Select(c=>c.Action).Where(RouteTag).Distinct()){
             var route=LearnedMap.Current.Lookup(tag,true);
-            if(route==null)return "В карте нет маршрута. Обнови метку "+tag;
+            if(route==null)return "В карте выбери цель и нажми «Пройти путь». Проверь метку "+tag;
             if(RouteNeedsTrack(route.Trail))required.Add(new Cue{Action="@ТРЕК"});
         }
         return TakeTools.Requires(required,vocal,instrumental);
@@ -205,7 +205,7 @@ sealed partial class AppWindow {
             if(active!=null)return;
             if(window!=null)ChromeDemo.ResetForRehearsal();
             window=null;waitingManual=stopped=false;
-            runFolder=DateTime.Now.ToString("yyyyMMdd-HHmmss")+"-"+Guid.NewGuid().ToString("N")[..6];
+            runFolder=DateTime.Now.ToString("yyyyMMdd-HHmmss",System.Globalization.CultureInfo.InvariantCulture)+"-"+Guid.NewGuid().ToString("N",System.Globalization.CultureInfo.InvariantCulture)[..6];
             imageError=false;
             log.Clear();scroll.ScrollToHome();start=fromHere.IsChecked==true?line:0;
             queue=new RehearsalPlan(cues,start);
@@ -238,7 +238,7 @@ sealed partial class AppWindow {
         void SaveReport(){
             if(active!=null)return;
             try{
-                var picker=new SaveFileDialog{Filter="Текстовый отчёт|*.txt",FileName="Автопрогон-"+DateTime.Now.ToString("yyyyMMdd-HHmm")+".txt"};
+                var picker=new SaveFileDialog{Filter="Текстовый отчёт|*.txt",FileName="Автопрогон-"+DateTime.Now.ToString("yyyyMMdd-HHmm",System.Globalization.CultureInfo.InvariantCulture)+".txt"};
                 if(picker.ShowDialog(d)==true){
                     AtomicExport.WriteText(picker.FileName,queue.Report(includeText.IsChecked==true));
                     Notice(imageError?"Отчёт сохранён. Некоторые снимки не записались.":
@@ -396,8 +396,8 @@ sealed partial class AppWindow {
                         // The loop must re-read the page before considering a retry.
                         continue;
                     }catch(IOException issue)when(!token.IsCancellationRequested&&c.Action=="@МОИ_РАБОТЫ"&&
-                        (issue.Message.StartsWith("Элемент недоступен. «Выбрать из моих работ»")||
-                         issue.Message.StartsWith("Элемент недоступен. Проверь приём работ"))){
+                        (issue.Message.StartsWith("Элемент недоступен. «Выбрать из моих работ»",StringComparison.Ordinal)||
+                         issue.Message.StartsWith("Элемент недоступен. Проверь приём работ",StringComparison.Ordinal))){
                         Record(false,"Элемент недоступен");
                         attempting=false;
                     }

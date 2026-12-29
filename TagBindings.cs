@@ -75,7 +75,7 @@ static partial class ChromeDemo {
         var points=matches.Where(t=>!Steps[t].Click).ToArray();
         if(points.Length==1)return points[0];
         var hover="@ПОКАЗАТЬ "+item.Path+" | "+item.Label;
-        return TextTools.HoverTag(hover)&&!item.Label.StartsWith("Без подписи №")?hover:"";
+        return TextTools.HoverTag(hover)&&!item.Label.StartsWith("Без подписи №",StringComparison.Ordinal)?hover:"";
     }
 
     static void CheckTagBindings(Action<bool,string> check){

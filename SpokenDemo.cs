@@ -63,7 +63,7 @@ static partial class ChromeDemo {
         foreach(var row in learned){
             if(!row.Enabled||!PublicTrail(row))continue;
             var parts=Parts(row.Trail);
-            if(parts.Length is 0 or >5||parts.Any(k=>!k.StartsWith("D|")&&!k.StartsWith("T|")&&
+            if(parts.Length is 0 or >5||parts.Any(k=>!k.StartsWith("D|",StringComparison.Ordinal)&&!k.StartsWith("T|",StringComparison.Ordinal)&&
                 k is not ("@СОЗДАТЬ_ПЕСНЮ" or "@МЕДИА" or "@ПЕСНИ" or "@ГЕНЕРАЦИЯ_ВИДЕО" or "@МУЛЬТИК")))continue;
             for(int i=0;i<parts.Length;i++){
                 if(parts[i].StartsWith('@'))continue;
@@ -195,7 +195,7 @@ static partial class ChromeDemo {
         }
         if(tag=="$panel"){
             var panel=Capability(chosen.Item)??throw new IOException("Меню изменилось.");
-            if(panel.Open&&panel.Group.StartsWith("tab:"))return "Вкладка уже открыта.";
+            if(panel.Open&&panel.Group.StartsWith("tab:",StringComparison.Ordinal))return "Вкладка уже открыта.";
             bool collapse=chosen.Label is "Свернуть" or "Скрыть все жанры";
             if(!await ClickPanel(b,path,panel.Key,panel.Group,collapse,token))
                 throw new IOException("Не удалось однозначно открыть «"+chosen.Label+"».");
@@ -214,7 +214,7 @@ static partial class ChromeDemo {
             await VisitControl(b,path,jump.Control,jump.Destination,token);
             if(CompactScreens.Contains(jump.Destination.Split('/').Last())){
                 compactSource=await Inspect(()=>MustStay(b,jump.Destination),token);
-                compactViaHub=tag.StartsWith("V|");
+                compactViaHub=tag.StartsWith("V|",StringComparison.Ordinal);
             }
         }
         return "Готово · "+chosen.Label;

@@ -7,7 +7,7 @@ namespace Studio;
 sealed partial class AppWindow {
     // No live blur or
     // frame callbacks behind the reading surface, even when recording at 60 fps.
-    static Brush Blend(double angle,params string[] colors){
+    static LinearGradientBrush Blend(double angle,params string[] colors){
         var gradient=new LinearGradientBrush{StartPoint=new Point(0,0),EndPoint=new Point(Math.Cos(angle),Math.Sin(angle))};
         for(int i=0;i<colors.Length;i++)gradient.GradientStops.Add(new GradientStop(Paint(colors[i]).Color,(double)i/(colors.Length-1)));
         gradient.Freeze();

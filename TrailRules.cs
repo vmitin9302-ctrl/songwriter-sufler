@@ -31,7 +31,7 @@ static partial class ChromeDemo {
         ["+help"]="Подсказка по описанию"
     };
     static bool StudyTag(string key)=>Steps.TryGetValue(key,out var step)&&step.Click&&(
-        (step.Routes.Split(' ').Contains("home")&&(step.Result.StartsWith("goto:")||step.Result is "artist" or "songs" or "voice-clone" or "tools"))
+        (step.Routes.Split(' ').Contains("home")&&(step.Result.StartsWith("goto:",StringComparison.Ordinal)||step.Result is "artist" or "songs" or "voice-clone" or "tools"))
         ||step.Result is "tab" or "formats" or "gift" or "simple" or "story" or "track"||key=="@СТУДИЯ_ВОКАЛ");
     static bool ValidEdge(string key){
         if(StudyTag(key)||ExtraNames.ContainsKey(key))return true;
@@ -45,13 +45,13 @@ static partial class ChromeDemo {
     internal static bool ValidTrail(string trail)=>trail is {Length:<=4096}&&
         (trail==""||trail.Count(c=>c=='>')<32&&Parts(trail).All(ValidEdge));
     static string EdgeTitle(string key)=>Steps.TryGetValue(key,out var step)?step.Label:
-        ExtraNames.TryGetValue(key,out var extra)?extra:key.StartsWith("V|")?Steps["@"+key.Split('|')[2]].Label:key.Split('|')[2];
-    public static string TrailTitle(Seen e)=>!ValidTrail(e?.Trail)?"":string.Join(" → ",new[]{"Главная"}.Concat(Parts(e.Trail).Select(EdgeTitle)));
+        ExtraNames.TryGetValue(key,out var extra)?extra:key.StartsWith("V|",StringComparison.Ordinal)?Steps["@"+key.Split('|')[2]].Label:key.Split('|')[2];
+    public static string TrailTitle(Seen e)=>!ValidTrail(e?.Trail)?"":string.Join(" → ",Parts(e.Trail).Select(EdgeTitle).Prepend("Главная"));
     public static bool PublicTrail(Seen e){
         if(!ValidTrail(e?.Trail))return false;
         foreach(string key in Parts(e.Trail)){
             if(key=="@СТУДИЯ_ВОКАЛ")return false;
-            if(StudyTag(key)||ExtraNames.ContainsKey(key)||key.StartsWith("V|"))continue;
+            if(StudyTag(key)||ExtraNames.ContainsKey(key)||key.StartsWith("V|",StringComparison.Ordinal))continue;
             string name=EdgeTitle(key);
             if(NavCaptions.Contains(name))continue;
             var p=key.Split('|');
@@ -63,7 +63,7 @@ static partial class ChromeDemo {
         return true;
     }
     public static string TrailTag(Seen e){
-        if(!ValidTrail(e?.Trail)||string.IsNullOrWhiteSpace(e.Label)||e.Label.StartsWith("Без подписи №"))return "";
+        if(!ValidTrail(e?.Trail)||string.IsNullOrWhiteSpace(e.Label)||e.Label.StartsWith("Без подписи №",StringComparison.Ordinal))return "";
         string unique=string.Join('\n',e.Path.TrimEnd('/'),e.Kind,e.Label,e.Id,e.State,e.Trail);
         return "@МАРШРУТ "+Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(unique)),0,8);
     }

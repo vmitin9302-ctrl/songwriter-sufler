@@ -86,7 +86,7 @@ static partial class ChromeDemo {
     // the subtitle while the fragment loads. Keep every other suffix strict.
     static bool PresetCaption(string raw,Rule rule){
         string caption=CleanLabel(raw);
-        if(caption.EndsWith("✓",StringComparison.Ordinal))caption=caption[..^1].TrimEnd();
+        if(caption.EndsWith('✓'))caption=caption[..^1].TrimEnd();
         return rule.Css=="opt"&&rule.Names.Contains(caption);
     }
     static bool StudioMode(bool music,bool vocal,int count,bool master,bool original)=>

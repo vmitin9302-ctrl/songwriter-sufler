@@ -9,7 +9,7 @@ sealed partial class AppWindow {
     bool settling;
     string screenNote="";
     int screenFrom=-1;
-    record PendingResult(int At,bool Clicked,string Message);
+    sealed record PendingResult(int At,bool Clicked,string Message);
     PendingResult pendingResult;
     Action<string> consoleState;
 
@@ -32,7 +32,7 @@ sealed partial class AppWindow {
         if(detail!="")feedback.ToolTip=feedback.Text=detail;
         if(stateLabel!=null){
             stateLabel.Text=state+"   ·   Chrome "+plan.Display.Name+"   ·   F8 стоп";
-            stateLabel.Foreground=state.StartsWith("Требуется")||state.StartsWith("Ручное")?Gold:Green;
+            stateLabel.Foreground=state.StartsWith("Требуется",StringComparison.Ordinal)||state.StartsWith("Ручное",StringComparison.Ordinal)?Gold:Green;
         }
     }
     void ShowHandoff(){

@@ -175,7 +175,7 @@ sealed partial class AppWindow:Window {
             Row(B("Создать и читать",()=>{if(string.IsNullOrWhiteSpace(box.Text)){Edit(null);return;}Create(null,TextTools.Title(box.Text),box.Text,true);},true),B("Инструкция для GPT",ShowPrompt))),Dock.Bottom);
         Put(left,box);
         var right=new DockPanel();
-        var head=new DockPanel();Put(head,T(db.Projects.Count.ToString("00"),18,Gold,true),Dock.Right);
+        var head=new DockPanel();Put(head,T(db.Projects.Count.ToString("00",System.Globalization.CultureInfo.InvariantCulture),18,Gold,true),Dock.Right);
         Put(head,T("Мои проекты",26,Paper,true));Put(right,head);Put(right,LivePanel());
         query=Named(Input(""),"Поиск проектов по названию");query.ToolTip="Поиск по названию";
         if(db.Projects.Count>=4){Put(right,T("Поиск по названию",13,Muted));Put(right,query);}
@@ -184,11 +184,11 @@ sealed partial class AppWindow:Window {
         FrameworkElement ProjectCard(Project p){
                 var lineRow=new DockPanel{Margin=new Thickness(0,5,0,6)};
                 Put(lineRow,Row(B("•••",()=>Manage(p),false,"Действия с проектом")),Dock.Right);
-                var open=B("",()=>{if(Parse(p.Script).Count==0)Edit(p);else Read(p);});
+                var open=B("",()=>Read(p));
                 open.HorizontalContentAlignment=HorizontalAlignment.Stretch;
                 var name=T(p.Title,17,Paper,true);name.MaxHeight=50;name.TextTrimming=TextTrimming.CharacterEllipsis;
                 string progress=string.IsNullOrWhiteSpace(p.Script)?"Черновик":$"Реплика {p.At+1}   ·   Слово {p.Word+1}";
-                var label=Stack(name,T(progress+"     /     "+p.Changed.ToString("dd.MM.yy"),13,Muted));
+                var label=Stack(name,T(progress+"     /     "+p.Changed.ToString("dd.MM.yy",System.Globalization.CultureInfo.InvariantCulture),13,Muted));
                 if(p.Done.Count>0)label.Children.Add(T("Снято разделов   "+p.Done.Count,12,Green,true));
                 open.Content=label;open.ToolTip=p.Title;AutomationProperties.SetName(open,p.Title+"  "+progress);
                 Put(lineRow,open);return lineRow;
@@ -308,7 +308,7 @@ sealed partial class AppWindow:Window {
             bool multi=parts.Count>1;
             string ext=multi?".zip":".json";
             var file=new SaveFileDialog{Filter=multi?"Архив с частями JSON|*.zip":"Проекты|*.json",DefaultExt=ext,
-                FileName="Суфлёр "+DateTime.Now.ToString("yyyy-MM-dd")+ext};
+                FileName="Суфлёр "+DateTime.Now.ToString("yyyy-MM-dd",System.Globalization.CultureInfo.InvariantCulture)+ext};
             if(file.ShowDialog(this)!=true)return;
             if(!string.Equals(Path.GetExtension(file.FileName),ext,StringComparison.OrdinalIgnoreCase)){
                 Note("Для этого архива выбери расширение "+ext);return;
@@ -326,7 +326,7 @@ sealed partial class AppWindow:Window {
             var ps=await StoreWork(()=>ProjectArchive.Load(file.FileName));
             if(!Ask("Добавить копии проектов? Количество — "+ps.Count))return;
             if(!CommitProjects(db,()=>{
-                var titles=db.Projects.Select(p=>p.Title).ToHashSet(StringComparer.CurrentCultureIgnoreCase);
+                var titles=db.Projects.Select(p=>p.Title).ToHashSet(StringComparer.OrdinalIgnoreCase);
                 foreach(var p in ps){
                     var original=p.Title;
                     for(int n=2;!titles.Add(p.Title);n++)
@@ -339,7 +339,7 @@ sealed partial class AppWindow:Window {
     }
     string Unique(string title,Project current){
         string t=title.Trim();if(t.Length>145)t=t[..145];string chosen=t;int n=2;
-        while(db.Projects.Any(p=>p!=current&&string.Equals(p.Title,chosen,StringComparison.CurrentCultureIgnoreCase)))chosen=t+" · "+n++;
+        while(db.Projects.Any(p=>p!=current&&string.Equals(p.Title,chosen,StringComparison.OrdinalIgnoreCase)))chosen=t+" · "+n++;
         return chosen;
     }
     void Edit(Project p,string script="",string title="",bool recovered=false){
@@ -825,12 +825,12 @@ sealed partial class AppWindow:Window {
     static void CheckBuild(){
         var path=Path.Combine(Environment.CurrentDirectory,"smoke.txt");
         void Check(bool ok,string what){
-            if(!ok)throw new Exception("FAILED "+what);
+            if(!ok)throw new InvalidOperationException("FAILED "+what);
             File.AppendAllText(path,"OK  "+what+Environment.NewLine);
         }
         ChromeDemo.Check(Check);SpeechChecks.Run(Check);StorageChecks.Run(Check);Voice.CheckAudio(Check);TakeTools.Check(Check);IntentRu.Check(Check);
         var parsed=Parse(Example);
-        Check(parsed.Count==6&&parsed.Count(c=>c.Screen)==2&&parsed.First().Hint.StartsWith("Посмотри"),"split GPT script / hint / screen");
+        Check(parsed.Count==6&&parsed.Count(c=>c.Screen)==2&&parsed.First().Hint.StartsWith("Посмотри",StringComparison.Ordinal),"split GPT script / hint / screen");
         var tokens=MatchRu.Words("Сегодня мы проверяем звук");
         Check(MatchRu.Align(tokens,0,"сегодня мы сегодня мы проверяем звук")==4,"repeated phrase");
         Check(MatchRu.Align(tokens,0,"сегодня мы звук")==2,"missing word");
@@ -928,7 +928,7 @@ sealed partial class AppWindow:Window {
             int firstCue=screen.first, endCue=screen.limit;
             for(int i=firstCue;i<endCue;i++){
                 screen.ApplySpeech("сегодня я проверяю микрофон перед записью",true);
-                if(screen.rows.Count>5)throw new Exception("unbounded visible rows");
+                if(screen.rows.Count>5)throw new InvalidOperationException("unbounded visible rows");
                 steps++;
             }
             if(endCue==screen.cues.Count)break;

@@ -164,6 +164,12 @@ public static class StorageChecks {
         check(recovered.Projects.Single().At==1&&recovered.Projects.Single().Word==2&&recovered.Font==72&&
            File.ReadAllBytes(store.FilePath).SequenceEqual(files["projects.json"])&&new FileInfo(Path.Combine(store.Folder,"progress.json")).Length<512,
             "last confirmed cursor recovered without rewriting library");
+        var cursor=Path.Combine(store.Folder,"progress.json");
+        File.Copy(cursor,cursor+".bak",true);
+        File.Delete(cursor);
+        var restoredCursor=new LibraryStore(test).Load();
+        check(restoredCursor.Projects.Single().Word==2&&restoredCursor.Font==72,
+            "missing primary cursor restores the correct backup revision");
         item.At=0;item.Word=1;
         var writing=store.SaveProgress(item,74);
         item.Word=2;

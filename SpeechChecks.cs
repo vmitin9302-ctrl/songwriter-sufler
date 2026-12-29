@@ -101,7 +101,7 @@ static class SpeechChecks {
             int at=0;
             foreach(string raw in utterances){
                 int preview=engine.Align(t,at,raw,false,false);
-                if(preview<at||preview>t.Length)throw new Exception("invalid preview");
+                if(preview<at||preview>t.Length)throw new InvalidOperationException("invalid preview");
                 at=engine.Align(t,at,raw,true,false);
             }
             check(at==(expected<0?t.Length:expected),label+" at "+at);

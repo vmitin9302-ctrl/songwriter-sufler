@@ -54,7 +54,7 @@ internal sealed class LearnedMap(string folder) {
             string id=e.Id is {Length:>0 and <=64}&&Identifier.IsMatch(e.Id)&&!Private(e.Id)?e.Id:"";
             var key=(e.Path.TrimEnd('/'),e.State,e.Kind,e.Label,id);
             string trail=id==e.Id&&ChromeDemo.ValidTrail(e.Trail)?e.Trail:null;
-            var replay=e.Enabled&&trail!=null?e.ReplayedUtc:null;
+            var replay=trail!=null&&ChromeDemo.VerifiedPath(e)?e.ReplayedUtc:null;
             if(rows.TryGetValue(key,out var old)){
                 // Identity may have collapsed after sanitisation. Do not infer a path.
                 if(old.Trail!=trail||id!=e.Id){trail=null;replay=null;}
@@ -113,6 +113,8 @@ internal sealed class LearnedMap(string folder) {
                     index=null;
                     var tags=new Dictionary<string,Seen>(StringComparer.Ordinal);
                     foreach(var row in Decode(cipher)){
+                        // Unverified rows remain visible for manual replay, never for script execution.
+                        if(!ChromeDemo.VerifiedPath(row))continue;
                         var key=ChromeDemo.TrailTag(row);
                         if(key!=""&&!tags.TryAdd(key,row))tags[key]=null;
                     }
@@ -187,23 +189,29 @@ internal sealed class LearnedMap(string folder) {
             check(checkedRows.Any(e=>e==replayed with{Shown=false})&&
                 checkedRows.Any(e=>e.Id==""&&e.Trail==null&&e.ReplayedUtc==null),
                 "replay timestamp survives, rejected identity cannot inherit route");
-            var entries=Enumerable.Range(0,1000).Select(i=>songs with{Label="Раздел "+i,Trail=""}).ToList();
+            var firstTag=ChromeDemo.TrailTag(replayed);
+            foreach(var stale in new[]{replayed with{ObservedUtc=now.AddSeconds(1)},replayed with{Enabled=false},replayed with{ReplayedUtc=null}}){
+                map.Save([stale]);
+                check(map.Load().Single().Trail==""&&map.Lookup(firstTag,true)==null&&map.Lookup(firstTag,false)==null,
+                    "stale or disabled trail remains a candidate, never an automatic action");
+            }
+            var entries=Enumerable.Range(0,1000).Select(i=>replayed with{Label="Раздел "+i}).ToList();
             map.Save(entries);
             var tag=ChromeDemo.TrailTag(entries[^1]);
             var clock=System.Diagnostics.Stopwatch.StartNew();
             for(int n=0;n<30;n++)
                 if(map.Load().SingleOrDefault(e=>ChromeDemo.TrailTag(e)==tag)?.Label!=entries[^1].Label)
-                    throw new Exception("route scan");
+                    throw new InvalidOperationException("route scan");
             long scan=clock.ElapsedMilliseconds;
             clock.Restart();
             var match=map.Lookup(tag,false);
             var initial=map.index;
             for(int n=1;n<30;n++)
-                if(map.Lookup(tag,false)!=match)throw new Exception("route index");
+                if(map.Lookup(tag,false)!=match)throw new InvalidOperationException("route index");
             long indexed=clock.ElapsedMilliseconds;
             check(match?.Label==entries[^1].Label&&map.Lookup(tag,true)==match&&ReferenceEquals(initial,map.index),
                 $"route index 1000 rows x 30 lookups, old {scan} ms, indexed {indexed} ms with first load");
-            var changed=songs with{Trail=""};
+            var changed=replayed;
             var changedTag=ChromeDemo.TrailTag(changed);
             new LearnedMap(dir.FullName).Save([changed]);
             check(map.Lookup(tag,false)==null&&map.Lookup(changedTag,true)?.Label==songs.Label,"external map replacement");

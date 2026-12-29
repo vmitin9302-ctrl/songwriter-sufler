@@ -190,7 +190,7 @@ sealed partial class AppWindow {
                         return;
                     }
                     ready=true;blocked=false;level.Value=0;signal.Text="Слушаю";retry.IsEnabled=true;
-                    if(!result.Text.StartsWith("Готово")&&!result.Text.StartsWith("Указатель"))result.Text=live.Bare?"Скажи название кнопки и сделай паузу.":"Скажи «Открой Песни» и сделай паузу. Одно название без «Открой» сейчас отключено.";
+                    if(!result.Text.StartsWith("Готово",StringComparison.Ordinal)&&!result.Text.StartsWith("Указатель",StringComparison.Ordinal))result.Text=live.Bare?"Скажи название кнопки и сделай паузу.":"Скажи «Открой Песни» и сделай паузу. Одно название без «Открой» сейчас отключено.";
                 });
                 v.Button+=(name,click,_)=>Dispatcher.InvokeAsync(()=>{
                     if(ticket!=session||v!=voice||plan!=live)return;

@@ -121,7 +121,8 @@ sealed partial class AppWindow {
         try{
             foreach(var row in learned.Load())MergeMap(disk,row);
             foreach(var (key,item) in disk)
-                if(item.Trail!=null||!siteMemory.ContainsKey(key))siteMemory[key]=item;
+                if(!siteMemory.TryGetValue(key,out var local)||local.ObservedUtc==null||item.ObservedUtc>=local.ObservedUtc)
+                    siteMemory[key]=item;
         }catch(IOException e){mapError=true;warning=e.Message;}
         string Section(Seen item)=>item.State!=""?item.State:
             pages.GetValueOrDefault(item.Path.TrimEnd('/'),item.Path);
@@ -463,7 +464,9 @@ sealed partial class AppWindow {
             if(MessageBox.Show(window,text,"Переход к элементу",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)!=MessageBoxResult.Yes)return;
             await WithStopKey(chosen,false,async token=>{
                 Info("F8 — остановить   ·   Иду к цели «"+item.Label+"» по изученному пути…",Green);
-                string result=await ChromeDemo.ReplayAsync(chosen.Handle,item,track,token);
+                // Explicit verification may retry an obsolete candidate. ReplayTarget
+                // still requires the real current button to be uniquely enabled.
+                string result=await ChromeDemo.ReplayAsync(chosen.Handle,item with{Enabled=true},track,token);
                 token.ThrowIfCancellationRequested();
                 if(closed)return;
                 var now=DateTimeOffset.UtcNow;
@@ -510,6 +513,7 @@ sealed partial class AppWindow {
                         }
                         if(updates.Count>0)snapshot=Persist(snapshot,updates,token);
                     }
+                    // A committed snapshot must be published even if F8 arrived during the write.
                     window.Dispatcher.Invoke(()=>{
                         if(closed)return;
                         if(updates.Count>0){
@@ -521,7 +525,7 @@ sealed partial class AppWindow {
                         progress.Maximum=Math.Max(1,Math.Max(d.Total,d.Index));
                         progress.Value=Math.Max(0,d.Index);
                         Info($"F8 — стоп   ·   Экран {d.Index} из {d.Total} известных   ·   {last}   ·   {d.Status}",Gold);
-                    },DispatcherPriority.Background);
+                    },DispatcherPriority.Background,CancellationToken.None);
                 }
                 try{
                     var binding=await ChromeDemo.ConnectAsync(chosen.Handle,true,token);

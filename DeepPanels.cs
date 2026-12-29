@@ -52,7 +52,7 @@ static partial class ChromeDemo {
                 state is ExpandCollapseState.Expanded or ExpandCollapseState.Collapsed)type="toggle";
             else return;
         }
-        bool tab=type.StartsWith("tab:");
+        bool tab=type.StartsWith("tab:",StringComparison.Ordinal);
         string key=(tab?"T":"D")+"|"+row.Id+"|"+label;
         if(!ValidEdge(key))return;
         bool open=tab?selected||ReviewedSelected(css):expanded||label is "Свернуть" or "Скрыть все жанры";
@@ -121,7 +121,7 @@ static partial class ChromeDemo {
                 if(reason=="edge"&&closing||clock.ElapsedMilliseconds>=930)return false;
                 await Task.Delay(95,token).ConfigureAwait(false);
             }
-            if(before.panel.Open&&(!closing||group.StartsWith("tab:")))return false;
+            if(before.panel.Open&&(!closing||group.StartsWith("tab:",StringComparison.Ordinal)))return false;
             if(closing&&group=="toggle"&&before.panel.CanReadState&&!before.panel.Open)return false;
             RehearsalSight.Before(anchor.X,anchor.Y);
             await MiniSkydive.AimFromAsync(anchor.X,anchor.Y,before.target.Pt.X,before.target.Pt.Y,token).ConfigureAwait(false);

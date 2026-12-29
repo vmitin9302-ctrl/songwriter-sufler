@@ -183,7 +183,7 @@ internal sealed class RehearsalSight:IDisposable {
             var task=Show(0,0,true,0,()=>{},new CancellationToken(true));
             check(task.IsCanceled,"cancelled rehearsal does not paint or click");
         }
-        check(!Active&&Show(0,0,true,0,()=>throw new Exception(),default).IsCompletedSuccessfully,"no overlay in normal reading");
+        check(!Active&&Show(0,0,true,0,()=>throw new InvalidOperationException(),default).IsCompletedSuccessfully,"no overlay in normal reading");
         foreach(var dpi in new uint[]{96,120,144,192,300}){
             int r=Radius(dpi),side=r*2+1,center=r*side+r;
             var a=Pixels(r,true);var b=Pixels(r,false);

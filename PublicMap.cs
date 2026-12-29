@@ -69,7 +69,7 @@ static partial class ChromeDemo {
     public static string WriteGuide(string filename,IEnumerable<Seen> saved,IEnumerable<Seen> catalogue){
         var snap=PublicSnapshot(saved,catalogue);
         var dir=Path.GetDirectoryName(Path.GetFullPath(filename));
-        var target=Path.Combine(dir,"Songwriter-"+DateTime.Now.ToString("yyyyMMdd-HHmmss")+"-"+Guid.NewGuid().ToString("N")[..5]);
+        var target=Path.Combine(dir,"Songwriter-"+DateTime.Now.ToString("yyyyMMdd-HHmmss",System.Globalization.CultureInfo.InvariantCulture)+"-"+Guid.NewGuid().ToString("N",System.Globalization.CultureInfo.InvariantCulture)[..5]);
         var temp=Path.Combine(dir,"."+Guid.NewGuid().ToString("N")+".tmp");
         var txt=new UTF8Encoding(true,true);
         Directory.CreateDirectory(temp);

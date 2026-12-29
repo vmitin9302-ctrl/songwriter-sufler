@@ -17,8 +17,8 @@ static partial class ChromeDemo {
     // An edge is used only when discovered on the actual page. Nested panels,
     // tabs, hub entries and new reference links extend the work list at runtime.
     static List<Visit> WalkStops()=>Steps.Where(p=>p.Value.Click&&p.Value.Routes.Split(' ').Contains("home")&&
-        (p.Value.Result.StartsWith("goto:")||p.Value.Result is "songs" or "artist" or "voice-clone"))
-        .Select(p=>new Visit(p.Key,p.Value.Label,p.Value.Result.StartsWith("goto:")?p.Value.Result[5..]:"/webapp/"+p.Value.Result))
+        (p.Value.Result.StartsWith("goto:",StringComparison.Ordinal)||p.Value.Result is "songs" or "artist" or "voice-clone"))
+        .Select(p=>new Visit(p.Key,p.Value.Label,p.Value.Result.StartsWith("goto:",StringComparison.Ordinal)?p.Value.Result[5..]:"/webapp/"+p.Value.Result))
         .OrderBy(v=>CompactScreens.Contains(v.Destination.Split('/').Last())?1:0).ToList();
     static bool ScreenMatch(Uri uri,string path)=>SameOriginRoute(uri)&&uri.PathAndQuery.TrimEnd('/')==path.TrimEnd('/');
     // A passive scan proves only what is present on this exact home page.
@@ -212,7 +212,7 @@ static partial class ChromeDemo {
                 token.ThrowIfCancellationRequested();
                 var action=Capability(candidate);
                 if(Parts(trail).Contains(action.Key)||FindPanel(rows,action.Key)==null)continue;
-                var tab=action.Group.StartsWith("tab:");
+                var tab=action.Group.StartsWith("tab:",StringComparison.Ordinal);
                 string restore=action.Key;
                 if(tab){
                     var selected=rows.Where(e=>Capability(e) is {Open:true} q&&q.Group==action.Group).ToArray();
@@ -348,7 +348,7 @@ static partial class ChromeDemo {
                 title=job.Title;Progress("Возвращаюсь на главную");
                 await Inspect(()=>MustStay(b,path),token);
                 await BackHome(b,path,token);
-            }catch(IOException e)when(!entered&&!token.IsCancellationRequested&&e.Message.StartsWith("Не вижу «")){
+            }catch(IOException e)when(!entered&&!token.IsCancellationRequested&&e.Message.StartsWith("Не вижу «",StringComparison.Ordinal)){
                 // We can skip a vanished navigation option only when Chrome
                 // stayed at home. Never try to recover an unverified transition.
                 if(!await Inspect(()=>Current(b) is {} here&&FocusOk(b.H)&&ScreenMatch(here.Url,HomePath),token))throw;

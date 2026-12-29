@@ -211,7 +211,7 @@ sealed partial class AppWindow {
                 try{
                     foreach(var key in remaining.Select(c=>c.Action).Where(TextTools.RouteTag).Distinct()){
                         var route=LearnedMap.Current.Lookup(key,false);
-                        if(route==null){alert.Text="Обнови маршрут в карте · "+key;return;}
+                        if(route==null){alert.Text="В карте нажми «Пройти путь» для маршрута · "+key;return;}
                         if(start&&RouteNeedsTrack(route.Trail)&&TakeTools.Requires([new Cue{Action="@ТРЕК"}],vocal,music)!=""){
                             alert.Text="Для маршрута нужно точное название песни с вокалом.";return;
                         }
@@ -236,7 +236,7 @@ sealed partial class AppWindow {
                 }
                 if(!commands&&Winter(project)&&at<=firstContest){
                     var home=await ChromeDemo.ScanBoundAsync(window,timeout.Token);
-                    if(!home.Any(x=>x.Label.StartsWith("Фотоконкурс"))){
+                    if(!home.Any(x=>x.Label.StartsWith("Фотоконкурс",StringComparison.Ordinal))){
                         alert.Text="Не вижу фотоконкурс на главной. Проверь страницу или начни с раздела после конкурса.";return;
                     }
                 }
@@ -361,7 +361,7 @@ sealed partial class AppWindow {
             if(current+1<cues.Count){
                 if(resume){AdvanceLive(current+1,lease);lease=null;}
                 else Jump(current+1);
-                if(result.StartsWith("Пункта «Мои релизы»")){tip.Text=result;tip.Visibility=Visibility.Visible;}
+                if(result.StartsWith("Пункта «Мои релизы»",StringComparison.Ordinal)){tip.Text=result;tip.Visibility=Visibility.Visible;}
                 previousCue=current;lastEnd=DateTime.UtcNow;
                 if(!resume)feedback.Text=result;
             }else if(pendingResult!=null){

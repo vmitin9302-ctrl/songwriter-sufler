@@ -139,7 +139,7 @@ sealed partial class AppWindow {
         try{
             var folder=Path.Combine(Library.Folder,"Дубли");
             Directory.CreateDirectory(folder);
-            File.AppendAllText(Path.Combine(folder,project.Id.ToString("N")+".txt"),DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss")+"   ·   "+mark+Environment.NewLine);
+            File.AppendAllText(Path.Combine(folder,project.Id.ToString("N",System.Globalization.CultureInfo.InvariantCulture)+".txt"),DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss",System.Globalization.CultureInfo.InvariantCulture)+"   ·   "+mark+Environment.NewLine);
         }catch(IOException){}catch(UnauthorizedAccessException){}
     }
     async void RepeatCue(){

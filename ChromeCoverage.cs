@@ -5,7 +5,7 @@ static partial class ChromeDemo {
     static async Task CheckAdditionalRoutes(Binding b,CancellationToken token,Action<string> log,string[] previous){
         // Enable the second fixture after the negative test for missing stems.
         await VisitControl(b,HomePath,new(["Тест навигации"],Id:"fixtureExpand",Css:"act"),"",token);
-        await Task.Delay(500,token);
+        await StableControls(b,HomePath,token,rows=>rows.Any(x=>x.Label=="Медиа"&&x.Kind=="Ссылка"));
         var covered=previous.Select(x=>"@"+x).ToHashSet();
         foreach(var row in File.ReadLines(Path.Combine(testRoot,"rehearsal.tsv"))){
             var p=row.Split(' ');
@@ -21,7 +21,7 @@ static partial class ChromeDemo {
                 string expected=action==tag?Steps[tag].Result[5..]:HomePath;
                 var result=await RunStationAsync(action,"",b,token,observed);
                 await Inspect(()=>MustStay(b,expected),token);
-                if(result==null||observed.Evidence==""||observed.After=="")
+                if(result==null||observed.Already||!observed.Clicked||observed.Evidence is "" or "Элемент найден"||observed.After=="")
                     throw new IOException("Missing proof for "+action+" at "+tag);
                 await QuietDelay(165,b,token);
             }

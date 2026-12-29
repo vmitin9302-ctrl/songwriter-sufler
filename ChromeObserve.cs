@@ -306,7 +306,7 @@ static partial class ChromeDemo {
             if(old!=0&&old!=-1)SelectObject(dc,old);
             if(bitmap!=0)DeleteObject(bitmap);
             if(dc!=0)DeleteDC(dc);
-            ReleaseDC(0,src);
+            if(ReleaseDC(0,src)==0)System.Diagnostics.Debug.WriteLine("Screen context release failed.");
         }
     }
 }
