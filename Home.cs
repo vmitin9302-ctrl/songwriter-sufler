@@ -26,7 +26,7 @@ sealed partial class AppWindow {
         }
     }
 
-    HomeFrame BuildHome(Project draft,string notice,Action<FrameworkElement,List<Button>,TextBox,Grid,ScrollViewer> inspect=null){
+    HomeFrame BuildHome(Project draft,string notice,Action<FrameworkElement,List<Button>,TextBox,Grid,ScrollViewer,Action<string>> inspect=null){
         var buttons=new List<Button>();
         Button ActionButton(string title,Action act,bool primary=false,string tooltip=null){
             var item=B(title,act,primary,tooltip);
@@ -46,7 +46,7 @@ sealed partial class AppWindow {
         center.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(1,GridUnitType.Star)});
         var left=new DockPanel();
         var leftTitle=T("Быстрый старт",25,Paper,true);Put(left,leftTitle);
-        var box=Named(Input(quickText,true),"Сценарий для быстрого старта");box.FontSize=19;
+        var box=ScriptInput(quickText,"Сценарий для быстрого старта");box.FontSize=19;
         box.ToolTip="Вставь текст помощника или открой файл со сценарием";
         if(draft!=null&&(!string.IsNullOrWhiteSpace(draft.Script)||!string.IsNullOrWhiteSpace(draft.Title)))
             Put(left,ActionButton("Продолжить несохранённый текст",()=>Edit(null,draft.Script,draft.Title,true)));
@@ -62,7 +62,7 @@ sealed partial class AppWindow {
         var chrome=LivePanel(ActionButton,out var chromeTitle,out var chromeProject);Put(right,chrome);
         var field=Named(Input(""),"Поиск проектов по названию");field.ToolTip="Поиск по названию";
         if(db.Projects.Count>=4){
-            var search=new DockPanel();Put(search,T("Поиск",14,Muted,true));Put(search,field);Put(right,search);
+            var search=new DockPanel();Put(search,T("Поиск",14,Muted,true),Dock.Left);Put(search,field);Put(right,search);
         }
         Put(right,Row(ActionButton("Скачать архив",Backup,false,"Сохранённые проекты, позиции и снятые разделы. Карта, настройки и несохранённый текст не входят."),
             ActionButton("Импорт JSON",Restore,false,"Добавить копии из JSON или ZIP")),Dock.Bottom);
@@ -102,6 +102,7 @@ sealed partial class AppWindow {
             cards.ItemsSource=matches;
             cards.Visibility=matches.Length==0?Visibility.Collapsed:Visibility.Visible;
             empty.Visibility=matches.Length==0?Visibility.Visible:Visibility.Collapsed;
+            showExample.Visibility=filterText.Length==0?Visibility.Visible:Visibility.Collapsed;
             emptyTitle.Text=filterText.Length>0?"Нет совпадений":"Первый сценарий";
             hint.Text=filterText.Length>0?"Попробуй другую часть названия.":"Открой пример, нажми «По голосу» и прочитай приветствие.";
         }
@@ -163,13 +164,18 @@ sealed partial class AppWindow {
         }
         var frame=new HomeFrame{Resize=Resize,UseLayoutRounding=true};
         frame.Children.Add(home);
-        inspect?.Invoke(frame,buttons,box,host,viewport);
+        inspect?.Invoke(frame,buttons,box,host,viewport,value=>{
+            field.Text=value;Refresh();
+            if(cards.Items.Count!=(value==""?ordered.Length:value=="репетиция"?1:0))
+                throw new InvalidOperationException("Search result mismatch");
+        });
         return frame;
     }
 
     // Run the same controls at different client sizes regardless of the CI
     // monitor. Canvas gives its child an independent logical size, even if it
     // extends beyond the desktop. Do not drive Chrome or touch a real library.
+    static readonly string[] SearchProbes=["нет совпадений","репетиция",""];
     void CheckHome(Action<bool,string> check){
         var original=db.Projects;
         var previous=Content;
@@ -183,7 +189,7 @@ sealed partial class AppWindow {
                     Script=i==1?"Конкурс.\n@ФОТОКОНКУРС\nАртист.\n@АРТИСТ\nСтраница.\n@СТРАНИЦА_ПЕСНИ":"Сценарий."
                 }).ToList();
                 var draft=count==0?null:new Project{Title="Черновик",Script="Текст"};
-                BuildHome(draft,count==3?"":"Данные скопированы. "+new string('Ш',300),(frame,buttons,box,host,viewport)=>{
+                BuildHome(draft,count==3?"":"Данные скопированы. "+new string('Ш',300),(frame,buttons,box,host,viewport,search)=>{
                     hostCanvas.Children.Add(frame);
                     var text="Друзья, всем привет!\nСегодня покажу, как открыть раздел с песнями.\n@ПЕСНИ";
                     box.Text=text;
@@ -196,7 +202,7 @@ sealed partial class AppWindow {
                             var label=new TextBlock{Text=(string)b.Content,FontFamily=b.FontFamily,FontSize=b.FontSize,FontWeight=b.FontWeight};
                             label.Measure(new Size(double.PositiveInfinity,double.PositiveInfinity));
                             return point.X>=-1&&point.Y>=-1&&point.X+b.ActualWidth<=w+1&&point.Y+b.ActualHeight<=h+1
-                                &&b.ActualWidth>=label.DesiredSize.Width&&b.ActualHeight>=label.DesiredSize.Height;
+                                &&b.ActualWidth+1>=label.DesiredSize.Width+b.Padding.Left+b.Padding.Right&&b.ActualHeight+1>=label.DesiredSize.Height;
                         }
                         if(count==3&&w==1280&&Environment.GetEnvironmentVariable("SUFLER_TEST_LAYOUT")=="1"){
                             var bitmap=new RenderTargetBitmap(w*3/2,(h*3+1)/2,144,144,PixelFormats.Pbgra32);
@@ -214,6 +220,14 @@ sealed partial class AppWindow {
                         check(fit&&box.Text==text&&box.SelectionStart==2&&box.SelectionLength==5,
                             $"home layout {w}x{h} projects={count} controls={visible.Count} text={box.ActualHeight:0} list={host.ActualHeight:0} "+
                             string.Join(",",visible.Where(b=>normal&&!Fits(b)).Select(b=>b.Content)));
+                    }
+                    if(count>=4){
+                        frame.Width=1092;frame.Height=535;
+                        foreach(string value in SearchProbes){
+                            search(value);hostCanvas.UpdateLayout();
+                            check(host.ActualHeight>=80&&box.Text==text&&box.SelectionLength==5,
+                                $"home filter {value.Length} projects={count} list={host.ActualHeight:0}");
+                        }
                     }
                     hostCanvas.Children.Clear();
                 });

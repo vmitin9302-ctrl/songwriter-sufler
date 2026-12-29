@@ -78,7 +78,7 @@ internal sealed class ButtonListener : IDisposable {
             // «открой» competes against every visible destination plus the
             // nearly homophonic «свой». Penalize «песню» as a command by
             // preserving its own distinct acoustic path.
-            lines.AddRange(Enumerable.Repeat("открой песню",6));
+            lines.AddRange(Enumerable.Repeat("открой песню",24));
             lines.AddRange(Enumerable.Repeat("открой открой",620));
             if(names.Contains("все функции"))
                 lines.AddRange(Enumerable.Repeat("открываю все функции",180));
@@ -286,6 +286,9 @@ internal sealed class ButtonListener : IDisposable {
         if(words[0].GetProperty("conf").GetDouble()<minFirst)return false;
         // A leading syllable such as “я” or “не” may be missing from the transcript.
         if(first-onset>.045||end-last>.105||last-first<(cmd.Bare ? .27 : .32))return false;
+        // In a short direct click, one weak noun can redirect the whole
+        // command even when the verb is certain. A point has no side effect.
+        if(cmd.Click&&words.GetArrayLength()==2&&words[1].GetProperty("conf").GetDouble()<.74)return false;
         double previous=first;
         foreach(var word in words.EnumerateArray()){
             if(word.GetProperty("conf").GetDouble()<(cmd.Bare ? .82 : .52)
@@ -503,6 +506,9 @@ internal sealed class ButtonListener : IDisposable {
         var song=commands.Match("нажми песни");
         check(Reliable(root,song,.04,1)&&!Reliable(root,song,.04,1.26)&&!Reliable(root,bare.Match("песни"),.04,1),
             "require aligned word boundaries and confidence");
+        using var uncertain=JsonDocument.Parse("""{"result":[{"word":"нажми","start":0.03,"end":0.49,"conf":1},{"word":"фотоконкурс","start":0.51,"end":1.26,"conf":0.67}]}""");
+        check(!Reliable(uncertain.RootElement,commands.Match("нажми фотоконкурс"),.04,1.28),
+            "a short click requires an unambiguous destination as well as a clear verb");
         using var stray=JsonDocument.Parse("""{"result":[{"word":"открываю","start":0.10,"end":0.60,"conf":1},{"word":"песни","start":0.63,"end":1.2,"conf":1}]}""");
         check(!Reliable(stray.RootElement,commands.Match("открываю песни"),.04,1.21)&&
             commands.Match("я открываю песни")==default&&commands.Match("ты открой песни")==default,

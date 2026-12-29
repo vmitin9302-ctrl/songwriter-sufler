@@ -102,6 +102,22 @@ internal static class ProjectArchive {
     public const int MaxProjects=10_000;
     const int PartSize=50_000_000,MaxBytes=256_000_000;
     static readonly byte[] Prefix="{\"Projects\":["u8.ToArray(),Suffix="]}"u8.ToArray();
+    // A large restore may contain thousands of versions with the same title.
+    // Check each occupied suffix only once, including a shared truncated stem.
+    internal static void ResolveTitles(IEnumerable<Project> existing,IEnumerable<Project> incoming){
+        var used=existing.Select(p=>p.Title).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var next=new Dictionary<string,int>(StringComparer.OrdinalIgnoreCase);
+        foreach(var project in incoming){
+            if(used.Add(project.Title))continue;
+            string stem=TextTools.FitTitle(project.Title,145);
+            int suffix=next.GetValueOrDefault(stem,2);
+            string candidate;
+            do{candidate=stem+" · "+suffix.ToString(System.Globalization.CultureInfo.InvariantCulture);suffix++;}
+            while(!used.Add(candidate));
+            project.Title=candidate;
+            next[stem]=suffix;
+        }
+    }
     internal static List<byte[]> Prepare(List<Project> projects){
         if(projects.Count==0)throw new InvalidDataException("Нет сохранённых проектов. Сначала сохрани черновик в «Мои проекты».");
         var parts=new List<byte[]>();
@@ -523,6 +539,10 @@ public static class TextTools {
         if(value.Length>2&&value[0]=='`'&&value[^1]=='`'&&value[1]=='@'&&value.AsSpan(1,value.Length-2).IndexOf('`')<0)
             return value[1..^1];
         return value;
+    }
+    internal static bool FitsPaste(int length,int selected,string text,int limit){
+        int room=limit-(length-selected);
+        return text.Length<=room&&!text.Contains('\0')&&text.ReplaceLineEndings("\r\n").Length<=room;
     }
     // Preserve a complete text element at the title limit, including joined emoji.
     internal static string FitTitle(string title,int limit){

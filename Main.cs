@@ -266,21 +266,33 @@ sealed partial class AppWindow:Window,IDisposable {
             var ps=await StoreWork(()=>ProjectArchive.Load(file.FileName));
             if(!Ask("Добавить копии проектов? Количество — "+ps.Count))return;
             if(!CommitProjects(db,()=>{
-                var titles=db.Projects.Select(p=>p.Title).ToHashSet(StringComparer.OrdinalIgnoreCase);
-                foreach(var p in ps){
-                    var original=p.Title;
-                    for(int n=2;!titles.Add(p.Title);n++)
-                        p.Title=FitTitle(original,145)+" · "+n;
-                }
+                ProjectArchive.ResolveTitles(db.Projects,ps);
                 db.Projects.InsertRange(0,ps);
             },Save))return;
             Home();
         }catch(Exception e){Note("Не удалось открыть архив.\n"+e.Message);}
     }
     string Unique(string title,Project current){
-        string t=FitTitle(title.Trim(),160);string chosen=t;int n=2;
-        while(db.Projects.Any(p=>p!=current&&string.Equals(p.Title,chosen,StringComparison.OrdinalIgnoreCase)))chosen=FitTitle(t,145)+" · "+n++;
-        return chosen;
+        var addition=new Project{Title=FitTitle(title.Trim(),160)};
+        ProjectArchive.ResolveTitles(db.Projects.Where(p=>p!=current),[addition]);
+        return addition.Title;
+    }
+    // Don't let WPF silently truncate a pasted script, including its last cue
+    // or a closing manual step. The same handler covers Ctrl+V and the button.
+    TextBox ScriptInput(string value,string name){
+        var box=Named(Input(value,true),name);
+        DataObject.AddPastingHandler(box,(_,e)=>{
+            try{
+                if(e.DataObject.GetData(DataFormats.UnicodeText,true) is string incoming&&
+                   TextTools.FitsPaste(box.Text.Length,box.SelectionLength,incoming,box.MaxLength))return;
+                e.CancelCommand();
+                Note("Текст не вставлен. Проверь формат и длину сценария. Предел — 150 000 знаков с учётом текста в поле. Раздели сценарий на части или выдели текст для замены.");
+            }catch(System.Runtime.InteropServices.ExternalException){
+                e.CancelCommand();
+                Note("Буфер обмена занят. Скопируй текст и повтори вставку.");
+            }
+        });
+        return box;
     }
     void Edit(Project p,string script="",string title="",bool recovered=false){
         if(!Draft())return;fromDraft=recovered;
@@ -288,7 +300,7 @@ sealed partial class AppWindow:Window,IDisposable {
         editing=true;
         var layout=new DockPanel{Margin=new Thickness(38,28,38,28)};
         nameField=Named(Input(p?.Title??title),"Название проекта");
-        scriptField=Named(Input(p?.Script??script,true),"Сценарий");
+        scriptField=ScriptInput(p?.Script??script,"Сценарий");
         var info=T("",15,Muted);
         void Refresh(){
             var diagnostics=new TextTools.Diagnostics();

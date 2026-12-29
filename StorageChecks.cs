@@ -46,6 +46,11 @@ public static class StorageChecks {
             CheckUpgrade(root,check);
             CheckAutosaves(root,check);
             CheckPositionRecovery(root,check);
+            check(TextTools.FitsPaste(150000,5,"12345",150000)&&
+                !TextTools.FitsPaste(150000,4,"12345",150000)&&
+                !TextTools.FitsPaste(149996,0,"1\n2\n",150000)&&
+                TextTools.FitsPaste(149994,0,"1\n2\n",150000)&&
+                !TextTools.FitsPaste(1,0,"А\0Б",150000),"paste respects selection, CRLF, NUL and the 150000 character limit");
             var prefix=new string('а',144);
             check(TextTools.FitTitle(prefix+"🎙️ текст",145)==prefix&&
                 TextTools.FitTitle(prefix+"е\u0301 текст",145)==prefix&&
@@ -105,6 +110,13 @@ public static class StorageChecks {
         bool refused=false;
         try{ProjectArchive.Prepare([]);}catch(InvalidDataException){refused=true;}
         check(refused,"never write an empty archive");
+        var originalTitle=new string('Т',144)+"🎙️";
+        var clones=Enumerable.Range(0,10000).Select(_=>new Project{Title=originalTitle}).ToList();
+        var stem=new string('Т',144);
+        ProjectArchive.ResolveTitles([new Project{Title=originalTitle.ToLowerInvariant()},new Project{Title=stem+" · 3"}],clones);
+        check(clones[0].Title==stem+" · 2"&&clones[1].Title==stem+" · 4"&&clones[^1].Title==stem+" · 10002"&&
+              clones.Select(p=>p.Title).Distinct(StringComparer.OrdinalIgnoreCase).Count()==10000,
+              "10000 same-name imports keep unique numbers across existing suffixes and Unicode boundaries");
         var projects=Enumerable.Range(1,501).Select(i=>new Project{Title="Тест "+i,Script="Первый текст.\nВторая строка.",At=1,Word=1,Done=[0]}).ToList();
         string path=Path.Combine(files,"test.zip");
         var parts=ProjectArchive.Prepare(projects);
